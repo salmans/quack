@@ -1,0 +1,60 @@
+ walk · piece 3 of 9 · Plan::advance                                                                                                                                      claude-haiku-5-5  ⠋ replying…
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
+│  35          Self { sections }                                                                                                               ││▸? F1 advance skips empty sections                    │
+│  36      }                                                                                                                                   ││    advance moves to the next section even when it    │
+│  37                                                                                                                                          ││    has no pieces.                                    │
+│  38      pub fn total(&self) -> u32 {                                                                                                        ││     adopt   reject                                   │
+│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││ ✓ F2 Coverage::record overflows                      │
+│  40      }                                                                                                                                   ││ • F3 name the cast in fraction                       │
+│  41                                                                                                                                          ││ – F4 rename Kind to Weight                           │
+│  42      /// The next cursor, or none at the end of the plan.                                                                                │╰──────────────────────────────────────────────────────╯
+│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            │╭─ [l] plan ────────────────────────────────── folded ─╮
+│  44▌         if cursor.piece + 1 < pieces {                                                                                                  │╰──────────────────────────────────────────────────────╯
+│  45▌             return Some(Cursor {                                                                                                        │
+│  46▌                 piece: cursor.piece + 1,                                                                                                │
+│  47▌                 ..cursor                                                                                                                │
+│  48▌             });                                                                                                                         │
+│  49▌         }                                                                                                                               │
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                   │
+│  51▌             return Some(Cursor {                                                                                                        │
+│  52▌                 section: cursor.section + 1,                                                                                            │
+│  53▌                 piece: 0,                                                                                                               │
+│  54▌             });                                                                                                                         │
+│  55▌         }                                                                                                                               │
+│  56▌         None                                                                                                                            │
+│  57▌     }                                                                                                                                   │
+│  58▌ }                                                                                                                                       │
+│  59                                                                                                                                          │
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                                          │
+│  61  #[derive(Default)]                                                                                                                      │
+│  62  pub struct Coverage {                                                                                                                   │
+│  63      shown: BTreeMap<String, u32>,                                                                                                       │
+│  64      skipped: BTreeMap<String, u32>,                                                                                                     │
+│  65  }                                                                                                                                       │
+│  66                                                                                                                                          │
+│  67  impl Coverage {                                                                                                                         │
+│  68      pub fn record(&mut self, piece: &Piece) {                                                                                           │
+│  69          let lines = piece.last - piece.first + 1;                                                                                       │
+│  70          let tally = match piece.kind {                                                                                                  │
+│  71              Kind::Decision => &mut self.shown,                                                                                          │
+│  72              Kind::Plumbing => &mut self.skipped,                                                                                        │
+│  73          };                                                                                                                              │
+│  74          *tally.entry(piece.path.clone()).or_default() += lines;                                                                         │
+│  75      }                                                                                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│▌ and what happens when the last section has no pieces left?                                                                                  │
+│It returns None, and the caller ends the walk there.                                                                                          │
+│                                                                                                                                              │
+│Each section is checked in turn: a section with a next piece gives that piece, and one without moves on to the next section's first piece.    │
+│                                                                                                                                              │
+│So an empty section in the middle is skipped, but an empty last section ends the walk at once, which is the case F1 records.                  │
+│                                                                                                                                              │
+│A test with an empty last section would have caught it, and one with two empty sections in a row would show that the skip goes on.            │
+│                                                                                                                                              │
+│Both belong beside the existing tests of advance, which cover only sections with pieces.                                                      │
+│                                                                                                                                              │
+│The fix is to look past empty sections until one has a piece or none are left.                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline  M-p history  PgDn code  M-{ last turn  C-g detach                                                                                   C-c interrupt · Tab pane  C-x more

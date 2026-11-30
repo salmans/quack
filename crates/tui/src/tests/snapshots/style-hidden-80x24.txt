@@ -1,0 +1,62 @@
+ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1…            ready
+ [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
+  43▌     pub fn advance(&self, cursor: Cursor, pie│   ✓ skill.wit             ↑
+  44▌         if cursor.piece + 1 < pieces {       │   ✓ part.rs
+  45▌             return Some(Cursor {             │   ✓ proposal.rs
+  46▌                 piece: cursor.piece + 1,     │ • 2. the review skill  2/5
+  47▌                 ..cursor                     │   ✓ view.rs
+  48▌             });                              │   ✓ pick.rs
+  49▌         }                                    │▸  ? tools.rs
+  50▌         if cursor.section + 1 < self.sections│      120 lines, 3 places
+  51▌             return Some(Cursor {             │      planned
+  52▌                 section: cursor.section + 1, │      40 lines shown, 12
+  53▌                 piece: 0,                    │      skipped
+  54▌             });                              │       delegate            ↓
+  55▌         }                                    │ [n] notes ───────── folded
+ [c] conversation ──────────────────────────────────────────────────────────────
+
+
+
+
+
+ hidden  [b] batch +1
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more
+
+.SSSSSSSSqqq.........qqq.......qqq..................................Aqqqqqqqqqqq
+.qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSS.qqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333333333333333333qA..gg......................A
+011102333333333333333333333333333333333333332222222qA..gg
+011102333333333333333333333333333333332222222222222qA..gg
+011102333333333333333333333333333333333333333322222qAqqSSSSSSSSSSSSSSSSSSS..qqq
+011102333333333333333333333333222222222222222222222qA..gg
+011102333333333333333222222222222222222222222222222qA..gg
+011102333333333222222222222222222222222222222222222qA..wwSSSSSSSS
+011102333333333333333333333333333333333333333333333q......qqqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333332222222222222q......qqqqqqq
+011102333333333333333333333333333333333333333333332q......qqqqqqqqqqqqqqqqqq
+011102333333333333333333333333322222222222222222222q......qqqqqqq
+011102333333333333333222222222222222222222222222222q......qqqqqqqqqq...........A
+011102333333333222222222222222222222222222222222222q.qqqqSSSSS.qqqqqqqqqqqqqqqqq
+.qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+
+
+
+
+
+qqqqqqq..qqqq.....AAA
+AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq......SSSqqqqq..SSSqqqqq
+
+.  Text: 
+0  fg=Magenta bg=256:236 BOLD
+1  bg=256:236 BOLD
+2  bg=256:236
+3  fg=syntax bg=256:236
+A  Accent: fg=Magenta BOLD
+F  Focus: fg=Magenta BOLD | REVERSED
+S  Strong: BOLD
+g  Good: fg=Green BOLD
+h  Hushed: DIM | ITALIC
+q  Quiet: DIM
+w  Warning: fg=Yellow BOLD

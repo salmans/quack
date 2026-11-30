@@ -1,0 +1,24 @@
+package quack:workspace@0.1.0;
+
+/// The code under review, read-only. Paths are relative to the workspace root.
+interface files {
+  /// Lines `first` through `last` of a file, 1-based and inclusive.
+  record span {
+    path: string,
+    first: u32,
+    last: u32,
+  }
+
+  variant failure {
+    missing,
+    outside-workspace,
+    not-text,
+    /// It exists but could not be read: a directory, a permission, an I/O error.
+    unreadable,
+    /// The span does not lie within the file, which has this many lines.
+    out-of-range(u32),
+  }
+
+  line-count: async func(path: string) -> result<u32, failure>;
+  read: async func(span: span) -> result<list<string>, failure>;
+}

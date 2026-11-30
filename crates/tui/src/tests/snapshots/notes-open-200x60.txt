@@ -1,0 +1,60 @@
+ walk · piece 3 of 9 · Plan::advance                                                                                                                                                              ready
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
+│  35          Self { sections }                                                                                                               ││▸? F1 advance skips empty sections                    │
+│  36      }                                                                                                                                   ││    advance moves to the next section even when it    │
+│  37                                                                                                                                          ││    has no pieces.                                    │
+│  38      pub fn total(&self) -> u32 {                                                                                                        ││     adopt   reject                                   │
+│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││ ✓ F2 Coverage::record overflows                      │
+│  40      }                                                                                                                                   ││ • F3 name the cast in fraction                       │
+│  41                                                                                                                                          ││ – F4 rename Kind to Weight                           │
+│  42      /// The next cursor, or none at the end of the plan.                                                                                │╰──────────────────────────────────────────────────────╯
+│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            │╭─ [n] notes ──────────────────────────────────────────╮
+│  44▌         if cursor.piece + 1 < pieces {                                                                                                  ││ The change moves the walk's state into the walker    │
+│  45▌             return Some(Cursor {                                                                                                        ││ component and leaves the skill a thin map from tools │
+│  46▌                 piece: cursor.piece + 1,                                                                                                ││ and verbs onto it. Read the walker first, then how   │
+│  47▌                 ..cursor                                                                                                                ││ the skill renders its view.                          │
+│  48▌             });                                                                                                                         │╰──────────────────────────────────────────────────────╯
+│  49▌         }                                                                                                                               │
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                   │
+│  51▌             return Some(Cursor {                                                                                                        │
+│  52▌                 section: cursor.section + 1,                                                                                            │
+│  53▌                 piece: 0,                                                                                                               │
+│  54▌             });                                                                                                                         │
+│  55▌         }                                                                                                                               │
+│  56▌         None                                                                                                                            │
+│  57▌     }                                                                                                                                   │
+│  58▌ }                                                                                                                                       │
+│  59                                                                                                                                          │
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                                          │
+│  61  #[derive(Default)]                                                                                                                      │
+│  62  pub struct Coverage {                                                                                                                   │
+│  63      shown: BTreeMap<String, u32>,                                                                                                       │
+│  64      skipped: BTreeMap<String, u32>,                                                                                                     │
+│  65  }                                                                                                                                       │
+│  66                                                                                                                                          │
+│  67  impl Coverage {                                                                                                                         │
+│  68      pub fn record(&mut self, piece: &Piece) {                                                                                           │
+│  69          let lines = piece.last - piece.first + 1;                                                                                       │
+│  70          let tally = match piece.kind {                                                                                                  │
+│  71              Kind::Decision => &mut self.shown,                                                                                          │
+│  72              Kind::Plumbing => &mut self.skipped,                                                                                        │
+│  73          };                                                                                                                              │
+│  74          *tally.entry(piece.path.clone()).or_default() += lines;                                                                         │
+│  75      }                                                                                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+› Ask about the code, or type / for a command.
+ notes  C-n down  C-p up  C-v page  M-v back  M-< top  M-> end · C-g input                                                                                                           Tab pane  C-x more

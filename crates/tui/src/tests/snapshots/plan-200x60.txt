@@ -1,0 +1,60 @@
+ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1 aside · the review skill · tools.rs                                                                                                 ready
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [l] plan ────────────────────────────────────── 18 ─╮
+│  35          Self { sections }                                                                                                               ││ ✓ 1. the contract                           ━━━━ 4/4 │
+│  36      }                                                                                                                                   ││   ✓ walker.wit                                       │
+│  37                                                                                                                                          ││   ✓ skill.wit                                        │
+│  38      pub fn total(&self) -> u32 {                                                                                                        ││   ✓ part.rs                                          │
+│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││   ✓ proposal.rs                                      │
+│  40      }                                                                                                                                   ││ • 2. the review skill                       ━─── 2/5 │
+│  41                                                                                                                                          ││   ✓ view.rs                                          │
+│  42      /// The next cursor, or none at the end of the plan.                                                                                ││   ✓ pick.rs                                          │
+│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            ││▸  ? tools.rs                                         │
+│  44▌         if cursor.piece + 1 < pieces {                                                                                                  ││      120 lines, 3 places planned                     │
+│  45▌             return Some(Cursor {                                                                                                        ││      40 lines shown, 12 skipped                      │
+│  46▌                 piece: cursor.piece + 1,                                                                                                ││       delegate                                       │
+│  47▌                 ..cursor                                                                                                                ││   • review.rs                                        │
+│  48▌             });                                                                                                                         ││   • command.rs                                       │
+│  49▌         }                                                                                                                               ││ • 3. the interface                          ──── 0/3 │
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                   ││   • board.rs                                         │
+│  51▌             return Some(Cursor {                                                                                                        ││   • draw.rs                                          │
+│  52▌                 section: cursor.section + 1,                                                                                            ││   • layout.rs                                        │
+│  53▌                 piece: 0,                                                                                                               ││ – Left out                                           │
+│  54▌             });                                                                                                                         ││   – Cargo.lock and the bindings                      │
+│  55▌         }                                                                                                                               ││   – the snapshot files                               │
+│  56▌         None                                                                                                                            │╰──────────────────────────────────────────────────────╯
+│  57▌     }                                                                                                                                   │╭─ [b] batch ────────────────────────────────────── 4 ─╮
+│  58▌ }                                                                                                                                       ││▸? F1 advance skips empty sections                    │
+│  59                                                                                                                                          ││    advance moves to the next section even when it    │
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                                          ││    has no pieces.                                    │
+│  61  #[derive(Default)]                                                                                                                      ││     adopt   reject                                   │
+│  62  pub struct Coverage {                                                                                                                   ││ ✓ F2 Coverage::record overflows                      │
+│  63      shown: BTreeMap<String, u32>,                                                                                                       ││ • F3 name the cast in fraction                       │
+│  64      skipped: BTreeMap<String, u32>,                                                                                                     ││ – F4 rename Kind to Weight                           │
+│  65  }                                                                                                                                       │╰──────────────────────────────────────────────────────╯
+│  66                                                                                                                                          │
+│  67  impl Coverage {                                                                                                                         │
+│  68      pub fn record(&mut self, piece: &Piece) {                                                                                           │
+│  69          let lines = piece.last - piece.first + 1;                                                                                       │
+│  70          let tally = match piece.kind {                                                                                                  │
+│  71              Kind::Decision => &mut self.shown,                                                                                          │
+│  72              Kind::Plumbing => &mut self.skipped,                                                                                        │
+│  73          };                                                                                                                              │
+│  74          *tally.entry(piece.path.clone()).or_default() += lines;                                                                         │
+│  75      }                                                                                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline  M-p history  PgDn code  M-{ last turn  C-g detach                                                                                                   Tab pane  C-x more

@@ -1,0 +1,165 @@
+use std::cell::RefCell;
+
+use crate::bindings::exports::quack::skill::session::{Action, Effect, Guest, Manifest, View};
+use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
+use crate::bindings::quack::feedback::reads::{self, Account, Observation};
+use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position};
+use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::history;
+use crate::inner::{Batch, History, Reads, Walk};
+use crate::refusal::Reader;
+use crate::review::{self, Review};
+use crate::{tools, view};
+
+// Reached only through `with_borrow*`, whose closures are sync, so no borrow outlives an await.
+thread_local! {
+    static STATE: RefCell<Review> = RefCell::new(Review::default());
+}
+
+struct Component;
+
+crate::bindings::export!(Component with_types_in crate::bindings);
+
+impl Guest for Component {
+    fn describe() -> Manifest {
+        review::manifest()
+    }
+
+    async fn call(tool: String, args: String) -> Result<String, String> {
+        let reply = tools::call(&Imports, &tool, &args)
+            .await
+            .map_err(|refusal| refusal.explain(Reader::Agent))?;
+        Ok(STATE.with_borrow_mut(|r| r.hear(reply)))
+    }
+
+    async fn act(action: Action) -> Result<Vec<Effect>, String> {
+        STATE.with_borrow_mut(|r| r.act(&Imports, action))
+    }
+
+    fn render() -> View {
+        view::render(&Imports)
+    }
+}
+
+struct Imports;
+
+impl Walk for Imports {
+    async fn propose(&self, outline: Outline) -> Result<Plan, walker::Refusal> {
+        walker::propose(outline).await
+    }
+
+    fn begin(&self) -> Result<(), walker::Refusal> {
+        walker::begin()
+    }
+
+    fn show(&self, piece: Piece) -> Result<(), walker::Refusal> {
+        walker::show(&piece)
+    }
+
+    fn skip(&self, span: Span) -> Result<(), walker::Refusal> {
+        walker::skip(&span)
+    }
+
+    async fn refer(&self, reference: walker::Reference) -> Result<(), walker::Refusal> {
+        walker::refer(reference).await
+    }
+
+    fn advance(&self) -> Result<(), walker::Refusal> {
+        walker::advance()
+    }
+
+    fn delegate(&self, section: u32) -> Result<(), walker::Refusal> {
+        walker::delegate(section)
+    }
+
+    fn delegate_part(&self, part: u32) -> Result<(), walker::Refusal> {
+        walker::delegate_part(part)
+    }
+
+    fn plan(&self) -> Option<Plan> {
+        walker::planned()
+    }
+
+    fn position(&self) -> Position {
+        walker::where_we_are()
+    }
+}
+
+impl Batch for Imports {
+    fn add(&self, draft: Draft) -> Result<Number, findings::Refusal> {
+        findings::add(&draft)
+    }
+
+    fn amend(&self, number: Number, draft: Draft) -> Result<(), findings::Refusal> {
+        findings::amend(number, &draft)
+    }
+
+    fn settle(&self, number: Number, premise: u32, check: Check) -> Result<(), findings::Refusal> {
+        findings::settle(number, premise, &check)
+    }
+
+    fn decide(&self, number: Number, question: u32, answer: &str) -> Result<(), findings::Refusal> {
+        findings::decide(number, question, answer)
+    }
+
+    fn adopt(&self, number: Number) -> Result<(), findings::Refusal> {
+        findings::adopt(number)
+    }
+
+    fn set_aside(&self, number: Number, reason: &str) -> Result<(), findings::Refusal> {
+        findings::set_aside(number, reason)
+    }
+
+    fn reopen(&self, number: Number) -> Result<(), findings::Refusal> {
+        findings::reopen(number)
+    }
+
+    fn all(&self) -> Vec<Finding> {
+        findings::all()
+    }
+}
+
+impl Reads for Imports {
+    fn shown(&self, piece: reads::Piece) {
+        reads::shown(&piece);
+    }
+
+    fn give(
+        &self,
+        piece: reads::Piece,
+        lines: u32,
+        draft: reads::Draft,
+    ) -> Result<reads::Read, reads::Refusal> {
+        reads::give(&piece, lines, &draft)
+    }
+
+    fn confirm(&self, number: reads::Number) -> Result<(), reads::Refusal> {
+        reads::confirm(number)
+    }
+
+    fn dismiss(&self, number: reads::Number, reason: Option<&str>) -> Result<(), reads::Refusal> {
+        reads::dismiss(number, reason)
+    }
+
+    fn restore(&self, number: reads::Number) -> Result<(), reads::Refusal> {
+        reads::restore(number)
+    }
+
+    fn awaiting(&self, number: reads::Number) -> Result<Observation, reads::Refusal> {
+        reads::awaiting(number)
+    }
+
+    fn fulfil(&self, number: reads::Number, finding: Number) -> Result<(), reads::Refusal> {
+        reads::fulfil(number, finding)
+    }
+
+    fn accounts(&self) -> Vec<Account> {
+        reads::accounts()
+    }
+}
+
+impl History for Imports {
+    async fn git(&self, args: Vec<String>) -> Result<String, history::Refusal> {
+        history::git(args).await
+    }
+}

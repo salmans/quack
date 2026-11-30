@@ -1,0 +1,422 @@
+use std::collections::HashMap;
+
+use host::{Command, Manifest, Remark, Span, View};
+use ratatui::layout::Rect;
+
+use crate::arrangement::{Arrangement, Zoom};
+use crate::board::{Board, Shown};
+use crate::conversation::{Agent, Conversation, Entry, Opener, Rows};
+use crate::draft::Draft;
+use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
+use crate::keymap::{self, Context, Pending};
+use crate::layout::{self, Placement, Stop};
+use crate::source::Source;
+use crate::style::{Look, SPINNER};
+
+/// Everything on screen, as data the caller updates and keys change.
+pub struct Screen {
+    pub(crate) area: Rect,
+    pub(crate) status: String,
+    pub(crate) panes: Vec<Shown>,
+    pub(crate) sources: HashMap<String, Source>,
+    pub(crate) conversation: Conversation,
+    pub(crate) draft: Draft,
+    pub(crate) commands: Vec<Command>,
+    pub(crate) focus: Focus,
+    pub(crate) pending: Pending,
+    pub(crate) reading: Reading,
+    /// The owner's wishes about where the panes go, which the caller keeps.
+    pub(crate) arrangement: Arrangement,
+    pub(crate) zoom: Zoom,
+    pub(crate) look: Look,
+    /// The model the agent runs, once it has said.
+    pub(crate) model: Option<String>,
+    /// The spinner's frame, which [`Screen::tick`] advances while the agent works.
+    pub(crate) spin: usize,
+}
+
+/// Where the owner reads the code the view shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// In the code pane.
+    Pane,
+    /// In the owner's editor, with the code pane hidden.
+    Editor,
+    /// In the owner's editor, with the code pane shown as well.
+    Both,
+}
+
+impl Screen {
+    /// An empty screen of the given size offering the manifest's commands.
+    pub fn new(manifest: &Manifest, width: u16, height: u16) -> Self {
+        Self {
+            area: Rect::new(0, 0, width, height),
+            status: String::new(),
+            panes: Vec::new(),
+            sources: HashMap::new(),
+            conversation: Conversation::new(),
+            draft: Draft::new(),
+            commands: manifest.commands.clone(),
+            focus: Focus::Input,
+            pending: Pending::Nothing,
+            reading: Reading::Pane,
+            arrangement: Arrangement::default(),
+            zoom: Zoom::Off,
+            look: Look::default(),
+            model: None,
+            spin: 0,
+        }
+    }
+
+    /// How the screen is coloured. Files loaded after it are highlighted in its theme.
+    pub fn look(&mut self, look: Look) {
+        self.look = look;
+    }
+
+    /// The model the agent runs, as the agent names it.
+    pub fn model(&mut self, name: &str) {
+        self.model = Some(name.to_string());
+    }
+
+    /// Advances the spinner one frame while the agent works; the caller ticks only while
+    /// [`Screen::spinning`].
+    pub fn tick(&mut self) {
+        if self.spinning() {
+            self.spin = (self.spin + 1) % SPINNER.len();
+        }
+    }
+
+    /// Whether the spinner turns, which is while the agent works.
+    pub fn spinning(&self) -> bool {
+        self.conversation.agent != Agent::Idle
+    }
+
+    /// Where the owner now reads code; focus leaves a code pane that is hidden.
+    pub fn read(&mut self, reading: Reading) {
+        self.reading = reading;
+        self.settle();
+    }
+
+    /// The owner's arrangement of the screen as the caller kept it, in place of the one in force.
+    pub fn arrange(&mut self, arrangement: Arrangement) {
+        self.arrangement = arrangement;
+        self.zoom = Zoom::Off;
+        self.settle();
+    }
+
+    /// After the panes, the arrangement or the zoom changed: a zoom on a place no longer there
+    /// ends, focus leaves what is not drawn, and what is drawn counts as seen.
+    pub(crate) fn settle(&mut self) {
+        if self.zoom != Zoom::Off && layout::zoomed(self).is_none() {
+            self.zoom = Zoom::Off;
+        }
+        let stops = layout::stops(self);
+        match &mut self.focus {
+            Focus::List { back, .. } => {
+                if !stops.contains(&back.stop(&self.panes)) {
+                    **back = Focus::Input;
+                }
+            }
+            focus => {
+                if !stops.contains(&focus.stop(&self.panes)) {
+                    *focus = Focus::Input;
+                }
+            }
+        }
+        if let Placement::Fits(areas) = layout::place(self.area, self) {
+            for (n, _) in areas.panes {
+                if let Some(shown) = self.panes.get_mut(n) {
+                    shown.see();
+                }
+            }
+        }
+    }
+
+    /// Attaches these lines to the owner's next remark, as marking them in a code pane does.
+    pub fn attach(&mut self, span: Span) {
+        self.draft.about = Some(span);
+        self.home();
+    }
+
+    /// Pasted text, which goes into the input line as it is, newlines and all.
+    pub fn paste(&mut self, text: &str) {
+        self.home();
+        self.draft.paste(text);
+        self.reveal();
+    }
+
+    /// A command the skill drafted, in the input line with the cursor at its end for the owner to
+    /// finish; text the owner had typed goes to the input's history, where Up brings it back.
+    pub fn draft(&mut self, command: &str) {
+        if !self.draft.text.is_empty() {
+            let (typed, about) = self.draft.take();
+            self.draft.about = about;
+            if !typed.trim().is_empty() {
+                self.notice(
+                    "What you had typed is kept: press Up in the input line to bring it back.",
+                );
+            }
+        }
+        self.paste(&format!("/{command}"));
+    }
+
+    /// The terminal's size, which key handling scrolls by; drawing uses the frame it is given.
+    pub fn resize(&mut self, width: u16, height: u16) {
+        self.area = Rect::new(0, 0, width, height);
+        self.settle();
+    }
+
+    /// The skill's latest view. A code pane whose span changed scrolls to it; the rest keep their place.
+    pub fn show(&mut self, view: View) {
+        let mut before = std::mem::take(&mut self.panes);
+        self.panes = view
+            .panes
+            .into_iter()
+            .map(|pane| {
+                let old = before
+                    .iter()
+                    .position(|b| b.id.0 == pane.id)
+                    .map(|n| before.swap_remove(n));
+                Shown::carry(pane, old)
+            })
+            .collect();
+        self.status = view.status;
+        self.focus = std::mem::replace(&mut self.focus, Focus::Input).kept(&self.panes);
+        self.settle();
+    }
+
+    /// The whole text of a file a code pane may show, highlighted by its extension.
+    pub fn load(&mut self, path: &str, lines: &[String]) {
+        self.sources
+            .insert(path.to_string(), Source::new(path, lines, self.look.theme));
+    }
+
+    /// A chunk of the agent's reply.
+    pub fn stream(&mut self, chunk: &str) {
+        self.conversation.stream(chunk);
+    }
+
+    /// The owner's remark has gone to the agent.
+    pub fn said(&mut self, remark: Remark) {
+        self.conversation.open(Opener::Remark(remark));
+    }
+
+    /// The owner's remark waits for the agent's turn to end; it shows pending below the reply.
+    pub fn wait(&mut self, remark: Remark) {
+        self.conversation.waiting.push_back(remark);
+        self.conversation.scroll = crate::conversation::Scroll::Latest;
+    }
+
+    /// The earliest waiting remark has gone to the agent; it takes its place in the conversation.
+    pub fn sent(&mut self) {
+        self.conversation.sent();
+    }
+
+    /// The agent's block of text is complete; its next text starts a new paragraph.
+    pub fn streamed(&mut self) {
+        self.conversation.pause();
+    }
+
+    /// One line saying what tool the agent used.
+    pub fn tool(&mut self, line: &str) {
+        self.conversation.push(Entry::Tool(line.to_string()));
+    }
+
+    pub fn notice(&mut self, text: &str) {
+        self.conversation.push(Entry::Notice(text.to_string()));
+    }
+
+    pub fn error(&mut self, text: &str) {
+        self.conversation.push(Entry::Error(text.to_string()));
+    }
+
+    /// The agent is working on a turn.
+    pub fn busy(&mut self) {
+        if self.conversation.agent == Agent::Idle {
+            self.conversation.agent = Agent::Thinking;
+        }
+    }
+
+    /// The agent's turn is over.
+    pub fn idle(&mut self) {
+        self.conversation.agent = Agent::Idle;
+    }
+
+    /// Whether the screen is at its opening: the view has no code or items pane and the
+    /// conversation has had no turn.
+    pub(crate) fn opening(&self) -> bool {
+        let shows = self
+            .panes
+            .iter()
+            .any(|p| matches!(p.board, Board::Code(_) | Board::Items(_)));
+        !shows && !self.conversation.begun()
+    }
+
+    /// Focus returns to the input line, which is home: where the owner's typing always goes.
+    pub(crate) fn home(&mut self) {
+        self.focus = Focus::Input;
+    }
+
+    /// Keeps the input's cursor row in view.
+    pub(crate) fn reveal(&mut self) {
+        let area = self.body(Stop::Input);
+        let height = usize::from(area.height);
+        self.draft.reveal(layout::field(area), height);
+    }
+
+    /// Each place focus can rest with its jump key after `C-x`: the conversation, the input line,
+    /// then the view's panes in order.
+    pub(crate) fn jumps(&self) -> Vec<(Stop, char)> {
+        let stops = [Stop::Conversation, Stop::Input]
+            .into_iter()
+            .chain((0..self.panes.len()).map(Stop::Pane));
+        let names = [CONVERSATION, INPUT]
+            .into_iter()
+            .chain(self.panes.iter().map(|p| p.title.as_str()));
+        stops
+            .zip(keymap::jumps(names))
+            .filter_map(|(stop, key)| key.map(|key| (stop, key)))
+            .collect()
+    }
+
+    /// The jump key of a stop, if it has one.
+    pub(crate) fn jump_key(&self, stop: Stop) -> Option<char> {
+        self.jumps()
+            .into_iter()
+            .find_map(|(s, key)| (s == stop).then_some(key))
+    }
+
+    /// The keymap contexts in force, most specific first.
+    pub(crate) fn contexts(&self) -> Vec<Context> {
+        let mut contexts = match &self.focus {
+            Focus::Code {
+                mark: Mark::From(_),
+                ..
+            } => vec![Context::Marking, Context::Code],
+            Focus::Code { .. } => vec![Context::Code],
+            Focus::Items {
+                verbs: Verbs::Open(_),
+                ..
+            } => vec![Context::Choosing, Context::Items],
+            Focus::Items { .. } => vec![Context::Items],
+            Focus::Prose { .. } => vec![Context::Prose],
+            Focus::Conversation => vec![Context::Conversation],
+            Focus::List { .. } => vec![Context::List],
+            Focus::Input if self.draft.command().is_some() => {
+                vec![Context::CommandLine, Context::Input]
+            }
+            Focus::Input => vec![Context::Input],
+        };
+        if self.focus != Focus::Input {
+            contexts.push(Context::Pane);
+        }
+        if self.conversation.agent != Agent::Idle {
+            contexts.push(Context::Busy);
+        }
+        if self.reading != Reading::Pane {
+            contexts.push(Context::Following);
+        }
+        contexts.push(Context::Arrange);
+        contexts.push(Context::Global);
+        contexts
+    }
+
+    /// Where a stop is drawn at the current size, without its frame.
+    pub(crate) fn body(&self, stop: Stop) -> Rect {
+        let Placement::Fits(areas) = layout::place(self.area, self) else {
+            return Rect::default();
+        };
+        match stop {
+            Stop::Pane(n) => areas
+                .panes
+                .iter()
+                .find(|(i, _)| *i == n)
+                .map_or_else(Rect::default, |(_, area)| layout::body(*area, areas.chrome)),
+            Stop::Conversation => areas
+                .conversation
+                .map_or_else(Rect::default, |area| layout::body(area, areas.chrome)),
+            Stop::Input => areas.input,
+        }
+    }
+
+    /// The conversation's rows at the size of its pane, with the pane's width and height.
+    pub(crate) fn talk(&self) -> (Rows, usize, usize) {
+        let area = self.body(Stop::Conversation);
+        let (width, height) = (usize::from(area.width), usize::from(area.height));
+        (
+            self.conversation.rows(width, layout::spacing(height)),
+            width,
+            height,
+        )
+    }
+
+    /// The number of lines in a file, or `fallback` while it is not loaded.
+    pub(crate) fn lines(&self, path: &str, fallback: usize) -> usize {
+        self.sources.get(path).map_or(fallback, |s| s.lines.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use host::{Command, Manifest};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use super::Screen;
+    use crate::conversation::Entry;
+    use crate::focus::Focus;
+    use crate::input::Intent;
+
+    fn screen() -> Screen {
+        let manifest = Manifest {
+            name: "review".into(),
+            prompt: String::new(),
+            tools: Vec::new(),
+            commands: vec![Command {
+                name: "answer".into(),
+                description: String::new(),
+            }],
+            builtins: Vec::new(),
+        };
+        Screen::new(&manifest, 80, 24)
+    }
+
+    fn press(screen: &mut Screen, code: KeyCode) -> Option<Intent> {
+        screen.press(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn typed(screen: &mut Screen, text: &str) {
+        for c in text.chars() {
+            press(screen, KeyCode::Char(c));
+        }
+    }
+
+    #[test]
+    fn a_drafted_command_waits_in_the_input_line_for_the_rest() {
+        let mut screen = screen();
+        screen.focus = Focus::Conversation;
+        screen.draft("answer 1 2 ");
+        assert_eq!(screen.draft.text, "/answer 1 2 ");
+        assert_eq!(screen.focus, Focus::Input);
+        typed(&mut screen, "keep it");
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Some(Intent::Command(line)) if line == "answer 1 2 keep it"
+        ));
+    }
+
+    #[test]
+    fn text_typed_before_a_draft_is_kept_in_the_history() {
+        let mut screen = screen();
+        typed(&mut screen, "why a trait?");
+        screen.draft("answer 1 2 ");
+        assert_eq!(screen.draft.text, "/answer 1 2 ");
+        assert!(matches!(
+            screen.conversation.entries().last(),
+            Some(Entry::Notice(text)) if text.contains("press Up")
+        ));
+        press(&mut screen, KeyCode::Up);
+        assert_eq!(screen.draft.text, "why a trait?");
+        press(&mut screen, KeyCode::Down);
+        assert_eq!(screen.draft.text, "/answer 1 2 ");
+    }
+}

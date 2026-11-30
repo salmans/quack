@@ -1,0 +1,24 @@
+ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1…            ready
+ [e] piece · src/walk.rs:43-58 43-49 of 90 │ [b] batch ────────────────────── 4
+  43▌     pub fn advance(&self, cursor: Cur│▸? F1 advance skips empty sections
+  44▌         if cursor.piece + 1 < pieces │    advance moves to the next
+  45▌             return Some(Cursor {     │    section even when it has no
+  46▌                 piece: cursor.piece +│    pieces.
+  47▌                 ..cursor             │     adopt   reject
+  48▌             });                      │ ✓ F2 Coverage::record overflows
+  49▌         }                            │ • F3 name the cast in fraction
+ [l] plan ───────────────────────────── 18 │ – F4 rename Kind to Weight
+ • 2. the review skill            ━─── 2/5↑│ [n] notes ───────────────── folded
+   ✓ pick.rs                               │
+▸  ? tools.rs                              │
+      120 lines, 3 places planned          │
+      40 lines shown, 12 skipped           │
+       delegate                           ↓│
+ [c] conversation ──────────────────────────────────────────────────────────────
+
+
+
+
+
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more

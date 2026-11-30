@@ -1,0 +1,24 @@
+ walk · piece 3 of 9 · Plan::advance              claude-haiku-5-5  ⠋ replying…
+ [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch ────────────── 4
+  43▌     pub fn advance(&self, cursor: Cursor, pie│▸? F1 advance skips empty…
+  44▌         if cursor.piece + 1 < pieces {       │    advance moves to the
+  45▌             return Some(Cursor {             │    next section even when
+  46▌                 piece: cursor.piece + 1,     │    it has no pieces.
+  47▌                 ..cursor                     │     adopt   reject
+  48▌             });                              │ ✓ F2 Coverage::record ove…
+  49▌         }                                    │ • F3 name the cast in fra…
+  50▌         if cursor.section + 1 < self.sections│ – F4 rename Kind to Weight
+  51▌             return Some(Cursor {             │ [l] plan ────────── folded
+  52▌                 section: cursor.section + 1, │
+  53▌                 piece: 0,                    │
+  54▌             });                              │
+  55▌         }                                    │
+  56▌         None                                 │
+ [c] conversation ──────────────────────────────────────────────────────────────
+▌ and what happens when the last section has no pieces left?
+Both belong beside the existing tests of advance, which cover only sections with
+pieces.
+
+The fix is to look past empty sections until one has a piece or none are left.
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline              C-c interrupt · Tab pane  C-x more

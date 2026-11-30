@@ -1,0 +1,415 @@
+use host::{Pick, Remark, Span};
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
+
+use crate::arrangement::{Arrangement, Change};
+use crate::board::{Board, Code, Items, row};
+use crate::conversation::{Opener, Way};
+use crate::draft::Direction;
+use crate::focus::{Focus, Mark, Verbs};
+use crate::keymap::{self, Found, Op, Pending};
+use crate::layout::{self, Stop};
+use crate::rearrange::Toward;
+use crate::screen::Screen;
+use crate::wrap::wrap;
+
+/// What the owner asked for that the caller must carry out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Intent {
+    /// A remark for the skill, about the attached code lines if any. The caller shows it with
+    /// [`Screen::said`] once it goes to the agent, or [`Screen::wait`] while it waits.
+    Say(Remark),
+    /// A verb applied to an item of an items pane.
+    Pick(Pick),
+    /// A command line: a command from the manifest by name, then its arguments if any.
+    Command(String),
+    /// Open these lines in the owner's editor.
+    Edit(Span),
+    /// Attach what is selected in the owner's editor to the next remark, with [`Screen::attach`].
+    Selection,
+    /// Show the code pane if it is hidden while the code is read in the editor, or hide it.
+    Toggle,
+    /// The owner changed the arrangement of the screen; this is the arrangement now, for the
+    /// caller to keep and give back with [`Screen::arrange`] next time.
+    Arranged(Arrangement),
+    Interrupt,
+    Quit,
+}
+
+impl Screen {
+    /// Applies a key to the screen and returns what, if anything, the caller must do.
+    pub fn press(&mut self, key: KeyEvent) -> Option<Intent> {
+        if key.kind != KeyEventKind::Press {
+            return None;
+        }
+        let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
+        let before = self.arrangement.clone();
+        let intent = match keymap::find(&self.contexts(), pending, key) {
+            Found::Op(Op::Jump) => {
+                self.jump(keymap::typed(key));
+                None
+            }
+            Found::Op(op) => self.apply(op),
+            Found::Prefix => {
+                self.pending = Pending::CtrlX;
+                None
+            }
+            Found::Unbound => {
+                if let (Pending::Nothing, Some(c)) = (pending, keymap::typed(key)) {
+                    self.home();
+                    self.draft.insert(c);
+                }
+                None
+            }
+        };
+        self.reveal();
+        match intent {
+            None if self.arrangement != before => Some(Intent::Arranged(self.arrangement.clone())),
+            intent => intent,
+        }
+    }
+
+    fn apply(&mut self, op: Op) -> Option<Intent> {
+        match op {
+            Op::Quit => return Some(Intent::Quit),
+            Op::Interrupt => return Some(Intent::Interrupt),
+            Op::Send => return self.send(),
+            Op::Edit => return self.edit(),
+            Op::Selection => return Some(Intent::Selection),
+            Op::Toggle => return Some(Intent::Toggle),
+            Op::Apply => return self.pick(),
+            Op::NextPane => self.cycle(1),
+            Op::PrevPane => self.cycle(-1),
+            Op::Panes => self.list(),
+            Op::Visit => self.visit(),
+            Op::Flip => self.toggle(),
+            Op::Hide => self.hide(),
+            Op::Zoom => self.zoom(),
+            Op::Raise => self.slide(Toward::Up),
+            Op::Lower => self.slide(Toward::Down),
+            Op::Move(column) => self.carry(column),
+            Op::Grow => self.grow(Change::More),
+            Op::Shrink => self.grow(Change::Less),
+            Op::Widen => self.widen(Change::More),
+            Op::Narrow => self.widen(Change::Less),
+            Op::Reset => self.reset(),
+            Op::Cancel => self.cancel(),
+            Op::Mark => self.mark(),
+            Op::Attach => self.take_mark(),
+            Op::Ask => self.home(),
+            Op::Choose => self.choose(),
+            Op::Piece => self.with_code(self.focused(), |code, _, _| code.recenter()),
+            Op::Complete => {
+                let names = self.commands.iter().map(|c| c.name.as_str());
+                self.draft.complete(names);
+            }
+            Op::Newline => self.draft.insert('\n'),
+            Op::Erase => self.draft.erase(),
+            Op::EraseNext => self.draft.erase_next(),
+            Op::KillEnd => self.draft.kill_end(),
+            Op::KillStart => self.draft.kill_start(),
+            Op::KillWord => self.draft.kill_word(Direction::Back),
+            Op::KillNextWord => self.draft.kill_word(Direction::Forward),
+            Op::WordLeft => self.draft.word(Direction::Back),
+            Op::WordRight => self.draft.word(Direction::Forward),
+            Op::Older => self.draft.recall(Direction::Back),
+            Op::Newer => self.draft.recall(Direction::Forward),
+            Op::Down | Op::Up | Op::PageDown | Op::PageUp | Op::Top | Op::Bottom => {
+                self.scroll(op);
+            }
+            Op::Left | Op::Right | Op::Start | Op::End => self.sideways(op),
+            Op::PrevTurn | Op::NextTurn | Op::LastTurn => {
+                let (rows, width, height) = self.talk();
+                let talk = &mut self.conversation;
+                match op {
+                    Op::PrevTurn => talk.turn(Way::Back, &rows, width, height),
+                    Op::NextTurn => talk.turn(Way::On, &rows, width, height),
+                    _ => talk.latest(&rows, width, height),
+                }
+            }
+            Op::Jump | Op::Prefix => {}
+        }
+        None
+    }
+
+    /// Focuses the place whose jump key was typed after `C-x`, showing it if it is hidden.
+    fn jump(&mut self, typed: Option<char>) {
+        let stop = self
+            .jumps()
+            .into_iter()
+            .find_map(|(stop, key)| (Some(key) == typed).then_some(stop));
+        if let Some(stop) = stop {
+            self.close();
+            self.reach(stop);
+        }
+    }
+
+    fn cycle(&mut self, delta: isize) {
+        self.close();
+        let stops = layout::stops(self);
+        let here = self.focus.stop(&self.panes);
+        let at = stops.iter().position(|s| *s == here).unwrap_or(0);
+        let next = (at + stops.len()).saturating_add_signed(delta) % stops.len();
+        self.focus = Focus::on(stops[next], &self.panes);
+    }
+
+    /// Closes what is open in the focused pane: a mark, a verb list, or the input's attached
+    /// lines; a pane with nothing open gives focus back to the input line.
+    fn cancel(&mut self) {
+        match &mut self.focus {
+            Focus::Code {
+                mark: mark @ Mark::From(_),
+                ..
+            } => *mark = Mark::Off,
+            Focus::Items {
+                verbs: verbs @ Verbs::Open(_),
+                ..
+            } => *verbs = Verbs::Closed,
+            Focus::Input => self.draft.about = None,
+            Focus::List { .. } => self.close(),
+            Focus::Code { .. }
+            | Focus::Items { .. }
+            | Focus::Prose { .. }
+            | Focus::Conversation => {
+                self.home();
+            }
+        }
+    }
+
+    fn mark(&mut self) {
+        let cursor = self.code().map(|code| code.cursor);
+        if let (Focus::Code { mark, .. }, Some(cursor)) = (&mut self.focus, cursor) {
+            *mark = Mark::From(cursor);
+        }
+    }
+
+    /// Ends marking and attaches the marked lines to the next remark.
+    fn take_mark(&mut self) {
+        if let Focus::Code {
+            mark: Mark::From(from),
+            ..
+        } = self.focus
+            && let Some(span) = self.code().map(|code| code.range(from))
+        {
+            self.attach(span);
+        }
+    }
+
+    /// Opens the marked lines, or the cursor's line, in the editor.
+    fn edit(&self) -> Option<Intent> {
+        let Focus::Code { mark, .. } = &self.focus else {
+            return None;
+        };
+        let code = self.code()?;
+        let span = match mark {
+            Mark::From(from) => code.range(*from),
+            Mark::Off => code.range(code.cursor),
+        };
+        Some(Intent::Edit(span))
+    }
+
+    fn choose(&mut self) {
+        let verbs = self
+            .items()
+            .and_then(Items::current)
+            .map_or(0, |i| i.verbs.len());
+        if let (Focus::Items { verbs: open, .. }, 1..) = (&mut self.focus, verbs) {
+            *open = Verbs::Open(0);
+        }
+    }
+
+    fn pick(&mut self) -> Option<Intent> {
+        let Focus::Items {
+            pane,
+            verbs: Verbs::Open(n),
+        } = &self.focus
+        else {
+            return None;
+        };
+        let item = self.items()?.current()?;
+        let pick = Pick {
+            pane: pane.0.clone(),
+            item: item.id.clone(),
+            verb: item.verbs.get(*n)?.clone(),
+        };
+        // Whatever the skill makes of the verb, the owner types next.
+        self.home();
+        Some(Intent::Pick(pick))
+    }
+
+    fn send(&mut self) -> Option<Intent> {
+        if let Some(line) = self.draft.command() {
+            let line = line.trim().to_string();
+            let name = line.split_whitespace().next().unwrap_or_default();
+            if !self.commands.iter().any(|c| c.name == name) {
+                let known: Vec<String> = self
+                    .commands
+                    .iter()
+                    .map(|c| format!("/{}", c.name))
+                    .collect();
+                let unknown = match name {
+                    "" => "Type a command after the slash.".to_string(),
+                    name => format!("There is no command /{name}."),
+                };
+                self.error(&format!("{unknown} The commands are {}.", known.join(", ")));
+                return None;
+            }
+            self.draft.take();
+            self.conversation.open(Opener::Command(line.clone()));
+            return Some(Intent::Command(line));
+        }
+        if self.draft.text.trim().is_empty() {
+            return None;
+        }
+        let (text, about) = self.draft.take();
+        Some(Intent::Say(Remark { text, about }))
+    }
+
+    fn scroll(&mut self, op: Op) {
+        let area = self.body(self.focus.stop(&self.panes));
+        let height = usize::from(area.height).max(1);
+        let delta = distance(op, height);
+        match self.focus {
+            Focus::Code { .. } => self.with_code(self.focused(), |code, lines, height| match op {
+                Op::PageDown | Op::PageUp => code.page(distance(op, height), lines, height),
+                _ => code.step(delta, lines, height),
+            }),
+            Focus::Items { ref mut verbs, .. } => {
+                *verbs = Verbs::Closed;
+                let width = layout::text(area.width);
+                if let Some(Board::Items(items)) = self.board_mut() {
+                    match (op, items.capped(width, height)) {
+                        (Op::PageDown | Op::PageUp, Some((rows, room))) => {
+                            items.page(distance(op, room + 1), rows, room);
+                        }
+                        (Op::PageDown | Op::PageUp, None) => {
+                            let room = height.saturating_sub(usize::from(items.headed())).max(1);
+                            items.page(distance(op, room), items.block(width), room);
+                        }
+                        _ => items.step(delta),
+                    }
+                }
+            }
+            Focus::Prose { .. } => {
+                let width = layout::text(area.width).saturating_sub(1);
+                if let Some(Board::Prose(prose)) = self.board_mut() {
+                    let rows = wrap(&prose.text, width).len();
+                    prose.scroll(delta, rows, height);
+                }
+            }
+            Focus::Conversation => {
+                let (rows, width, height) = self.talk();
+                self.conversation.scroll(delta, &rows, width, height.max(1));
+            }
+            Focus::List { .. } => self.select(delta),
+            Focus::Input => match op {
+                Op::Up => self.draft.row(Direction::Back, layout::field(area)),
+                Op::Down => self.draft.row(Direction::Forward, layout::field(area)),
+                Op::Top => self.draft.edge(Direction::Back),
+                Op::Bottom => self.draft.edge(Direction::Forward),
+                _ => {
+                    let first = self
+                        .panes
+                        .iter()
+                        .position(|p| matches!(p.board, Board::Code(_)));
+                    self.with_code(first, |code, lines, height| {
+                        code.page(distance(op, height), lines, height);
+                    });
+                }
+            },
+        }
+    }
+
+    fn sideways(&mut self, op: Op) {
+        let delta: isize = if matches!(op, Op::Left | Op::Start) {
+            -1
+        } else {
+            1
+        };
+        let verbs = self
+            .items()
+            .and_then(Items::current)
+            .map_or(0, |i| i.verbs.len());
+        match self.focus {
+            Focus::Code { .. } => {
+                self.with_code(self.focused(), |code, _, _| code.shift(delta * 8))
+            }
+            Focus::Items {
+                verbs: Verbs::Open(ref mut n),
+                ..
+            } => *n = n.saturating_add_signed(delta).min(verbs.saturating_sub(1)),
+            Focus::Input => {
+                let width = layout::field(self.body(Stop::Input));
+                match op {
+                    Op::Start => self.draft.home(width),
+                    Op::End => self.draft.end(width),
+                    Op::Left => self.draft.step(Direction::Back),
+                    _ => self.draft.step(Direction::Forward),
+                }
+            }
+            Focus::Items { .. }
+            | Focus::Prose { .. }
+            | Focus::Conversation
+            | Focus::List { .. } => {}
+        }
+    }
+
+    /// The index of the focused pane.
+    fn focused(&self) -> Option<usize> {
+        match self.focus.stop(&self.panes) {
+            Stop::Pane(n) => Some(n),
+            Stop::Conversation | Stop::Input => None,
+        }
+    }
+
+    fn board(&self) -> Option<&Board> {
+        self.focused()
+            .and_then(|n| self.panes.get(n))
+            .map(|p| &p.board)
+    }
+
+    fn board_mut(&mut self) -> Option<&mut Board> {
+        let n = self.focused()?;
+        self.panes.get_mut(n).map(|p| &mut p.board)
+    }
+
+    fn code(&self) -> Option<&Code> {
+        match self.board()? {
+            Board::Code(code) => Some(code),
+            Board::Items(_) | Board::Prose(_) => None,
+        }
+    }
+
+    fn items(&self) -> Option<&Items> {
+        match self.board()? {
+            Board::Items(items) => Some(items),
+            Board::Code(_) | Board::Prose(_) => None,
+        }
+    }
+
+    /// Runs `change` on code pane `n` with its file's line count and its height.
+    fn with_code(&mut self, n: Option<usize>, change: impl FnOnce(&mut Code, usize, usize)) {
+        let Some(n) = n else { return };
+        let height = usize::from(self.body(Stop::Pane(n)).height).max(1);
+        let Some(Board::Code(code)) = self.panes.get(n).map(|p| &p.board) else {
+            return;
+        };
+        let lines = self.lines(&code.span.path, row(code.span.last) + 1);
+        if let Some(Board::Code(code)) = self.panes.get_mut(n).map(|p| &mut p.board) {
+            change(code, lines, height);
+        }
+    }
+}
+
+/// How far a vertical op moves in a pane `height` rows tall: a page keeps two rows in view.
+fn distance(op: Op, height: usize) -> isize {
+    let page = isize::try_from(height.saturating_sub(2).max(1)).unwrap_or(1);
+    match op {
+        Op::Down => 1,
+        Op::Up => -1,
+        Op::PageDown => page,
+        Op::PageUp => -page,
+        Op::Top => isize::MIN / 2,
+        Op::Bottom => isize::MAX / 2,
+        _ => 0,
+    }
+}

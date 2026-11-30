@@ -1,0 +1,186 @@
+package quack:walk@0.1.0;
+
+/// The walk through the code: the plan, the piece on screen, what has been seen.
+interface walker {
+  use quack:workspace/files@0.1.0.{span, failure};
+
+  /// A file of the plan as proposed: its path and the number of places in it
+  /// that need the owner's eyes.
+  record proposal {
+    path: string,
+    decisions: u32,
+  }
+
+  /// A part of the plan as proposed: one thing the code does, told by the files
+  /// that carry it, in walking order.
+  record proposed-part {
+    title: string,
+    /// One sentence saying what the part is about.
+    about: string,
+    sections: list<proposal>,
+  }
+
+  /// Something in scope that the walk will not visit, as the agent names it,
+  /// with the reason. The walker does not interpret either.
+  record omission {
+    what: string,
+    why: string,
+  }
+
+  /// A plan as proposed: the big picture, its parts in walking order, and what is left out.
+  record outline {
+    /// How the whole fits together, as prose. The walker does not interpret it.
+    synopsis: string,
+    parts: list<proposed-part>,
+    left-out: list<omission>,
+  }
+
+  variant progress {
+    pending,
+    current,
+    walked,
+    /// The owner handed this section to the agent.
+    delegated,
+  }
+
+  record section {
+    path: string,
+    lines: u32,
+    decisions: u32,
+    progress: progress,
+    /// Lines put in front of the owner as pieces.
+    shown: u32,
+    /// Lines named as plumbing and skipped.
+    skipped: u32,
+  }
+
+  /// A part of the plan with its sections, in walking order.
+  record part {
+    title: string,
+    about: string,
+    sections: list<section>,
+  }
+
+  /// The plan: the big picture, its parts in walking order, and what the walk leaves out.
+  record plan {
+    synopsis: string,
+    parts: list<part>,
+    left-out: list<omission>,
+  }
+
+  /// One type, one function, one decision or one premise.
+  record piece {
+    span: span,
+    title: string,
+  }
+
+  /// Lines of any file of the workspace put in front of the owner without being walked.
+  record reference {
+    span: span,
+    title: string,
+  }
+
+  /// What the code pane shows.
+  variant screen {
+    /// The walk's piece, when there is one.
+    walk,
+    /// A reference, laid over the walk's piece until the next show or move of the walk.
+    reference(reference),
+  }
+
+  variant stage {
+    /// No plan, or a plan the owner has not accepted.
+    planning,
+    walking,
+    /// Every section is walked or delegated.
+    finished,
+  }
+
+  /// Where a section is in the plan.
+  record place {
+    /// Index of its part.
+    part: u32,
+    /// Index of the section in walking order across the whole plan.
+    section: u32,
+  }
+
+  record position {
+    stage: stage,
+    /// The current section.
+    at: option<place>,
+    /// The walk's piece: the last one shown in the current section.
+    piece: option<piece>,
+    /// Pieces shown so far in the current section.
+    pieces: u32,
+    screen: screen,
+  }
+
+  /// A path of the plan and why it could not be measured.
+  record obstacle {
+    path: string,
+    failure: failure,
+  }
+
+  variant refusal {
+    /// The operation does not belong to the current stage.
+    wrong-stage(stage),
+    /// There is no plan, or the proposed one has no parts.
+    empty-plan,
+    /// The proposed plan's synopsis is blank.
+    blank-synopsis,
+    /// The part at this index has a blank title.
+    untitled(u32),
+    /// The part with this title says nothing about what it is about.
+    unexplained(string),
+    /// The part with this title has no sections.
+    empty-part(string),
+    /// Two parts have this title.
+    repeated-title(string),
+    /// A path appears twice in the plan.
+    repeated(string),
+    /// The left-out entry at this index names nothing.
+    unnamed-omission(u32),
+    /// The left-out entry that names this gives no reason.
+    unexplained-omission(string),
+    unreadable(obstacle),
+    /// The file of a reference could not be measured, or is empty.
+    unreadable-reference(obstacle),
+    /// The span is not in the current section's file.
+    off-section(string),
+    /// The span is empty or outside the file, which has this many lines.
+    out-of-range(u32),
+    /// A piece may not exceed this many lines.
+    too-long(u32),
+    no-such-section(u32),
+    /// The part at this index is not in the plan, or none of its sections is pending or current.
+    no-such-part(u32),
+    /// The current section has had no piece shown and nothing skipped; delegate it instead.
+    nothing-shown,
+  }
+
+  /// Sets the plan, replacing an earlier proposal. Only while planning.
+  propose: async func(outline: outline) -> result<plan, refusal>;
+  /// The owner accepts the plan; the first pending section becomes current.
+  begin: func() -> result<_, refusal>;
+
+  show: func(piece: piece) -> result<_, refusal>;
+  /// Puts a reference in front of the owner, replacing an earlier one; it changes nothing in the
+  /// walk. While walking or finished.
+  refer: async func(reference: reference) -> result<_, refusal>;
+  skip: func(span: span) -> result<_, refusal>;
+  /// Closes the current section as walked and makes the next pending one current.
+  advance: func() -> result<_, refusal>;
+  /// Marks a pending or current section, by its index across the plan, as delegated.
+  delegate: func(section: u32) -> result<_, refusal>;
+  /// Marks every pending or current section of a part as delegated.
+  delegate-part: func(part: u32) -> result<_, refusal>;
+
+  /// The plan as it stands, once one is proposed.
+  planned: func() -> option<plan>;
+  where-we-are: func() -> position;
+}
+
+world walk {
+  import quack:workspace/files@0.1.0;
+  export walker;
+}

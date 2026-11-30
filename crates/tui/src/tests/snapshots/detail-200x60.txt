@@ -1,0 +1,60 @@
+ long                                                                                                                                                                                             ready
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
+│  35          Self { sections }                                                                                                               ││▸? F1 a finding with a long detail                    │
+│  36      }                                                                                                                                   ││    The batch keeps every finding the walk records,   │
+│  37                                                                                                                                          ││    each with the rule it applies and the design it   │
+│  38      pub fn total(&self) -> u32 {                                                                                                        ││    proposes.                                         │
+│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││    A finding cannot be adopted while one of its      │
+│  40      }                                                                                                                                   ││    questions is unanswered, and the refusal names    │
+│  41                                                                                                                                          ││    the question.                                     │
+│  42      /// The next cursor, or none at the end of the plan.                                                                                ││    An adopted finding returns to open when a premise │
+│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            ││    it rests on fails, so the batch never holds an    │
+│  44▌         if cursor.piece + 1 < pieces {                                                                                                  ││    adoption the code no longer supports.             │
+│  45▌             return Some(Cursor {                                                                                                        ││    The last paragraph of a long detail says where    │
+│  46▌                 piece: cursor.piece + 1,                                                                                                ││    the finding is kept.                              │
+│  47▌                 ..cursor                                                                                                                ││    The batch keeps every finding the walk records,   │
+│  48▌             });                                                                                                                         ││    each with the rule it applies and the design it   │
+│  49▌         }                                                                                                                               ││    proposes.                                         │
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                   ││    A finding cannot be adopted while one of its      │
+│  51▌             return Some(Cursor {                                                                                                        ││    questions is unanswered, and the refusal names    │
+│  52▌                 section: cursor.section + 1,                                                                                            ││    the question.                                     │
+│  53▌                 piece: 0,                                                                                                               ││    An adopted finding returns to open when a premise │
+│  54▌             });                                                                                                                         ││    it rests on fails, so the batch never holds an    │
+│  55▌         }                                                                                                                               ││    adoption the code no longer supports.             │
+│  56▌         None                                                                                                                            ││    The last paragraph of a long detail says where    │
+│  57▌     }                                                                                                                                   ││    the finding is kept.                              │
+│  58▌ }                                                                                                                                       ││    The batch keeps every finding the walk records,   │
+│  59                                                                                                                                          ││    each with the rule it applies and the design it   │
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                                          ││    proposes.                                         │
+│  61  #[derive(Default)]                                                                                                                      ││    A finding cannot be adopted while one of its      │
+│  62  pub struct Coverage {                                                                                                                   ││    questions is unanswered, and the refusal names    │
+│  63      shown: BTreeMap<String, u32>,                                                                                                       ││    the question.                                     │
+│  64      skipped: BTreeMap<String, u32>,                                                                                                     ││    An adopted finding returns to open when a premise │
+│  65  }                                                                                                                                       ││    it rests on fails, so the batch never holds an    │
+│  66                                                                                                                                          ││    adoption the code no longer supports.             │
+│  67  impl Coverage {                                                                                                                         ││    The last paragraph of a long detail says where    │
+│  68      pub fn record(&mut self, piece: &Piece) {                                                                                           ││    the finding is kept.                              │
+│  69          let lines = piece.last - piece.first + 1;                                                                                       ││    The batch keeps every finding the walk records,   │
+│  70          let tally = match piece.kind {                                                                                                  ││    each with the rule it applies and the design it   │
+│  71              Kind::Decision => &mut self.shown,                                                                                          ││    proposes.                                         │
+│  72              Kind::Plumbing => &mut self.skipped,                                                                                        ││    A finding cannot be adopted while one of its      │
+│  73          };                                                                                                                              ││    questions is unanswered, and the refusal names    │
+│  74          *tally.entry(piece.path.clone()).or_default() += lines;                                                                         ││    the question.                                     │
+│  75      }                                                                                                                                   ││    An adopted finding returns to open when a premise │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│    it rests on fails, so the batch never holds an    │
+╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│    adoption the code no longer supports.             │
+│                                                                                                                                              ││    The last paragraph of a long detail says where    │
+│                                                                                                                                              ││    the finding is kept.                              │
+│                                                                                                                                              ││    The batch keeps every finding the walk records,   │
+│                                                                                                                                              ││    each with the rule it applies and the design it   │
+│                                                                                                                                              ││    proposes.                                         │
+│                                                                                                                                              ││    A finding cannot be adopted while one of its      │
+│                                                                                                                                              ││    questions is unanswered, and the refusal names    │
+│                                                                                                                                              ││    the question.                                     │
+│                                                                                                                                              ││    An adopted finding returns to open when a premise │
+│                                                                                                                                              ││    it rests on fails, so the batch never holds an    │
+│                                                                                                                                              ││    adoption the code no longer supports.             │
+│                                                                                                                                              ││    The last paragraph of a long detail says where   ↓│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+› Ask about the code, or type / for a command.
+ batch  RET verbs  C-n next  C-p previous  C-v more  M-v back  M-< first  M-> last · C-g input                                                                                       Tab pane  C-x more

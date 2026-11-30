@@ -1,0 +1,58 @@
+ walk · piece 3 of 9 · Plan::advance             src/walk.rs:43-58  ⠋ replying…
+ [c] conversation ─────────────────────────────────│ [b] batch ────────────── 4
+▌ why does advance return None here?               │▸? F1 advance skips empty…
+▌ [src/walk.rs:52-57]                              │    advance moves to the
+                                                   │    next section even when
+  · Read src/walk.rs:43-58                         │    it has no pieces.
+Because the plan is exhausted: the last section has│     adopt   reject
+no next piece, so the caller ends the              │ ✓ F2 Coverage::record ove…
+                                                   │ • F3 name the cast in fra…
+                                                   │ – F4 rename Kind to Weight
+                                                   │ [l] plan ────────── folded
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+                                                   │
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline              C-c interrupt · Tab pane  C-x more
+
+.SSSSqqq............qqq..........................qqqqqqqqqqqqqqqqq..A
+.qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.qqqqSSSSS.qqqqqqqqqqqqqqqqq
+AASSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS...............qAwwSSSSSSSSSSSSSSSSSSSSSSS
+AAqqqqqqqqqqqqqqqqqqq..............................q....qqqqqqqqqqqqqqqqqqqq
+...................................................q....qqqqqqqqqqqqqqqqqqqqqq
+qqqqqqqqqqqqqqqqqqqqqqqqqq.........................q....qqqqqqqqqqqqqqqqq
+...................................................q....qqqqqqq.qqqqqqqq
+...................................................qAgg
+...................................................qAqq
+...................................................qAqqqqqqqqqqqqqqqqqqqqqqqqqq
+...................................................q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+...................................................q
+AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..............SSSqqqqqqqqqqqqqSSSqqqqq..SSSqqqqq
+
+.  Text: 
+A  Accent: fg=Magenta BOLD
+F  Focus: fg=Magenta BOLD | REVERSED
+S  Strong: BOLD
+g  Good: fg=Green BOLD
+h  Hushed: DIM | ITALIC
+q  Quiet: DIM
+w  Warning: fg=Yellow BOLD

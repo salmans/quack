@@ -1,0 +1,25 @@
+[package]
+name = "quack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+host = { path = "../host" }
+agent = { path = "../agent" }
+tui = { path = "../tui" }
+ratatui.workspace = true
+crossterm.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["fs", "macros", "process", "rt-multi-thread", "sync", "time"] }
+serde_json.workspace = true
+humantime.workspace = true
+signal-hook.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

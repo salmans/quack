@@ -1,0 +1,88 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+quack is an interactive code review tool for the terminal. An AI agent (Claude Code, headless, on the owner's
+subscription) walks the owner through code one piece at a time; findings collect in a batch; nothing in the
+reviewed tree changes. The review rules live in a WebAssembly component that implements one skill. The host
+is uniform plumbing that could run any skill. `README.md` says how to run it.
+
+## Commands
+
+```sh
+just gate                      # fmt, clippy -D warnings, components, all tests, wasm validation, capability check
+just components                # build batch, walker, feedback, review; wrap; compose into target/quack/review.wasm
+just test                      # components and the probe skill, then cargo test --workspace
+cargo test -p walker           # one crate (component logic is tested natively)
+cargo test -p host --test session a_trap    # tests whose name matches
+cargo run -p tui --example demo             # the interface on a scripted fixture, no agent
+cargo run -p quack -- <dir>                 # a real session (needs `just components`)
+just install                   # release binary on PATH and the skill under ~/.local/share/quack
+cargo test -p quack live -- --ignored --nocapture   # live tests against the real CLI; they use subscription quota
+```
+
+Host and binary tests load `target/quack/review.wasm`, so run `just components` (or `just test`) first.
+
+## Architecture
+
+- `wit/` is the contract. `wit/deps/skill/skill.wit` is what any skill is to the host: a manifest (prompt,
+  tools, commands), `call` for the agent's tool calls, `act` for the owner's actions, `render` for the view
+  (panes as data), and effects. `wit/deps/workspace/` is what the host gives a skill: `files` and `history`
+  (read-only git). `batch`, `walk` and `feedback` are the review skill's three inner interfaces.
+- `components/` are built for `wasm32-unknown-unknown`, wrapped with `wasm-tools component new`, and composed
+  with `wac plug`. They import no `wasi:*`; `just capabilities` asserts each one's exact imports and exports.
+  `batch` stores findings, `walker` holds the plan and what has been seen, `feedback` keeps the agent's read of
+  each piece shown and what the owner made of each observation (a recommendation reaches the batch only once the
+  owner confirms it), `review` is the skill: it maps tools, commands and verbs onto the other three and renders
+  the view. Each has `bindings.rs` (the only declaration of
+  contract types), logic modules that take imports as traits, and a thin `glue.rs`.
+- `crates/host` runs a skill with wasmtime. A `Session` is an event log: every `call` and `act` is written
+  with its outcome AND every read the skill made from the host during it. Opening a session replays the log
+  into a fresh instance and serves those reads back, so replay never touches the repository. A trap is
+  recovered by replaying without the trapping event.
+  `Session::check` replays without opening the log for writing; `quack check` uses it.
+- `crates/agent` runs `claude -p` with stream-json both ways and serves a skill's tools to it over an
+  in-process MCP server. The agent's built-in tools are limited to Read, Grep, Glob; the flag set and what each
+  flag does are in `docs/transport.md`.
+- `crates/tui` is a screen model, a pure `draw`, and key handling that returns intents. One keymap table
+  serves both the handler and the hint line.
+- `crates/quack` wires them. `core.rs` is the single owner of the session, the screen and the agent's turns;
+  everything reaches it as one ordered stream of inputs. `notes.rs` alone knows where the owner's notes live
+  (`.quack/<skill>.md`, self-ignoring, and `<config>/quack/<skill>.md`) and appends them to the skill's prompt.
+  `settings.rs` is the one order of precedence for the standing settings (flag, session, `QUACK_`
+  variable, `config.rs`'s `<config>/quack/config.toml`, default); `highlight.rs` is the highlight.
+- `follow.rs` in `crates/quack` is the editor that follows the code: `Emacs` (all its elisp is in
+  `follow/emacs.rs`, including the `quack-piece` face it defines for the `highlight` setting unless
+  the owner defined it), a command `Template`, or a test `Script`, run on a task of its own. The core decides
+  when to send (in `refresh`, by comparing the view's code span with the one last sent) and takes the
+  editor's answers as `Input::Follow`; the screen learns only a `Reading` (pane, editor, or both).
+- `skill/review.md` is the agent's prompt, embedded in the review component at build time. After changing it,
+  rebuild the components.
+
+## Rules that are easy to break
+
+- Async (`docs/async.md`): no borrow of component state across an `.await`; a sync export (`render`) cannot
+  wait on an async import; a trap poisons the whole composed instance.
+- Every host import goes through `crates/host/src/read.rs` so that it is recorded and replayed. A new import
+  needs an `Import` type, a `Read` variant and an adapter method that calls `ask`, nothing else.
+- Read-only git is an allowlist (`crates/host/src/history/rule.rs`): an option not listed for a subcommand is
+  refused. Adding one means reading that option's documentation for anything that writes or runs a program.
+- Changing the text of a tool reply or a `[tool]` line changes replay outcomes: sessions recorded before it
+  diverge on resume.
+
+## Code shape
+
+Design the type before the code. Every change and review is held to these:
+
+- Invariants live in types, not call order. A parameter whose valid values are a subset of its type is a
+  missing newtype or enum. A role is an enum, never an `Option`/`bool` pair.
+- One authority per rule: extend the existing table, trait or path; do not add a second mechanism beside it.
+  A tool, a command and a verb are each one type or one table entry that gives name, description, parsing
+  and action together.
+- Generated binding types are the vocabulary; no mirror copies of contract types.
+- Names carry the concept: short verb or noun, no `get_`/`lookup_` prefixes, no `_for_`/`_by_` chains.
+- A crate's surface is a small named set in `lib.rs`; no dependency's types in it.
+- Comments are one line where the code cannot say it, about what the code does now.
+- No `unwrap`/`expect` outside tests; no `unsafe`.
+- Everything the owner or the agent reads is a plain complete sentence.
+- Commit subjects are imperative, subject only, and never mention AI or assistants.

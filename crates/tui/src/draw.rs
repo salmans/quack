@@ -1,0 +1,953 @@
+use std::iter;
+
+use host::{Item, Tone};
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Clear, Widget};
+use unicode_width::UnicodeWidthStr;
+
+use crate::arrangement::Column;
+use crate::board::{Board, Code, Items, News, Prose, Shown, row};
+use crate::conversation::{Agent, Scroll, place};
+use crate::draft::PROMPT;
+use crate::focus::{CONVERSATION, Focus, Mark, PANES, Verbs};
+use crate::keymap::{self, Context, Hint, Pending};
+use crate::layout::{
+    self, Areas, Chrome, Lead, MIN_HEIGHT, MIN_WIDTH, Meter, Placement, State, Stop, Strip,
+};
+use crate::markup;
+use crate::screen::{Reading, Screen};
+use crate::source::Source;
+use crate::style::{self, Colour, Role};
+use crate::wrap::{self, clip, ellipsis, shorten, wrap, wrap_styled};
+
+/// What the opening says to do.
+const OPENING: &str = "Tell the agent below what to look at; its panes open here.";
+
+/// Draws the whole screen into the frame.
+pub fn draw(frame: &mut Frame, screen: &Screen) {
+    let area = frame.area();
+    let cursor = match layout::place(area, screen) {
+        Placement::Fits(areas) => whole(frame.buffer_mut(), &areas, screen),
+        Placement::TooSmall => {
+            let line = Line::from(Span::styled(
+                format!("The terminal must be at least {MIN_WIDTH}x{MIN_HEIGHT} for quack."),
+                Role::Quiet.style(),
+            ));
+            line.centered().render(area, frame.buffer_mut());
+            None
+        }
+    };
+    if screen.look.colour == Colour::Off {
+        style::strip(frame.buffer_mut());
+    }
+    if let Some(cursor) = cursor {
+        frame.set_cursor_position(cursor);
+    }
+}
+
+/// Draws every part in its area and returns where the terminal cursor goes, if it shows.
+fn whole(buf: &mut Buffer, areas: &Areas, screen: &Screen) -> Option<Position> {
+    status(buf, areas.status, screen);
+    if let Some(room) = areas.opening {
+        opening(buf, room);
+    }
+    for (n, rect) in &areas.panes {
+        if let Some(shown) = screen.panes.get(*n) {
+            let key = screen.jump_key(Stop::Pane(*n));
+            pane(buf, *rect, areas.chrome, shown, key, screen);
+        }
+    }
+    if let Some(divider) = areas.divider {
+        for y in divider.top()..divider.bottom() {
+            buf[(divider.x, y)]
+                .set_symbol(style::DIVIDER)
+                .set_style(Role::Quiet.style());
+        }
+    }
+    if let Some(area) = areas.conversation {
+        conversation(buf, area, areas.chrome, screen);
+    }
+    if let Some(row) = &areas.strip {
+        strip(buf, row, screen);
+    }
+    if let (Focus::List { row, .. }, Some(area)) = (&screen.focus, areas.list) {
+        list(buf, area, *row, screen);
+    }
+    hint(buf, areas.hint, screen);
+    input(buf, areas.input, screen)
+}
+
+/// The strip: its word, then each pane not drawn with its jump key and its name, and the mark of
+/// what the skill changed in it.
+fn strip(buf: &mut Buffer, strip: &Strip, screen: &Screen) {
+    let lead = match strip.lead {
+        Lead::Hidden => "hidden",
+        Lead::Zoomed => "zoomed",
+    };
+    let mut spans = vec![Span::styled(format!(" {lead}"), Role::Quiet.style())];
+    for n in &strip.panes {
+        let Some(shown) = screen.panes.get(*n) else {
+            continue;
+        };
+        spans.push(Span::raw("  "));
+        if let Some(key) = screen.jump_key(Stop::Pane(*n)) {
+            spans.push(Span::styled(format!("[{key}] "), Role::Quiet.style()));
+        }
+        spans.push(Span::styled(shown.title.clone(), Role::Text.style()));
+        spans.extend(news(shown));
+    }
+    ellipsis(&Line::from(spans), usize::from(strip.area.width)).render(strip.area, buf);
+}
+
+/// The mark of what the skill changed in a pane since it was last drawn, if anything.
+fn news(shown: &Shown) -> Option<Span<'static>> {
+    let mark = match shown.news() {
+        News::Nothing => return None,
+        News::Items(count) => format!(" {}{count}", style::NEW),
+        News::Changed => format!(" {}", style::CHANGED),
+    };
+    Some(Span::styled(mark, Role::Accent.style()))
+}
+
+/// The pane list over the screen: a box in the accent named on its top border, a row for each
+/// place with its jump key, name, column and state, the selected one as a chip, then a quiet rule
+/// and the list's keys.
+fn list(buf: &mut Buffer, area: Rect, selected: usize, screen: &Screen) {
+    Clear.render(area, buf);
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Role::Accent.style())
+        .title(Line::from(vec![
+            Span::styled("─ ", Role::Accent.style()),
+            Span::styled(PANES, Role::Accent.style()),
+            Span::raw(" "),
+        ]))
+        .render(area, buf);
+    let inner = Rect {
+        x: area.x + 2,
+        y: area.y + 1,
+        width: area.width.saturating_sub(4),
+        height: area.height.saturating_sub(2),
+    };
+    let hints = keymap::hints(&[Context::List], Pending::Nothing);
+    let keys = layout::flow(&hints, usize::from(inner.width));
+    let room = usize::from(inner.height)
+        .saturating_sub(keys.len() + 1)
+        .max(1);
+    let rows = layout::rows(screen);
+    let top = selected.saturating_sub(room - 1);
+    let names = rows.iter().map(|row| name(screen, row.stop).width());
+    let wide = names.max().unwrap_or(0).min(usize::from(inner.width) / 2);
+    let lines = rows.iter().enumerate().skip(top).map(|(n, row)| {
+        let key = screen
+            .jump_key(row.stop)
+            .map_or_else(|| "    ".to_string(), |key| format!("[{key}] "));
+        let column = match row.stop {
+            Stop::Pane(p) => match layout::column(screen, p) {
+                Column::Main => "main",
+                Column::Side => "side",
+            },
+            Stop::Conversation | Stop::Input => "",
+        };
+        let name = shorten(name(screen, row.stop), wide);
+        let mut spans = vec![
+            Span::styled(key, Role::Quiet.style()),
+            Span::styled(format!("{name:<wide$}  "), Role::Text.style()),
+            Span::styled(format!("{column:<4}  "), Role::Quiet.style()),
+            Span::styled(standing(row.state), Role::Quiet.style()),
+        ];
+        if let Stop::Pane(p) = row.stop
+            && let Some(shown) = screen.panes.get(p)
+        {
+            spans.extend(news(shown));
+        }
+        let line = ellipsis(&Line::from(spans), usize::from(inner.width));
+        match n == selected {
+            true => Line::from(format!("{line:<width$}", width = usize::from(inner.width)))
+                .style(Role::Chip.style()),
+            false => line,
+        }
+    });
+    let shown = Rect {
+        height: u16::try_from(room).unwrap_or(inner.height),
+        ..inner
+    };
+    rows_into(buf, shown, lines);
+    let rule = Rect {
+        y: shown.bottom(),
+        height: 1,
+        ..inner
+    };
+    Line::from(Span::styled(
+        style::RULE.repeat(usize::from(inner.width)),
+        Role::Quiet.style(),
+    ))
+    .render(rule, buf);
+    let keys = keys.into_iter().map(|row| {
+        let row: Vec<&Hint> = row;
+        let spans: Vec<Span<'static>> = row
+            .iter()
+            .enumerate()
+            .flat_map(|(n, hint)| {
+                let gap = Span::raw(if n == 0 { "" } else { "  " });
+                iter::once(gap).chain(pair(hint))
+            })
+            .collect();
+        Line::from(spans)
+    });
+    let below = Rect {
+        y: rule.bottom(),
+        height: inner.bottom().saturating_sub(rule.bottom()),
+        ..inner
+    };
+    rows_into(buf, below, keys);
+}
+
+/// What the pane list and the strip call a place.
+fn name(screen: &Screen, stop: Stop) -> &str {
+    match stop {
+        Stop::Pane(n) => screen.panes.get(n).map_or("", |p| p.title.as_str()),
+        Stop::Conversation => CONVERSATION,
+        Stop::Input => "",
+    }
+}
+
+/// A row's state as the pane list says it.
+fn standing(state: State) -> &'static str {
+    match state {
+        State::Shown => "shown",
+        State::Folded => "folded",
+        State::Hidden => "hidden",
+        State::Zoomed => "zoomed",
+        State::Crowded => "no room",
+        State::Editor => "in the editor",
+    }
+}
+
+/// The status line: the skill's status on the left, its first part strong and its separators
+/// quiet, and the session's own facts on the right.
+fn status(buf: &mut Buffer, area: Rect, screen: &Screen) {
+    let facts = Line::from(facts(screen, layout::facts(area.width)));
+    let right = u16::try_from(facts.width()).unwrap_or(area.width);
+    let left = Rect {
+        width: area.width.saturating_sub(right + 1),
+        ..area
+    };
+    let text = shorten(&screen.status, usize::from(left.width).saturating_sub(1));
+    let mut spans = vec![Span::raw(" ")];
+    for (n, part) in text.split(" · ").enumerate() {
+        let role = match n {
+            0 => Role::Strong,
+            _ => {
+                spans.push(Span::styled(" · ", Role::Quiet.style()));
+                Role::Text
+            }
+        };
+        spans.push(Span::styled(part.to_string(), role.style()));
+    }
+    Line::from(spans).render(left, buf);
+    facts.right_aligned().render(area, buf);
+}
+
+/// The session's facts in at most `room` columns: what the agent is doing, always; then, as they
+/// fit, the piece's place while the code pane is hidden, whether the editor follows, and the model.
+fn facts(screen: &Screen, room: usize) -> Vec<Span<'static>> {
+    let piece = screen.panes.iter().find_map(|shown| match &shown.board {
+        Board::Code(code) if screen.reading == Reading::Editor => Some(place(&code.span)),
+        Board::Code(_) | Board::Items(_) | Board::Prose(_) => None,
+    });
+    let following = match screen.reading {
+        Reading::Editor | Reading::Both => Some("following".to_string()),
+        Reading::Pane => None,
+    };
+    let state = state(screen);
+    let mut used: usize = state.iter().map(Span::width).sum();
+    let mut spans = Vec::new();
+    for fact in [piece, following, screen.model.clone()]
+        .into_iter()
+        .flatten()
+    {
+        let width = fact.width() + 2;
+        if used + width <= room {
+            used += width;
+            spans.push(Span::styled(fact, Role::Quiet.style()));
+            spans.push(Span::raw("  "));
+        }
+    }
+    spans.extend(state);
+    spans
+}
+
+/// The agent's state in a field of fixed width, so that nothing beside it moves when it changes:
+/// the spinner and what the agent does while it works, a quiet word while it waits, each word
+/// flush right.
+fn state(screen: &Screen) -> Vec<Span<'static>> {
+    let frame = style::SPINNER[screen.spin % style::SPINNER.len()];
+    let (glyph, word, role) = match screen.conversation.agent {
+        Agent::Idle => (" ", "ready", Role::Quiet),
+        Agent::Thinking => (frame, "working…", Role::Text),
+        Agent::Replying => (frame, "replying…", Role::Text),
+    };
+    vec![
+        Span::styled(glyph, Role::Accent.style()),
+        Span::styled(format!(" {word:>9} "), role.style()),
+    ]
+}
+
+/// The opening: the mark, what to do, and the keys that matter, in the middle of `area`.
+fn opening(buf: &mut Buffer, area: Rect) {
+    let mut keys = Vec::new();
+    for (n, hint) in keymap::opening().iter().enumerate() {
+        if n > 0 {
+            keys.push(Span::raw("   "));
+        }
+        keys.extend(pair(hint));
+    }
+    let words = [
+        Line::from(Span::styled("quack", Role::Accent.style())),
+        Line::default(),
+        Line::from(Span::styled(OPENING, Role::Text.style())),
+        Line::default(),
+        Line::from(keys),
+    ];
+    let mut lines = Vec::new();
+    if layout::mark(area, words.len()) {
+        let wide = style::DUCK.iter().map(|row| row.width()).max().unwrap_or(0);
+        lines.extend(
+            style::DUCK
+                .iter()
+                .map(|row| Line::from(Span::styled(format!("{row:<wide$}"), Role::Text.style()))),
+        );
+    }
+    lines.extend(words);
+    let count = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let top = area.y + area.height.saturating_sub(count) / 2;
+    let room = Rect {
+        y: top,
+        height: area.bottom().saturating_sub(top),
+        ..area
+    };
+    rows_into(buf, room, lines.into_iter().map(Line::centered));
+}
+
+/// What a title bar says: the jump key, the name and the place it shows on the left, a note on
+/// the right.
+struct Title<'a> {
+    key: Option<char>,
+    name: &'a str,
+    place: Option<String>,
+    note: String,
+}
+
+/// Draws a pane's frame and its title bar. In rules the bar is the top row, a quiet rule between
+/// the title and the note, or, focused, a strip in the focus role across the width. In boxes it is
+/// the top border of a rounded box, the title as a chip in the focus role and the border in the
+/// accent while focused.
+fn frame(buf: &mut Buffer, area: Rect, chrome: Chrome, title: &Title, focused: bool) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let row = Rect { height: 1, ..area };
+    let bar = match chrome {
+        Chrome::Rules if focused => {
+            buf.set_style(row, Role::Focus.style());
+            row
+        }
+        Chrome::Rules => row,
+        Chrome::Boxes => {
+            let border = if focused { Role::Accent } else { Role::Quiet };
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(border.style())
+                .render(area, buf);
+            Rect {
+                x: row.x + 2,
+                width: row.width.saturating_sub(4),
+                ..row
+            }
+        }
+    };
+    let paint = |role: Role| match (chrome, focused) {
+        (Chrome::Rules, true) => Style::new(),
+        (Chrome::Boxes, true) => Role::Focus.style(),
+        (_, false) => role.style(),
+    };
+    let mut left = vec![Span::styled(" ", paint(Role::Text))];
+    if let Some(key) = title.key {
+        left.push(Span::styled(format!("[{key}] "), paint(Role::Quiet)));
+    }
+    left.push(Span::styled(title.name.to_string(), paint(Role::Strong)));
+    if let Some(place) = &title.place {
+        left.push(Span::styled(format!(" · {place}"), paint(Role::Quiet)));
+    }
+    left.push(Span::styled(" ", paint(Role::Text)));
+    let note_look = match (chrome, focused) {
+        (Chrome::Rules, true) => Style::new(),
+        (Chrome::Boxes, true) => Role::Accent.style(),
+        (_, false) => Role::Quiet.style(),
+    };
+    let right = match title.note.is_empty() {
+        true => Line::default(),
+        false => Line::from(Span::styled(format!(" {} ", title.note), note_look)),
+    };
+    let room = usize::from(bar.width).saturating_sub(right.width());
+    let left = clip(&Line::from(left), 0, room);
+    let gap = u16::try_from(left.width()).unwrap_or(bar.width);
+    left.render(bar, buf);
+    let end = bar
+        .right()
+        .saturating_sub(u16::try_from(right.width()).unwrap_or(0));
+    right.right_aligned().render(bar, buf);
+    if (chrome, focused) == (Chrome::Rules, false) {
+        for x in bar.x + gap..end {
+            buf[(x, bar.y)]
+                .set_symbol(style::RULE)
+                .set_style(Role::Quiet.style());
+        }
+    }
+}
+
+fn pane(
+    buf: &mut Buffer,
+    area: Rect,
+    chrome: Chrome,
+    shown: &Shown,
+    key: Option<char>,
+    screen: &Screen,
+) {
+    let focused = screen.focus.pane() == Some(&shown.id);
+    let body = layout::body(area, chrome);
+    let mut title = Title {
+        key,
+        name: &shown.title,
+        place: None,
+        note: String::new(),
+    };
+    match &shown.board {
+        Board::Code(code) => {
+            let source = screen.sources.get(&code.span.path);
+            let lines = source.map_or(0, |s| s.lines.len());
+            let top = code.window(lines, usize::from(body.height));
+            let bottom = (top + usize::from(body.height)).min(lines);
+            title.place = Some(place(&code.span));
+            title.note = format!("{}-{} of {lines}", top + 1, bottom);
+            frame(buf, area, chrome, &title, focused);
+            let marked = match (&screen.focus, focused) {
+                (
+                    Focus::Code {
+                        mark: Mark::From(from),
+                        ..
+                    },
+                    true,
+                ) => Some(code.range(*from)),
+                _ => screen.draft.about.clone(),
+            };
+            let cursor = focused.then_some(code.cursor);
+            let colours = style::code(screen.look);
+            code_body(buf, body, code, source, (marked.as_ref(), cursor), &colours);
+        }
+        Board::Items(items) => {
+            title.note = items.items.len().to_string();
+            frame(buf, area, chrome, &title, focused);
+            let verbs = match &screen.focus {
+                Focus::Items { verbs, .. } if focused => *verbs,
+                _ => Verbs::Closed,
+            };
+            items_body(buf, body, items, verbs, focused);
+        }
+        Board::Prose(prose) => {
+            if body.height == 0 {
+                title.note = "folded".to_string();
+            }
+            frame(buf, area, chrome, &title, focused);
+            prose_body(buf, body, prose);
+        }
+    }
+}
+
+/// The code with a gutter of line numbers: the span's numbers strong beside the accent's bar and
+/// on its background, marked lines on theirs, the cursor's number as a chip.
+fn code_body(
+    buf: &mut Buffer,
+    area: Rect,
+    code: &Code,
+    source: Option<&Source>,
+    (marked, cursor): (Option<&host::Span>, Option<usize>),
+    colours: &style::Code,
+) {
+    let Some(source) = source else {
+        let line = Line::from(Span::styled(
+            format!(" {} is loading.", code.span.path),
+            Role::Quiet.style(),
+        ));
+        line.render(area, buf);
+        return;
+    };
+    let lines = source.lines.len();
+    let digits = lines.to_string().len().max(3);
+    let gutter = digits + 3;
+    let text_width = usize::from(area.width).saturating_sub(gutter);
+    let top = code.window(lines, usize::from(area.height));
+    let within = |span: &host::Span, r: usize| (row(span.first)..=row(span.last)).contains(&r);
+    for (y, r) in (area.top()..area.bottom()).zip(top..lines) {
+        let rect = row_of(area, y);
+        let in_span = within(&code.span, r);
+        let in_mark = marked.is_some_and(|m| m.path == code.span.path && within(m, r));
+        if in_mark {
+            buf.set_style(rect, colours.marked);
+        } else if in_span {
+            buf.set_style(rect, colours.span);
+        }
+        let (lead, number) = match (cursor == Some(r), in_mark, in_span) {
+            (true, _, _) => (style::SELECTED, Role::Chip),
+            (false, true, _) => (style::MARKING, Role::Strong),
+            (false, false, true) => (" ", Role::Strong),
+            (false, false, false) => (" ", Role::Quiet),
+        };
+        let bar = if in_span { style::BAR } else { " " };
+        let mut spans = vec![
+            Span::styled(lead, Role::Accent.style()),
+            Span::styled(format!("{:>digits$}", r + 1), number.style()),
+            Span::styled(bar, Role::Accent.style()),
+            Span::raw(" "),
+        ];
+        if let Some(text) = source.lines.get(r) {
+            spans.extend(clip(text, code.left, text_width).spans);
+        }
+        Line::from(spans).render(rect, buf);
+    }
+}
+
+fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused: bool) {
+    if items.items.is_empty() {
+        Line::from(Span::styled(
+            "  There is nothing here yet.",
+            Role::Hushed.style(),
+        ))
+        .render(area, buf);
+        return;
+    }
+    let width = layout::text(area.width);
+    let capped = items.capped(width, usize::from(area.height));
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut selected = (0, 0);
+    // The rows of the items above, by depth, that head the item being drawn.
+    let mut heads: Vec<(u8, usize)> = Vec::new();
+    let mut heading = None;
+    // The end of the rows the selected item heads.
+    let mut reach = 0;
+    let chosen_depth = items.current().map_or(0, |item| item.depth);
+    for (n, item) in items.items.iter().enumerate() {
+        let chosen = n == items.selected;
+        let leads = items.heads(n);
+        let start = rows.len();
+        if n > items.selected && reach == start && item.depth > chosen_depth {
+            reach = start + 1;
+        }
+        while heads.last().is_some_and(|(depth, _)| *depth >= item.depth) {
+            heads.pop();
+        }
+        if chosen {
+            heading = heads.last().map(|(_, row)| *row);
+        }
+        heads.push((item.depth, start));
+        let pick = match (chosen, focused) {
+            (true, true) => Pick::Lit,
+            (true, false) => Pick::Marked,
+            (false, _) => Pick::No,
+        };
+        let progress = items.progress(n).filter(|_| leads);
+        rows.push(item_row(item, pick, leads, progress, width));
+        if chosen {
+            let detail = detail(item, width);
+            match capped {
+                Some((_, room)) => rows.extend(cap(detail, item.depth, items.paged, room)),
+                None => rows.extend(detail),
+            }
+            if !item.verbs.is_empty() {
+                let indent = "  ".repeat(usize::from(item.depth));
+                let verbs = verb_row(&indent, &item.verbs, verbs, focused);
+                rows.push(clip(&verbs, 0, width));
+            }
+            selected = (start, rows.len());
+            reach = rows.len();
+        }
+    }
+    // The selection is kept in view with as many of the rows it heads as fit, paged as far as the
+    // owner paged it; when its heading would scroll away, the heading stays as the first row.
+    let height = usize::from(area.height);
+    let paged = match capped {
+        Some(_) => 0,
+        None => items.paged,
+    };
+    let window = |height: usize| {
+        let end = selected.1.max(reach.min(selected.0 + height));
+        let last = end.saturating_sub(height);
+        match last <= selected.0 {
+            true => last,
+            false => (selected.0 + paged).min(last),
+        }
+    };
+    let top = window(height);
+    let pinned = heading
+        .filter(|row| *row < top && height > 1)
+        .and_then(|row| rows.get(row).cloned());
+    let count = rows.len();
+    let (top, shown) = match pinned {
+        Some(line) => {
+            let top = window(height - 1);
+            let shown = iter::once(line).chain(rows.into_iter().skip(top));
+            rows_into(buf, area, shown);
+            (top, height - 1)
+        }
+        None => {
+            rows_into(buf, area, rows.into_iter().skip(top));
+            (top, height)
+        }
+    };
+    let above = top > usize::from(height > shown);
+    signs(buf, area, above, top + shown < count);
+}
+
+/// How an item's row shows the selection: as a chip across the row in a focused pane, by its
+/// marker in another, or not at all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Lit,
+    Marked,
+    No,
+}
+
+/// An item's row: the selection's marker, the indent, the tone's marker and the label; a header
+/// also has a meter of what it heads.
+fn item_row(
+    item: &Item,
+    pick: Pick,
+    leads: bool,
+    progress: Option<(usize, usize)>,
+    width: usize,
+) -> Line<'static> {
+    let (marker, tone) = style::tone(item.tone);
+    let label = match (item.tone, leads, pick) {
+        (Tone::Muted, _, Pick::No | Pick::Marked) => Role::Quiet,
+        (_, true, _) | (_, _, Pick::Lit | Pick::Marked) => Role::Strong,
+        _ => Role::Text,
+    };
+    let paint = |role: Role| match pick {
+        Pick::Lit => Style::new(),
+        Pick::Marked | Pick::No => role.style(),
+    };
+    let lead = match pick {
+        Pick::Lit | Pick::Marked => style::SELECTED,
+        Pick::No => " ",
+    };
+    let mut row = Line::from(vec![
+        Span::styled(lead, paint(Role::Accent)),
+        Span::raw("  ".repeat(usize::from(item.depth))),
+        Span::styled(format!("{marker} "), paint(tone)),
+    ]);
+    let before = row.width();
+    let meter = progress.and_then(|(settled, all)| {
+        let (bar, count) = (meter(settled, all, true), meter(settled, all, false));
+        let label = before + item.label.width();
+        match layout::meter(width, label, bar.width(), count.width()) {
+            Meter::Bar => Some(bar),
+            Meter::Count => Some(count),
+            Meter::Off => None,
+        }
+    });
+    let meter_width = meter.as_ref().map_or(0, Line::width);
+    let room = width.saturating_sub(meter_width);
+    let text = wrap::label(&item.label, room.saturating_sub(before));
+    row.spans.push(Span::styled(text, label.style()));
+    let mut row = ellipsis(&row, room);
+    if let Some(meter) = meter {
+        let pad = room.saturating_sub(row.width());
+        row.spans.push(Span::raw(" ".repeat(pad)));
+        let lit = pick == Pick::Lit;
+        row.spans.extend(meter.spans.into_iter().map(|mut span| {
+            if lit {
+                span.style = Style::new();
+            }
+            span
+        }));
+    }
+    match pick {
+        Pick::Lit => row.style(Role::Chip.style()),
+        Pick::Marked | Pick::No => row,
+    }
+}
+
+/// How many of a header's items are settled: the count, with a bar of four before it if `bar`.
+fn meter(settled: usize, all: usize, bar: bool) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    if bar {
+        let full = settled * 4 / all.max(1);
+        spans.push(Span::styled(
+            style::SETTLED.repeat(full),
+            Role::Strong.style(),
+        ));
+        spans.push(Span::styled(
+            style::RULE.repeat(4 - full),
+            Role::Quiet.style(),
+        ));
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled(
+        format!("{settled}/{all}"),
+        Role::Quiet.style(),
+    ));
+    Line::from(spans)
+}
+
+/// The selected item's detail, wrapped and indented under its label as [`crate::wrap::indented`]
+/// counts it.
+fn detail(item: &Item, width: usize) -> Vec<Line<'static>> {
+    let indent = 4 + 2 * usize::from(item.depth);
+    item.detail
+        .iter()
+        .flat_map(|p| wrap_styled(&markup::detail(p), width.saturating_sub(indent)))
+        .map(|row| {
+            let mut spans = vec![Span::raw(" ".repeat(indent))];
+            spans.extend(row.spans);
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// The rows of a capped detail: `room` rows from `paged` on, and a quiet note of how many rows are
+/// above and below them.
+fn cap(detail: Vec<Line<'static>>, depth: u8, paged: usize, room: usize) -> Vec<Line<'static>> {
+    let count = detail.len();
+    let top = paged.min(count.saturating_sub(room));
+    let below = count - top - room.min(count);
+    let noun = |n: usize| if n == 1 { "row" } else { "rows" };
+    let more = style::MORE;
+    let note = match (top, below) {
+        (0, below) => format!("{more} {below} more {}", noun(below)),
+        (above, 0) => format!("{more} {above} {} above", noun(above)),
+        (above, below) => format!("{more} {above} {} above, {below} below", noun(above)),
+    };
+    let indent = " ".repeat(4 + 2 * usize::from(depth));
+    detail
+        .into_iter()
+        .skip(top)
+        .take(room)
+        .chain([Line::from(vec![
+            Span::raw(indent),
+            Span::styled(note, Role::Quiet.style()),
+        ])])
+        .collect()
+}
+
+/// Arrows in a pane's last column saying that more rows are above or below.
+fn signs(buf: &mut Buffer, area: Rect, above: bool, below: bool) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let x = area.right() - 1;
+    if above {
+        buf[(x, area.top())]
+            .set_symbol(style::ABOVE)
+            .set_style(Role::Accent.style());
+    }
+    if below {
+        buf[(x, area.bottom() - 1)]
+            .set_symbol(style::BELOW)
+            .set_style(Role::Accent.style());
+    }
+}
+
+/// Renders one line per row of `area`, top down, until either runs out.
+fn rows_into<'a>(buf: &mut Buffer, area: Rect, lines: impl Iterator<Item = Line<'a>>) {
+    for (y, line) in (area.top()..area.bottom()).zip(lines) {
+        line.render(row_of(area, y), buf);
+    }
+}
+
+fn row_of(area: Rect, y: u16) -> Rect {
+    Rect {
+        y,
+        height: 1,
+        ..area
+    }
+}
+
+/// The selected item's verbs, in the same places whether they are open or not: quiet while closed
+/// in a pane without focus, chips while open, the chosen one in the focus role.
+fn verb_row(indent: &str, names: &[String], verbs: Verbs, focused: bool) -> Line<'static> {
+    let mut spans = vec![Span::raw(format!("    {indent}"))];
+    for (n, name) in names.iter().enumerate() {
+        let role = match verbs {
+            Verbs::Open(chosen) if chosen == n => Role::Focus,
+            Verbs::Open(_) => Role::Chip,
+            Verbs::Closed if focused => Role::Text,
+            Verbs::Closed => Role::Quiet,
+        };
+        if n > 0 {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(format!(" {name} "), role.style()));
+    }
+    Line::from(spans)
+}
+
+fn prose_body(buf: &mut Buffer, area: Rect, prose: &Prose) {
+    let rows = wrap(&prose.text, layout::text(area.width).saturating_sub(1));
+    let height = usize::from(area.height);
+    let count = rows.len();
+    let top = prose.top.min(count.saturating_sub(height));
+    let lines = rows
+        .into_iter()
+        .skip(top)
+        .map(|text| Line::from(Span::styled(format!(" {text}"), Role::Text.style())));
+    rows_into(buf, area, lines);
+    signs(buf, area, top > 0, top + height < count);
+}
+
+fn conversation(buf: &mut Buffer, area: Rect, chrome: Chrome, screen: &Screen) {
+    let talk = &screen.conversation;
+    let focused = screen.focus.stop(&screen.panes) == Stop::Conversation;
+    let note = match talk.scroll {
+        Scroll::Latest => "",
+        Scroll::At(_) => "scrolled back",
+    };
+    let title = Title {
+        key: screen.jump_key(Stop::Conversation),
+        name: CONVERSATION,
+        place: None,
+        note: note.to_string(),
+    };
+    frame(buf, area, chrome, &title, focused);
+    let body = layout::body(area, chrome);
+    let (width, height) = (usize::from(body.width), usize::from(body.height));
+    let rows = talk.rows(width, layout::spacing(height));
+    let shown = talk.shown(&rows, width, height);
+    let lines = shown
+        .pinned
+        .into_iter()
+        .chain(rows.lines.into_iter().skip(shown.top));
+    rows_into(buf, body, lines);
+}
+
+/// Draws the input, wrapped and scrolled to the cursor's row, and returns where the terminal
+/// cursor goes when it has focus.
+fn input(buf: &mut Buffer, area: Rect, screen: &Screen) -> Option<Position> {
+    let focused = screen.focus == Focus::Input;
+    let draft = &screen.draft;
+    let width = layout::field(area);
+    let field = draft.field(width);
+    let chars: Vec<char> = draft.text.chars().collect();
+    let last = field.rows().len().saturating_sub(1);
+    let rows = field.rows().iter().enumerate().map(|(n, range)| {
+        let mut spans = Vec::new();
+        if n == 0 {
+            let prompt = if focused { Role::Accent } else { Role::Quiet };
+            spans.push(Span::styled(PROMPT, prompt.style()));
+            if let Some(tag) = draft.tag() {
+                let chip = tag.trim_end().to_string();
+                let gap = tag[chip.len()..].to_string();
+                spans.push(Span::styled(chip, Role::Chip.style()));
+                spans.push(Span::raw(gap));
+            }
+        }
+        if draft.text.is_empty() {
+            spans.push(Span::styled(
+                "Ask about the code, or type / for a command.",
+                Role::Hushed.style(),
+            ));
+        } else {
+            spans.push(Span::raw(chars[range.clone()].iter().collect::<String>()));
+        }
+        if n == last {
+            spans.extend(completions(screen));
+        }
+        clip(&Line::from(spans), 0, usize::from(area.width))
+    });
+    let top = draft.window(width, usize::from(area.height));
+    rows_into(buf, area, rows.skip(top));
+    let spot = draft.spot(width);
+    let x = u16::try_from(spot.column).unwrap_or(u16::MAX);
+    let y = u16::try_from(spot.row - top).unwrap_or(u16::MAX);
+    focused.then_some(Position::new(
+        area.x + x.min(area.width.saturating_sub(1)),
+        area.y + y.min(area.height.saturating_sub(1)),
+    ))
+}
+
+/// The commands a `/` line could still become, after the text.
+fn completions(screen: &Screen) -> Option<Span<'static>> {
+    let typed = screen.draft.command()?;
+    let matching: Vec<&str> = screen
+        .commands
+        .iter()
+        .map(|c| c.name.as_str())
+        .filter(|name| name.starts_with(typed) && *name != typed)
+        .collect();
+    (!matching.is_empty())
+        .then(|| Span::styled(format!("   {}", matching.join(" · ")), Role::Quiet.style()))
+}
+
+/// A key strong and its word quiet.
+fn pair(hint: &Hint) -> [Span<'static>; 2] {
+    [
+        Span::styled(hint.keys.clone(), Role::Strong.style()),
+        Span::styled(format!(" {}", hint.word), Role::Quiet.style()),
+    ]
+}
+
+/// The keys as pairs, each with what comes before it: a gap, or a quiet dot where a new group of
+/// keys starts.
+fn pairs(hints: &[&Hint]) -> Vec<Vec<Span<'static>>> {
+    hints
+        .iter()
+        .enumerate()
+        .map(|(n, hint)| {
+            let lead = match n.checked_sub(1).map(|p| hints[p].context) {
+                None => Span::raw(""),
+                Some(context) if context == hint.context => Span::raw("  "),
+                Some(_) => Span::styled(" · ", Role::Quiet.style()),
+            };
+            iter::once(lead).chain(pair(hint)).collect()
+        })
+        .collect()
+}
+
+/// The focused pane's name as a chip and its keys on the left, the keys that work everywhere on
+/// the right.
+fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
+    let hints = keymap::hints(&screen.contexts(), screen.pending);
+    let (everywhere, here): (Vec<_>, Vec<_>) = hints.iter().partition(|h| h.context.everywhere());
+    let mut right: Vec<Span<'static>> = pairs(&everywhere).into_iter().flatten().collect();
+    right.push(Span::raw(" "));
+    let right = Line::from(right);
+    let right_width = u16::try_from(right.width())
+        .unwrap_or(area.width)
+        .min(area.width);
+    let mut left = vec![
+        Span::styled(
+            format!(" {} ", screen.focus.name(&screen.panes)),
+            Role::Focus.style(),
+        ),
+        Span::raw(" "),
+    ];
+    if screen.pending == Pending::CtrlX {
+        left.push(Span::styled("C-x- ", Role::Strong.style()));
+    }
+    let room = usize::from(area.width.saturating_sub(right_width + 2));
+    let mut used = left.iter().map(Span::width).sum::<usize>();
+    for pair in pairs(&here) {
+        let width: usize = pair.iter().map(Span::width).sum();
+        if used + width > room {
+            break;
+        }
+        used += width;
+        left.extend(pair);
+    }
+    Line::from(left).render(area, buf);
+    right.right_aligned().render(area, buf);
+}

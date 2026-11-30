@@ -1,0 +1,324 @@
+//! The core against the real `claude` with `--model haiku`, over a copy of the fixture, with no
+//! terminal. Run: `cargo test -p quack live -- --ignored --nocapture`
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use agent::{Agent, Event, Model, ToolName, ToolServer};
+use host::Body;
+use tokio::sync::{mpsc, oneshot};
+
+use super::{Bench, Shelf, fixture};
+use crate::core::{Call, Flow, Input, Opening};
+use crate::editor::Editor;
+use crate::failure::Failure;
+use crate::follow::Found;
+use crate::notes::Notes;
+use crate::talk::Heard;
+use crate::terms::Terms;
+
+/// Every skill tool call in order: the tool, its arguments, and what the skill answered.
+type Calls = Arc<Mutex<Vec<(String, String, Result<String, String>)>>>;
+
+const TURN: Duration = Duration::from_secs(240);
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
+async fn the_agent_proposes_a_plan_shows_code_and_moves_on() {
+    let repo = tempfile::tempdir().unwrap();
+    for file in ["CLAUDE.md", "lib.rs", "scale.rs"] {
+        std::fs::copy(fixture().join(file), repo.path().join(file)).unwrap();
+    }
+    let calls = Calls::default();
+    let mut bench = haiku(repo.path(), &calls).await;
+
+    turn(&mut bench, &calls, "Please review lib.rs and scale.rs.").await;
+    assert!(
+        succeeded(&calls, "propose_plan") >= 1,
+        "no plan was proposed"
+    );
+    let shown = panes(&mut bench).await;
+    assert!(shown.contains(&"plan".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"synopsis".to_owned()), "{shown:?}");
+
+    turn(&mut bench, &calls, "/begin").await;
+    let shown = succeeded(&calls, "show");
+    assert!(shown >= 1, "nothing was shown");
+    assert!(panes(&mut bench).await.contains(&"code".to_owned()));
+    let screen = bench.text();
+    assert!(
+        screen.contains("pub struct Celsius(f64);") || screen.contains("pub enum Scale {"),
+        "{screen}"
+    );
+
+    let moved = succeeded(&calls, "show") + succeeded(&calls, "next_section");
+    turn(&mut bench, &calls, "next").await;
+    let after = succeeded(&calls, "show") + succeeded(&calls, "next_section");
+    assert!(after > moved, "no piece or section followed \"next\"");
+
+    eprintln!("\n=== screen ===\n{}", bench.text());
+    bench.core.close().await;
+}
+
+/// The review of this branch against main, in a repository whose branch changes one function
+/// of lib.rs, adds kelvin.rs and leaves scale.rs alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
+async fn the_agent_plans_a_branch_from_git_and_shows_what_changed() {
+    let repo = tempfile::tempdir().unwrap();
+    for file in ["CLAUDE.md", "lib.rs", "scale.rs"] {
+        std::fs::copy(fixture().join(file), repo.path().join(file)).unwrap();
+    }
+    git(
+        repo.path(),
+        &["init", "--quiet", "--initial-branch", "main"],
+    );
+    git(repo.path(), &["add", "."]);
+    git(
+        repo.path(),
+        &[
+            "commit",
+            "--quiet",
+            "--message",
+            "A small temperature library",
+        ],
+    );
+    git(
+        repo.path(),
+        &["switch", "--quiet", "--create", "celsius-everywhere"],
+    );
+    let lib = std::fs::read_to_string(repo.path().join("lib.rs")).unwrap();
+    let warmer = "pub fn warmer(a: f64, b: f64) -> f64 {\n    if a > b { a } else { b }\n}";
+    assert!(lib.contains(warmer));
+    let celsius = "/// The warmer of two temperatures.\n\
+                   pub fn warmer(a: Celsius, b: Celsius) -> Celsius {\n    \
+                   if a.0 >= b.0 { a } else { b }\n}";
+    std::fs::write(repo.path().join("lib.rs"), lib.replace(warmer, celsius)).unwrap();
+    std::fs::write(repo.path().join("kelvin.rs"), KELVIN).unwrap();
+    git(repo.path(), &["add", "."]);
+    git(
+        repo.path(),
+        &[
+            "commit",
+            "--quiet",
+            "--message",
+            "Compare temperatures as Celsius",
+        ],
+    );
+    // The changed region of lib.rs on the branch: the doc line and the function.
+    let changed = 22..=25;
+
+    let calls = Calls::default();
+    let mut bench = haiku(repo.path(), &calls).await;
+    turn(&mut bench, &calls, "Review this branch against main.").await;
+    assert!(succeeded(&calls, "git") >= 1, "the agent never called git");
+    let plan = last_args(&calls, "propose_plan").expect("no plan was proposed");
+    let synopsis = plan["synopsis"].as_str().unwrap_or_default();
+    assert!(!synopsis.trim().is_empty(), "{plan}");
+    let paths: Vec<&str> = plan["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|part| part["sections"].as_array().into_iter().flatten())
+        .filter_map(|section| section["path"].as_str())
+        .collect();
+    assert!(paths.contains(&"lib.rs"), "{paths:?}");
+    assert!(paths.contains(&"kelvin.rs"), "{paths:?}");
+    assert!(!paths.contains(&"scale.rs"), "{paths:?}");
+
+    turn(&mut bench, &calls, "/begin").await;
+    let inside = shown(&calls)
+        .iter()
+        .any(|(path, first, last)| match path.as_str() {
+            "lib.rs" => *first <= *changed.end() && *last >= *changed.start(),
+            "kelvin.rs" => true,
+            _ => false,
+        });
+    let begun = shown(&calls);
+
+    // Two more turns before the verdict, so the transcript shows the walk going on.
+    turn(&mut bench, &calls, "next").await;
+    turn(&mut bench, &calls, "next").await;
+    eprintln!("\n=== screen ===\n{}", bench.text());
+    bench.core.close().await;
+    assert!(
+        inside,
+        "no piece inside a changed region after begin: {begun:?}"
+    );
+}
+
+const KELVIN: &str = "\
+use crate::Celsius;
+
+/// The lowest temperature there is, in degrees Celsius.
+pub const ABSOLUTE_ZERO: f64 = -273.15;
+
+/// The temperature in kelvin.
+pub fn kelvin(celsius: Celsius) -> f64 {
+    f64::from(celsius) - ABSOLUTE_ZERO
+}
+";
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Owner",
+            "-c",
+            "user.email=owner@example.com",
+        ])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}: {status}");
+}
+
+/// A bench over `repo` with the real agent on haiku, its skill calls recorded in `calls`.
+async fn haiku(repo: &Path, calls: &Calls) -> Bench {
+    let shelf = Shelf::new();
+    let mut session = shelf.create(repo).await;
+    let manifest = session.describe().await.unwrap();
+    let terms = Terms::read(&manifest).unwrap();
+    let (inbox, inputs) = mpsc::unbounded_channel();
+    let tools = ToolServer::start(terms.tools.clone(), recording(inbox.clone(), calls.clone()))
+        .await
+        .unwrap();
+    let id = Failure::id(session.id()).unwrap();
+    let haiku = Some(Model::new("haiku"));
+    let launch = terms.launch(
+        session.header().workspace(),
+        agent::Session::New(id),
+        haiku,
+        &Notes::default(),
+    );
+    let agent = Agent::start(&launch, &tools).unwrap();
+    eprintln!("=== session {id} over {}", repo.display());
+    Bench::over(
+        session,
+        shelf,
+        (inbox, inputs),
+        agent,
+        Editor::Unset,
+        (Opening::New, &Notes::default(), Found::Off),
+    )
+    .await
+}
+
+/// The arguments of the last successful call to `tool`.
+fn last_args(calls: &Calls, tool: &str) -> Option<serde_json::Value> {
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    let (_, args, _) = calls
+        .iter()
+        .rev()
+        .find(|(name, _, result)| name == tool && result.is_ok())?;
+    serde_json::from_str(args).ok()
+}
+
+/// The spans of every successful show.
+fn shown(calls: &Calls) -> Vec<(String, u64, u64)> {
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    calls
+        .iter()
+        .filter(|(name, _, result)| name == "show" && result.is_ok())
+        .filter_map(|(_, args, _)| {
+            let args: serde_json::Value = serde_json::from_str(args).ok()?;
+            Some((
+                args["path"].as_str()?.to_owned(),
+                args["first"].as_u64()?,
+                args["last"].as_u64()?,
+            ))
+        })
+        .collect()
+}
+
+/// Says the line as the owner and hands the core everything until the agent is idle again,
+/// printing the transcript as it goes.
+async fn turn(bench: &mut Bench, calls: &Calls, line: &str) {
+    eprintln!("\n=== owner: {line}");
+    let before = calls.lock().unwrap_or_else(PoisonError::into_inner).len();
+    assert!(matches!(bench.line(line).await, Flow::Go));
+    let mut reply = String::new();
+    while !bench.core.idle() {
+        let input = bench.next(TURN).await;
+        match &input {
+            Input::Agent(Heard::Event(Event::Text(chunk))) => reply.push_str(chunk),
+            Input::Agent(Heard::Event(Event::ToolCalled { name, input, .. })) => {
+                eprintln!("--- tool called: {name} {input}");
+            }
+            Input::Agent(Heard::Event(Event::ToolFinished { name, failed, .. })) => {
+                eprintln!(
+                    "--- tool finished: {name}{}",
+                    if *failed { " (failed)" } else { "" }
+                );
+            }
+            Input::Agent(Heard::Event(Event::TextEnded)) => reply.push_str(
+                "
+
+",
+            ),
+            Input::Agent(Heard::Event(Event::ToolDenied { name, reason, .. })) => {
+                eprintln!("--- tool denied: {name}: {reason}");
+            }
+            Input::Agent(Heard::Event(Event::TurnEnded(end))) => {
+                eprintln!("--- agent: {reply}");
+                eprintln!("--- turn ended: {:?} in {:?}", end.outcome, end.duration);
+                reply.clear();
+            }
+            Input::Agent(other) => eprintln!("--- {other:?}"),
+            _ => {}
+        }
+        assert!(matches!(bench.core.handle(input).await, Flow::Go));
+    }
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    for (tool, args, result) in &calls[before..] {
+        eprintln!("--- call {tool} {args}\n    -> {result:?}");
+    }
+}
+
+/// Passes each call to the core as the quack binary does, and records it with its result.
+fn recording(inbox: mpsc::UnboundedSender<Input>, calls: Calls) -> impl agent::Handler {
+    move |tool: ToolName, args: String| {
+        let inbox = inbox.clone();
+        let calls = calls.clone();
+        async move {
+            let (reply, answer) = oneshot::channel();
+            let call = Call {
+                tool: tool.clone(),
+                args: args.clone(),
+                reply,
+            };
+            inbox.send(Input::Call(call)).unwrap();
+            let result = answer.await.unwrap();
+            let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+            calls.push((tool.to_string(), args, result.clone()));
+            result
+        }
+    }
+}
+
+fn succeeded(calls: &Calls, tool: &str) -> usize {
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    calls
+        .iter()
+        .filter(|(name, _, result)| name == tool && result.is_ok())
+        .count()
+}
+
+async fn panes(bench: &mut Bench) -> Vec<String> {
+    let view = bench.core.session_mut().render().await.unwrap();
+    let code = view
+        .panes
+        .iter()
+        .filter(|pane| matches!(pane.body, Body::Code(_)))
+        .count();
+    eprintln!("--- status: {} ({code} code panes)", view.status);
+    view.panes.into_iter().map(|pane| pane.id).collect()
+}

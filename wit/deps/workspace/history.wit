@@ -1,0 +1,22 @@
+package quack:workspace@0.1.0;
+
+/// The repository's history, read-only: git commands that only read, run in the workspace root.
+interface history {
+  /// Why a command did not run, or did not finish.
+  variant refusal {
+    /// The workspace is not inside a git repository.
+    not-a-repository,
+    /// The command is not one that only reads; the sentence says why.
+    not-allowed(string),
+    /// git ran and failed, with its message.
+    failed(string),
+    /// No git program is installed.
+    no-git,
+    /// The command ran longer than this many seconds and was stopped.
+    too-slow(u32),
+  }
+
+  /// Runs git with these arguments, the leading `git` left out, and returns what it printed.
+  /// Output past the host's limit is cut at a line, and a last line says how much was cut.
+  git: async func(args: list<string>) -> result<string, refusal>;
+}

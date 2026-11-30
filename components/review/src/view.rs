@@ -1,0 +1,1311 @@
+use crate::bindings::exports::quack::skill::session::{Body, Document, Pane, View};
+use crate::bindings::quack::batch::findings::{Check, Finding, Status};
+use crate::bindings::quack::feedback::reads::{Account, Kind, Observation, State};
+use crate::bindings::quack::walk::walker::{
+    Omission, Part, Plan, Position, Progress, Reference, Screen, Section, Stage,
+};
+use crate::bindings::quack::workspace::files::Span;
+use crate::inner::{Inner, Walk};
+use crate::pick::{self, Findings, Listing, Opinions, Parts};
+use crate::text::{Closing, Ordinal};
+
+/// Where the walk stands, read from the walker each time it is needed.
+pub(crate) struct Spot {
+    pub(crate) position: Position,
+    pub(crate) plan: Option<Plan>,
+}
+
+/// One of several, with its place among them as people count it.
+pub(crate) struct Numbered<'a, T> {
+    pub(crate) ordinal: Ordinal,
+    pub(crate) of: usize,
+    pub(crate) item: &'a T,
+}
+
+/// The current section and the part it is in.
+pub(crate) struct Here<'a> {
+    pub(crate) part: Numbered<'a, Part>,
+    pub(crate) section: Numbered<'a, Section>,
+}
+
+impl Here<'_> {
+    /// The current file and its place in the plan, as "a.rs, section 2 of 3".
+    pub(crate) fn place(&self) -> String {
+        let section = &self.section;
+        format!(
+            "{}, section {} of {}",
+            section.item.path, section.ordinal, section.of
+        )
+    }
+
+    /// The current part as the agent hears it: its place, its title and what it is about.
+    pub(crate) fn chapter(&self) -> String {
+        let part = &self.part;
+        format!(
+            "part {} of {}, \"{}\": {}",
+            part.ordinal,
+            part.of,
+            part.item.title,
+            Closing(&part.item.about)
+        )
+    }
+}
+
+impl Spot {
+    pub(crate) fn read(walk: &impl Walk) -> Self {
+        Self {
+            position: walk.position(),
+            plan: walk.plan(),
+        }
+    }
+
+    /// The reference on screen over the walk, if there is one.
+    fn reference(&self) -> Option<&Reference> {
+        match &self.position.screen {
+            Screen::Walk => None,
+            Screen::Reference(reference) => Some(reference),
+        }
+    }
+
+    pub(crate) fn parts(&self) -> &[Part] {
+        self.plan.as_ref().map_or(&[], |plan| plan.parts.as_slice())
+    }
+
+    pub(crate) fn current(&self) -> Option<Here<'_>> {
+        let at = self.position.at.as_ref()?;
+        let parts = self.parts();
+        let part = parts.get(usize::try_from(at.part).ok()?)?;
+        let mut sections = parts.iter().flat_map(|part| &part.sections);
+        let section = sections.nth(usize::try_from(at.section).ok()?)?;
+        let total = parts.iter().map(|part| part.sections.len()).sum();
+        Some(Here {
+            part: Numbered {
+                ordinal: Ordinal::of(at.part),
+                of: parts.len(),
+                item: part,
+            },
+            section: Numbered {
+                ordinal: Ordinal::of(at.section),
+                of: total,
+                item: section,
+            },
+        })
+    }
+
+    /// When the walk is in another part than it was at `before`: that the part it left is
+    /// finished, and which part it is in now.
+    pub(crate) fn crossing(&self, before: &Spot) -> Option<String> {
+        let (then, now) = (before.current()?, self.current()?);
+        (then.part.ordinal != now.part.ordinal).then(|| {
+            format!(
+                "Part {}, \"{}\", is finished. Now in {}",
+                then.part.ordinal,
+                then.part.item.title,
+                now.chapter()
+            )
+        })
+    }
+
+    /// Where the walk is, in words, for the agent and for the batch document, with any
+    /// reference on screen.
+    fn line(&self) -> String {
+        let line = self.walk();
+        match self.reference() {
+            Some(reference) => format!("{line} · reference on screen: {}", reference.title),
+            None => line,
+        }
+    }
+
+    fn walk(&self) -> String {
+        match (&self.position.stage, &self.plan, self.current()) {
+            (Stage::Planning, None, _) => "planning · waiting for the agent's plan".into(),
+            (Stage::Planning, Some(plan), _) => {
+                format!("planning · a plan of {} awaits the owner", size(plan))
+            }
+            (Stage::Walking, _, Some(here)) => {
+                let piece = match &self.position.piece {
+                    Some(piece) => format!("piece {}: {}", self.position.pieces, piece.title),
+                    None => "no piece shown yet".into(),
+                };
+                format!(
+                    "walking · part {} of {}: {} · {} · {piece} · section {} of {}",
+                    here.part.ordinal,
+                    here.part.of,
+                    here.part.item.title,
+                    here.section.item.path,
+                    here.section.ordinal,
+                    here.section.of
+                )
+            }
+            (Stage::Walking, _, None) => "walking".into(),
+            (Stage::Finished, _, _) => "finished · every section walked or delegated".into(),
+        }
+    }
+}
+
+/// A part with its place in the plan, and its sections with their places across the plan.
+pub(crate) struct Chapter<'a> {
+    pub(crate) ordinal: Ordinal,
+    pub(crate) part: &'a Part,
+    pub(crate) sections: Vec<(Ordinal, &'a Section)>,
+}
+
+/// Every part of the plan, in order, as a chapter.
+pub(crate) fn numbered(plan: &Plan) -> Vec<Chapter<'_>> {
+    let mut next = 0;
+    (0..)
+        .zip(&plan.parts)
+        .map(|(index, part)| {
+            let sections = part
+                .sections
+                .iter()
+                .map(|section| {
+                    let ordinal = Ordinal::of(next);
+                    next += 1;
+                    (ordinal, section)
+                })
+                .collect();
+            Chapter {
+                ordinal: Ordinal::of(index),
+                part,
+                sections,
+            }
+        })
+        .collect()
+}
+
+/// How big a plan is: "2 parts and 5 files".
+pub(crate) fn size(plan: &Plan) -> String {
+    let files = plan.parts.iter().map(|part| part.sections.len()).sum();
+    format!(
+        "{} and {}",
+        count(plan.parts.len(), "part", "parts"),
+        count(files, "file", "files")
+    )
+}
+
+/// The session's WHERE WE ARE, for the agent and the batch document: the walk, then the batch
+/// as counts.
+pub(crate) fn whereabouts(spot: &Spot, findings: &[Finding]) -> String {
+    format!("{} · {}", spot.line(), Tally::of(findings).words())
+}
+
+/// The status line: the stage or the walk's counts, the batch's counts, then what may be clipped
+/// on a narrow terminal: the current part's title and file, which the panes also show.
+pub(crate) fn status(spot: &Spot, findings: &[Finding]) -> String {
+    let tally = Tally::of(findings).brief();
+    match (&spot.position.stage, &spot.plan, spot.current()) {
+        (Stage::Planning, None, _) => format!("planning · {tally} · waiting for the agent's plan"),
+        (Stage::Planning, Some(plan), _) => {
+            format!(
+                "planning · {tally} · a plan of {} awaits the owner",
+                size(plan)
+            )
+        }
+        (Stage::Walking, _, Some(here)) => {
+            let piece = match (spot.reference(), &spot.position.piece) {
+                (Some(_), _) => "reference".into(),
+                (None, Some(_)) => format!("piece {}", spot.position.pieces),
+                (None, None) => "no piece yet".into(),
+            };
+            format!(
+                "part {}/{} · file {}/{} · {piece} · {tally} · {} · {}",
+                here.part.ordinal,
+                here.part.of,
+                here.section.ordinal,
+                here.section.of,
+                here.part.item.title,
+                here.section.item.path
+            )
+        }
+        (Stage::Walking, _, None) => format!("walking · {tally}"),
+        (Stage::Finished, _, _) => {
+            let reference = match spot.reference() {
+                Some(_) => " · reference",
+                None => "",
+            };
+            format!("finished{reference} · {tally} · every file walked or delegated")
+        }
+    }
+}
+
+pub(crate) fn render(inner: &impl Inner) -> View {
+    let spot = Spot::read(inner);
+    let status = status(&spot, &inner.all());
+    let Some(plan) = &spot.plan else {
+        let waiting = Pane {
+            id: Parts::PANE.into(),
+            title: Parts::TITLE.into(),
+            body: Body::Prose("The review is waiting for the agent to propose a plan.".into()),
+        };
+        return View {
+            status,
+            panes: vec![waiting],
+        };
+    };
+    let code = match (spot.reference(), &spot.position.piece) {
+        (Some(reference), _) => Some(Pane {
+            id: "code".into(),
+            title: format!("Reference: {}", reference.title),
+            body: Body::Code(reference.span.clone()),
+        }),
+        (None, Some(piece)) => Some(Pane {
+            id: "code".into(),
+            title: piece.title.clone(),
+            body: Body::Code(piece.span.clone()),
+        }),
+        (None, None) => None,
+    };
+    let synopsis = Pane {
+        id: "synopsis".into(),
+        title: "Synopsis".into(),
+        body: Body::Prose(plan.synopsis.clone()),
+    };
+    let feedback = (spot.position.stage != Stage::Planning).then(|| feedback(inner));
+    let panes = code
+        .into_iter()
+        .chain([pick::pane::<Parts>(inner), synopsis])
+        .chain(feedback)
+        .chain([pick::pane::<Findings>(inner)])
+        .collect();
+    View { status, panes }
+}
+
+/// The feedback pane, or what it is for while it has no read in it.
+fn feedback(inner: &impl Inner) -> Pane {
+    let pane = pick::pane::<Opinions>(inner);
+    match &pane.body {
+        Body::Items(items) if items.is_empty() => Pane {
+            body: Body::Prose(
+                "The agent's read of each piece shows here: what it makes of the piece, and its \
+                 observations, which you may batch, dismiss or open."
+                    .into(),
+            ),
+            ..pane
+        },
+        _ => pane,
+    }
+}
+
+/// The batch as a Markdown document for someone who was not in the session: where the review
+/// stands, the big picture, what it covered and left out, and every finding.
+pub(crate) fn document(inner: &impl Inner) -> Document {
+    let spot = Spot::read(inner);
+    let findings = inner.all();
+    let mut text = format!("WHERE WE ARE: {}\n", whereabouts(&spot, &findings));
+    if let Some(plan) = &spot.plan {
+        text.push_str(&format!("\n# Synopsis\n\n{}\n", plan.synopsis));
+    }
+    text.push_str(&coverage(&spot));
+    text.push_str("\n# Review batch\n");
+    if findings.is_empty() {
+        text.push_str("\nThe batch is empty.\n");
+    }
+    for finding in &findings {
+        text.push_str(&format!("\n## {}. {}\n\n", finding.number, finding.name));
+        text.push_str(&format!("- Status: {}\n", standing(&finding.status)));
+        for line in question_lines(finding)
+            .into_iter()
+            .chain(finding_lines(finding))
+        {
+            text.push_str(&format!("- {line}\n"));
+        }
+    }
+    text.push_str(&untaken(&inner.accounts()));
+    Document {
+        name: "batch.md".into(),
+        text,
+    }
+}
+
+/// The parts with what became of each file, and what the plan left out.
+fn coverage(spot: &Spot) -> String {
+    let Some(plan) = &spot.plan else {
+        return "\n# Coverage\n\nThere is no plan yet.\n".into();
+    };
+    let mut text = "\n# Coverage\n\n## Parts\n\n".to_owned();
+    for Chapter {
+        ordinal,
+        part,
+        sections,
+    } in numbered(plan)
+    {
+        let files: Vec<String> = sections
+            .iter()
+            .map(|(_, section)| format!("{} ({})", section.path, progress(&section.progress)))
+            .collect();
+        text.push_str(&format!(
+            "{ordinal}. {}: {}\n",
+            part.title,
+            files.join(", ")
+        ));
+    }
+    text.push_str("\n## Left out\n\n");
+    if plan.left_out.is_empty() {
+        text.push_str("Nothing was left out.\n");
+    }
+    for omission in &plan.left_out {
+        text.push_str(&format!("- {}\n", omitted(omission)));
+    }
+    text
+}
+
+/// The observations that neither became a finding nor were dismissed, piece by piece, then the
+/// dismissed ones with their reasons.
+fn untaken(accounts: &[Account]) -> String {
+    let mut text = "\n# Observations\n".to_owned();
+    let mut dismissed = Vec::new();
+    let mut untaken = 0;
+    for account in accounts {
+        let Some(read) = &account.read else { continue };
+        let mut open = Vec::new();
+        for observation in &read.observations {
+            match &observation.state {
+                State::Standing | State::Confirmed => open.push(observation),
+                State::Dismissed(_) => dismissed.push(observation),
+                State::Recorded(_) => {}
+            }
+        }
+        untaken += open.len();
+        if !open.is_empty() {
+            text.push_str(&format!(
+                "\n## {}, {}\n\n",
+                account.piece.title,
+                place(&account.piece.span)
+            ));
+        }
+        for observation in open {
+            let confirmed = match observation.state {
+                State::Confirmed => ", confirmed by the owner and not yet recorded",
+                _ => "",
+            };
+            text.push_str(&format!(
+                "- {}{confirmed}: {}\n",
+                noted(observation),
+                observation.text
+            ));
+        }
+    }
+    if !dismissed.is_empty() {
+        text.push_str("\n## Dismissed\n\n");
+    }
+    for observation in &dismissed {
+        let reason = match &observation.state {
+            State::Dismissed(Some(reason)) => format!("Reason: {}", Closing(reason)),
+            _ => "No reason was given.".into(),
+        };
+        text.push_str(&format!(
+            "- {}: {} {reason}\n",
+            noted(observation),
+            Closing(&observation.text)
+        ));
+    }
+    if untaken == 0 && dismissed.is_empty() {
+        text.push_str("\nNo observation is left outside the batch.\n");
+    }
+    text
+}
+
+/// An observation as a list names it: "4, a concern on a.rs:2-3".
+fn noted(observation: &Observation) -> String {
+    format!(
+        "{}, {} on {}",
+        observation.number,
+        a(observation.kind),
+        place(&observation.site)
+    )
+}
+
+/// Each read with its observations, then the pieces shown without a read.
+fn reads(accounts: &[Account]) -> String {
+    let mut text = String::new();
+    let mut unread = Vec::new();
+    for account in accounts {
+        let piece = format!(
+            "\"{}\" ({})",
+            account.piece.title,
+            place(&account.piece.span)
+        );
+        let Some(read) = &account.read else {
+            unread.push(piece);
+            continue;
+        };
+        if text.is_empty() {
+            text.push_str("\n\nFeedback:");
+        }
+        text.push_str(&format!("\n{piece}: {}", read.overall));
+        for observation in &read.observations {
+            text.push_str(&format!(
+                "\n   {}. {} on {}, {}: {}",
+                observation.number,
+                kind(observation.kind),
+                place(&observation.site),
+                brief(&observation.state),
+                observation.text
+            ));
+        }
+    }
+    if !unread.is_empty() {
+        text.push_str(&format!(
+            "\n\nShown without a read: {}.",
+            listed(&unread.iter().map(String::as_str).collect::<Vec<_>>())
+        ));
+    }
+    text
+}
+
+/// Where an observation stands, in a few words: `dismissed by the owner, saying "we log them"`.
+fn brief(state: &State) -> String {
+    match state {
+        State::Standing => "standing".into(),
+        State::Confirmed => "confirmed by the owner, not yet a finding".into(),
+        State::Recorded(finding) => format!("recorded as finding {finding}"),
+        State::Dismissed(None) => "dismissed by the owner".into(),
+        State::Dismissed(Some(reason)) => format!("dismissed by the owner, saying \"{reason}\""),
+    }
+}
+
+/// A kind of observation as a sentence names it.
+pub(crate) fn kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Concern => "concern",
+        Kind::Question => "question",
+        Kind::Strength => "strength",
+        Kind::Nit => "nit",
+        Kind::Recommendation => "recommendation",
+    }
+}
+
+/// A kind with its article: "a concern".
+pub(crate) fn a(of: Kind) -> String {
+    format!("a {}", kind(of))
+}
+
+/// Where an observation stands, as the end of a sentence about it: "is dismissed".
+pub(crate) fn state(state: &State) -> String {
+    match state {
+        State::Standing => "is standing: the owner has not confirmed or dismissed it".into(),
+        State::Confirmed => {
+            "is confirmed for the batch and waits to be recorded as a finding".into()
+        }
+        State::Recorded(finding) => format!("is recorded as finding {finding}"),
+        State::Dismissed(_) => "is dismissed".into(),
+    }
+}
+
+/// Lines as a site names them: "a.rs:4" or "a.rs:4-9".
+pub(crate) fn place(span: &Span) -> String {
+    match span.first == span.last {
+        true => format!("{}:{}", span.path, span.first),
+        false => format!("{}:{}-{}", span.path, span.first, span.last),
+    }
+}
+
+/// Names as a sentence lists them: "a.rs", "a.rs and b.rs", "a.rs, b.rs and c.rs".
+pub(crate) fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The synopsis, the position, the plan, the batch and the agent's reads, for an agent that has
+/// lost its context.
+pub(crate) fn summary(inner: &impl Inner) -> String {
+    let spot = Spot::read(inner);
+    let findings = inner.all();
+    let mut text = match &spot.plan {
+        Some(plan) => format!("Synopsis:\n{}\n\n", plan.synopsis),
+        None => String::new(),
+    };
+    text.push_str(&whereabouts(&spot, &findings));
+    if let Some(plan) = &spot.plan {
+        text.push_str("\n\nPlan:");
+        for Chapter {
+            ordinal,
+            part,
+            sections,
+        } in numbered(plan)
+        {
+            text.push_str(&format!(
+                "\nPart {ordinal} of {}, \"{}\", {}: {}",
+                plan.parts.len(),
+                part.title,
+                done(part),
+                Closing(&part.about)
+            ));
+            for (ordinal, section) in sections {
+                text.push_str(&format!(
+                    "\n{ordinal}. {} ({}): {}",
+                    section.path,
+                    progress(&section.progress),
+                    section_lines(section).join("; ")
+                ));
+            }
+        }
+        match plan.left_out.as_slice() {
+            [] => text.push_str("\n\nNothing is left out."),
+            left_out => {
+                text.push_str("\n\nLeft out:");
+                for omission in left_out {
+                    text.push_str(&format!("\n{}", omitted(omission)));
+                }
+            }
+        }
+    }
+    if !findings.is_empty() {
+        text.push_str("\n\nBatch:");
+    }
+    for finding in &findings {
+        text.push_str(&format!(
+            "\n{}. {} ({})",
+            finding.number,
+            finding.name,
+            standing(&finding.status)
+        ));
+        for line in whole(finding) {
+            text.push_str(&format!("\n   {line}"));
+        }
+    }
+    text.push_str(&reads(&inner.accounts()));
+    text
+}
+
+/// How far a part has come: "2 of 5 files done", where done is walked or delegated.
+pub(crate) fn done(part: &Part) -> String {
+    let done = part
+        .sections
+        .iter()
+        .filter(|section| matches!(section.progress, Progress::Walked | Progress::Delegated))
+        .count();
+    format!(
+        "{done} of {} done",
+        count(part.sections.len(), "file", "files")
+    )
+}
+
+/// What is left out and why, as one sentence.
+pub(crate) fn omitted(omission: &Omission) -> String {
+    format!("{}: {}", omission.what, Closing(&omission.why))
+}
+
+/// A section's size and coverage, one fact per line.
+pub(crate) fn section_lines(section: &Section) -> Vec<String> {
+    vec![
+        format!(
+            "{}, {} planned",
+            count(section.lines as usize, "line", "lines"),
+            count(section.decisions as usize, "place", "places")
+        ),
+        format!(
+            "{} shown, {} skipped",
+            count(section.shown as usize, "line", "lines"),
+            section.skipped
+        ),
+    ]
+}
+
+/// What a finding's row shows under it: everything but its questions, which have rows of their
+/// own.
+pub(crate) fn finding_lines(finding: &Finding) -> Vec<String> {
+    let mut lines = grounds(finding);
+    lines.extend(aside(finding));
+    lines
+}
+
+/// Everything a finding says, one part per line, its questions after its premises.
+fn whole(finding: &Finding) -> Vec<String> {
+    let mut lines = grounds(finding);
+    lines.extend(question_lines(finding));
+    lines.extend(aside(finding));
+    lines
+}
+
+/// A finding's questions, each with its answer or that it has none.
+fn question_lines(finding: &Finding) -> Vec<String> {
+    (0..)
+        .zip(&finding.questions)
+        .map(|(index, question)| {
+            let answer = match &question.answer {
+                Some(answer) => format!("answer: {answer}"),
+                None => "unanswered".into(),
+            };
+            format!(
+                "Question {}: {} ({answer})",
+                Ordinal::of(index),
+                question.ask
+            )
+        })
+        .collect()
+}
+
+fn aside(finding: &Finding) -> Option<String> {
+    match &finding.status {
+        Status::SetAside(reason) => Some(format!("Set aside: {reason}")),
+        Status::Open | Status::Adopted => None,
+    }
+}
+
+/// Where a finding is, what it rests on, what it does and what it assumes.
+fn grounds(finding: &Finding) -> Vec<String> {
+    let site = &finding.site;
+    let mut lines = vec![
+        format!("Site: {}:{}-{}", site.path, site.first, site.last),
+        format!("Rule: {}", finding.rule),
+        format!("Design: {}", finding.design),
+    ];
+    for (index, premise) in (0..).zip(&finding.premises) {
+        let check = match &premise.check {
+            Check::Unverified => "unverified".into(),
+            Check::Holds(evidence) => format!("holds: {evidence}"),
+            Check::Fails(evidence) => format!("fails: {evidence}"),
+        };
+        lines.push(format!(
+            "Premise {}: {} ({check})",
+            Ordinal::of(index),
+            premise.claim
+        ));
+    }
+    lines
+}
+
+pub(crate) fn standing(status: &Status) -> &'static str {
+    match status {
+        Status::Open => "open",
+        Status::Adopted => "adopted",
+        Status::SetAside(_) => "set aside",
+    }
+}
+
+fn progress(progress: &Progress) -> &'static str {
+    match progress {
+        Progress::Pending => "pending",
+        Progress::Current => "current",
+        Progress::Walked => "walked",
+        Progress::Delegated => "delegated",
+    }
+}
+
+/// The batch counted by status.
+struct Tally {
+    total: usize,
+    adopted: usize,
+    open: usize,
+    aside: usize,
+}
+
+impl Tally {
+    fn of(findings: &[Finding]) -> Self {
+        let with = |status: Status| findings.iter().filter(|f| f.status == status).count();
+        let (adopted, open) = (with(Status::Adopted), with(Status::Open));
+        Self {
+            total: findings.len(),
+            adopted,
+            open,
+            aside: findings.len() - adopted - open,
+        }
+    }
+
+    /// "7 findings, 5 adopted, 2 open", for the agent and the batch document.
+    fn words(&self) -> String {
+        if self.total == 0 {
+            return "no findings".into();
+        }
+        let total = count(self.total, "finding", "findings");
+        std::iter::once(total)
+            .chain(self.counts("set aside"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// "batch: 5 adopted, 2 open", for the status line; the batch pane shows the total.
+    fn brief(&self) -> String {
+        match self.total {
+            0 => "batch empty".into(),
+            _ => format!(
+                "batch: {}",
+                self.counts("aside").collect::<Vec<_>>().join(", ")
+            ),
+        }
+    }
+
+    fn counts(&self, aside: &'static str) -> impl Iterator<Item = String> {
+        [
+            (self.adopted, "adopted"),
+            (self.open, "open"),
+            (self.aside, aside),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, status)| format!("{n} {status}"))
+    }
+}
+
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bindings::quack::batch::findings::Check;
+    use crate::bindings::quack::feedback::reads::Kind;
+    use crate::fake::{Fake, SYNOPSIS, sketch, span};
+    use crate::inner::{Batch, Reads, Walk};
+
+    fn status_of(fake: &Fake) -> String {
+        render(fake).status
+    }
+
+    fn ids(view: &View) -> Vec<&str> {
+        view.panes.iter().map(|pane| pane.id.as_str()).collect()
+    }
+
+    /// Walking c.rs, the first section of the second part: a.rs walked, b.rs delegated.
+    fn in_the_second_part() -> Fake {
+        let fake = Fake::walking().shown(1, 3);
+        fake.advance().unwrap();
+        fake.delegate(1).unwrap();
+        fake
+    }
+
+    /// A finding with a premise of each check, two questions and a reason it was set aside.
+    fn full() -> Fake {
+        Fake::walking().with(
+            sketch(1, "the fold")
+                .premise("ten callers", Check::Holds("a.rs:4".into()))
+                .premise("one trait", Check::Fails("two in b.rs:9".into()))
+                .premise("no macro", Check::Unverified)
+                .question("a trait?", Some("yes"))
+                .question("rename it?", None)
+                .status(Status::SetAside("later".into())),
+        )
+    }
+
+    #[test]
+    fn status_without_a_plan_waits_for_the_agent() {
+        assert_eq!(
+            status_of(&Fake::default()),
+            "planning · batch empty · waiting for the agent's plan"
+        );
+    }
+
+    #[test]
+    fn status_with_a_plan_waits_for_the_owner_and_gives_its_size() {
+        assert_eq!(
+            status_of(&Fake::planned(&["a.rs", "b.rs"])),
+            "planning · batch empty · a plan of 1 part and 2 files awaits the owner"
+        );
+    }
+
+    #[test]
+    fn status_before_a_piece_says_none_is_shown() {
+        assert_eq!(
+            status_of(&Fake::walking()),
+            "part 1/2 · file 1/3 · no piece yet · batch empty · the contract · a.rs"
+        );
+    }
+
+    #[test]
+    fn status_while_walking_counts_the_part_the_file_and_the_piece_before_the_batch() {
+        let fake = Fake::walking().shown(1, 3).shown(5, 9).with(sketch(1, "a"));
+        assert_eq!(
+            status_of(&fake),
+            "part 1/2 · file 1/3 · piece 2 · batch: 1 open · the contract · a.rs"
+        );
+    }
+
+    #[test]
+    fn status_in_a_later_part_names_that_part() {
+        assert_eq!(
+            status_of(&in_the_second_part()),
+            "part 2/2 · file 3/3 · no piece yet · batch empty · the host side · c.rs"
+        );
+    }
+
+    #[test]
+    fn status_counts_the_batch_by_status() {
+        let fake = Fake::finished()
+            .with(sketch(1, "a").status(Status::Adopted))
+            .with(sketch(2, "b"))
+            .with(sketch(3, "c").status(Status::Adopted))
+            .with(sketch(4, "d").status(Status::SetAside("no".into())));
+        assert_eq!(
+            status_of(&fake),
+            "finished · batch: 2 adopted, 1 open, 1 aside · every file walked or delegated"
+        );
+    }
+
+    #[test]
+    fn status_keeps_the_walk_and_the_batch_within_68_columns() {
+        let mut fake = Fake::walking().shown(1, 3);
+        for n in 1..=36 {
+            let status = match n % 3 {
+                0 => Status::Adopted,
+                1 => Status::Open,
+                _ => Status::SetAside("no".into()),
+            };
+            fake = fake.with(sketch(n, &format!("f{n}")).status(status));
+        }
+        let status = status_of(&fake);
+        let tally = "batch: 12 adopted, 12 open, 12 aside";
+        let end = status
+            .find(tally)
+            .map(|at| status[..at + tally.len()].chars().count());
+        assert!(end.is_some_and(|end| end <= 68), "{status}");
+    }
+
+    #[test]
+    fn where_we_are_for_the_agent_keeps_its_words() {
+        let fake = Fake::walking().shown(1, 3).with(sketch(1, "a"));
+        assert_eq!(
+            whereabouts(&Spot::read(&fake), &fake.all()),
+            "walking · part 1 of 2: the contract · a.rs · piece 1: the fold · section 1 of 3 · \
+             1 finding, 1 open"
+        );
+    }
+
+    #[test]
+    fn the_current_section_knows_its_part() {
+        let fake = in_the_second_part();
+        let spot = Spot::read(&fake);
+        let here = spot.current().unwrap();
+        assert_eq!(here.place(), "c.rs, section 3 of 3");
+        assert_eq!(
+            here.chapter(),
+            "part 2 of 2, \"the host side\": How the host runs it."
+        );
+    }
+
+    #[test]
+    fn crossing_into_another_part_says_the_last_one_is_finished() {
+        let fake = Fake::walking().shown(1, 3);
+        fake.advance().unwrap();
+        let before = Spot::read(&fake);
+        fake.delegate(1).unwrap();
+        assert_eq!(
+            Spot::read(&fake).crossing(&before).as_deref(),
+            Some(
+                "Part 1, \"the contract\", is finished. Now in part 2 of 2, \"the host side\": \
+                 How the host runs it."
+            )
+        );
+    }
+
+    #[test]
+    fn moving_within_a_part_is_no_crossing() {
+        let fake = Fake::walking().shown(1, 3);
+        let before = Spot::read(&fake);
+        fake.advance().unwrap();
+        assert_eq!(Spot::read(&fake).crossing(&before), None);
+    }
+
+    #[test]
+    fn without_a_plan_one_prose_pane_says_the_review_waits() {
+        let view = render(&Fake::default());
+        assert_eq!(
+            view.panes,
+            [Pane {
+                id: "plan".into(),
+                title: "Plan".into(),
+                body: Body::Prose("The review is waiting for the agent to propose a plan.".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn with_a_plan_and_no_piece_the_plan_the_synopsis_the_feedback_once_walking_and_the_batch_show()
+    {
+        assert_eq!(
+            ids(&render(&Fake::planned(&["a.rs"]))),
+            ["plan", "synopsis", "batch"]
+        );
+        assert_eq!(
+            ids(&render(&Fake::walking())),
+            ["plan", "synopsis", "feedback", "batch"]
+        );
+        assert_eq!(
+            ids(&render(&Fake::finished())),
+            ["plan", "synopsis", "feedback", "batch"]
+        );
+    }
+
+    #[test]
+    fn the_synopsis_is_a_prose_pane_after_the_plan() {
+        let view = render(&Fake::planned(&["a.rs"]));
+        assert_eq!(
+            view.panes[1],
+            Pane {
+                id: "synopsis".into(),
+                title: "Synopsis".into(),
+                body: Body::Prose(SYNOPSIS.into()),
+            }
+        );
+    }
+
+    #[test]
+    fn the_piece_shows_first_in_a_code_pane_with_its_title() {
+        let view = render(&Fake::walking().shown(4, 9));
+        assert_eq!(
+            ids(&view),
+            ["code", "plan", "synopsis", "feedback", "batch"]
+        );
+        assert_eq!(view.panes[0].title, "the fold");
+        assert_eq!(view.panes[0].body, Body::Code(span("a.rs", 4, 9)));
+        assert_eq!(view.panes[4].title, "Batch");
+    }
+
+    #[test]
+    fn a_reference_takes_the_code_pane_titled_as_a_reference() {
+        let view = render(&Fake::walking().shown(4, 9).referred("c.rs", 2, 6));
+        assert_eq!(
+            ids(&view),
+            ["code", "plan", "synopsis", "feedback", "batch"]
+        );
+        assert_eq!(view.panes[0].title, "Reference: the caller");
+        assert_eq!(view.panes[0].body, Body::Code(span("c.rs", 2, 6)));
+    }
+
+    #[test]
+    fn a_reference_before_any_piece_opens_the_code_pane() {
+        let view = render(&Fake::walking().referred("b.rs", 1, 3));
+        assert_eq!(
+            ids(&view),
+            ["code", "plan", "synopsis", "feedback", "batch"]
+        );
+        assert_eq!(view.panes[0].body, Body::Code(span("b.rs", 1, 3)));
+    }
+
+    #[test]
+    fn the_next_show_gives_the_code_pane_back_to_the_piece() {
+        let view = render(&Fake::walking().referred("c.rs", 2, 6).shown(4, 9));
+        assert_eq!(view.panes[0].title, "the fold");
+        assert_eq!(view.panes[0].body, Body::Code(span("a.rs", 4, 9)));
+    }
+
+    #[test]
+    fn a_reference_after_the_walk_shows_in_the_code_pane() {
+        let view = render(&Fake::finished().referred("a.rs", 1, 3));
+        assert_eq!(
+            ids(&view),
+            ["code", "plan", "synopsis", "feedback", "batch"]
+        );
+        assert_eq!(view.panes[0].title, "Reference: the caller");
+    }
+
+    #[test]
+    fn status_says_reference_in_place_of_the_piece_while_one_is_on_screen() {
+        assert_eq!(
+            status_of(&Fake::walking().shown(1, 3).referred("c.rs", 2, 6)),
+            "part 1/2 · file 1/3 · reference · batch empty · the contract · a.rs"
+        );
+        assert_eq!(
+            status_of(&Fake::finished().referred("c.rs", 2, 6)),
+            "finished · reference · batch empty · every file walked or delegated"
+        );
+    }
+
+    #[test]
+    fn where_we_are_names_the_reference_on_screen_beside_the_piece() {
+        let fake = Fake::walking().shown(1, 3).referred("c.rs", 2, 6);
+        assert_eq!(
+            whereabouts(&Spot::read(&fake), &fake.all()),
+            "walking · part 1 of 2: the contract · a.rs · piece 1: the fold · section 1 of 3 · \
+             reference on screen: the caller · no findings"
+        );
+    }
+
+    #[test]
+    fn a_finding_says_every_part_one_per_line() {
+        let fake = full();
+        assert_eq!(
+            whole(&fake.finding(1)),
+            [
+                "Site: a.rs:1-2",
+                "Rule: one authority per rule",
+                "Design: a newtype",
+                "Premise 1: ten callers (holds: a.rs:4)",
+                "Premise 2: one trait (fails: two in b.rs:9)",
+                "Premise 3: no macro (unverified)",
+                "Question 1: a trait? (answer: yes)",
+                "Question 2: rename it? (unanswered)",
+                "Set aside: later",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_finding_row_leaves_its_questions_to_their_own_rows() {
+        let fake = full();
+        assert_eq!(
+            finding_lines(&fake.finding(1)),
+            [
+                "Site: a.rs:1-2",
+                "Rule: one authority per rule",
+                "Design: a newtype",
+                "Premise 1: ten callers (holds: a.rs:4)",
+                "Premise 2: one trait (fails: two in b.rs:9)",
+                "Premise 3: no macro (unverified)",
+                "Set aside: later",
+            ]
+        );
+    }
+
+    #[test]
+    fn where_we_are_lists_each_question_with_its_state() {
+        let text = summary(&full());
+        assert!(
+            text.ends_with(
+                "Question 1: a trait? (answer: yes)\n   \
+                 Question 2: rename it? (unanswered)\n   \
+                 Set aside: later"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn document_starts_where_we_are_says_what_was_covered_and_gives_each_finding_whole() {
+        let fake = full().with(sketch(2, "echo").status(Status::Adopted));
+        let document = document(&fake);
+        assert_eq!(document.name, "batch.md");
+        assert_eq!(
+            document.text,
+            "WHERE WE ARE: walking · part 1 of 2: the contract · a.rs · no piece shown yet · \
+             section 1 of 3 · 2 findings, 1 adopted, 1 set aside\n\
+             \n\
+             # Synopsis\n\
+             \n\
+             The walker promises a walk through the plan; the host runs it.\n\
+             \n\
+             # Coverage\n\
+             \n\
+             ## Parts\n\
+             \n\
+             1. the contract: a.rs (current), b.rs (pending)\n\
+             2. the host side: c.rs (pending)\n\
+             \n\
+             ## Left out\n\
+             \n\
+             - Cargo.lock: generated.\n\
+             \n\
+             # Review batch\n\
+             \n\
+             ## 1. the fold\n\
+             \n\
+             - Status: set aside\n\
+             - Question 1: a trait? (answer: yes)\n\
+             - Question 2: rename it? (unanswered)\n\
+             - Site: a.rs:1-2\n\
+             - Rule: one authority per rule\n\
+             - Design: a newtype\n\
+             - Premise 1: ten callers (holds: a.rs:4)\n\
+             - Premise 2: one trait (fails: two in b.rs:9)\n\
+             - Premise 3: no macro (unverified)\n\
+             - Set aside: later\n\
+             \n\
+             ## 2. echo\n\
+             \n\
+             - Status: adopted\n\
+             - Site: a.rs:1-2\n\
+             - Rule: one authority per rule\n\
+             - Design: a newtype\n\
+             \n\
+             # Observations\n\
+             \n\
+             No observation is left outside the batch.\n"
+        );
+    }
+
+    #[test]
+    fn document_says_what_became_of_each_file() {
+        let text = document(&in_the_second_part()).text;
+        assert!(
+            text.contains(
+                "1. the contract: a.rs (walked), b.rs (delegated)\n\
+                 2. the host side: c.rs (current)\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn document_with_nothing_left_out_says_so() {
+        let text = document(&Fake::planned(&["a.rs"])).text;
+        assert!(
+            text.contains("## Left out\n\nNothing was left out.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn document_without_a_plan_says_so() {
+        let text = document(&Fake::default()).text;
+        assert!(
+            text.contains("# Coverage\n\nThere is no plan yet.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn document_of_an_empty_batch_says_so_before_the_observations() {
+        assert!(
+            document(&Fake::walking())
+                .text
+                .contains("# Review batch\n\nThe batch is empty.\n\n# Observations\n")
+        );
+    }
+
+    #[test]
+    fn summary_gives_the_status_the_parts_what_is_left_out_and_the_batch() {
+        let fake = Fake::walking().shown(1, 3).with(sketch(1, "echo"));
+        fake.delegate(2).unwrap();
+        assert_eq!(
+            summary(&fake),
+            "Synopsis:\n\
+             The walker promises a walk through the plan; the host runs it.\n\
+             \n\
+             walking · part 1 of 2: the contract · a.rs · piece 1: the fold · section 1 of 3 · \
+             1 finding, 1 open\n\
+             \n\
+             Plan:\n\
+             Part 1 of 2, \"the contract\", 0 of 2 files done: What the walker promises.\n\
+             1. a.rs (current): 100 lines, 2 places planned; 3 lines shown, 0 skipped\n\
+             2. b.rs (pending): 50 lines, 2 places planned; 0 lines shown, 0 skipped\n\
+             Part 2 of 2, \"the host side\", 1 of 1 file done: How the host runs it.\n\
+             3. c.rs (delegated): 10 lines, 2 places planned; 0 lines shown, 0 skipped\n\
+             \n\
+             Left out:\n\
+             Cargo.lock: generated.\n\
+             \n\
+             Batch:\n\
+             1. echo (open)\n   \
+             Site: a.rs:1-2\n   \
+             Rule: one authority per rule\n   \
+             Design: a newtype\n\
+             \n\
+             Shown without a read: \"the fold\" (a.rs:1-3)."
+        );
+    }
+
+    #[test]
+    fn summary_with_nothing_left_out_says_so() {
+        assert!(summary(&Fake::planned(&["a.rs"])).ends_with("\n\nNothing is left out."));
+    }
+
+    #[test]
+    fn summary_without_a_plan_is_the_status() {
+        assert_eq!(
+            summary(&Fake::default()),
+            "planning · waiting for the agent's plan · no findings"
+        );
+    }
+
+    /// The fold read with a concern dismissed, a recommendation confirmed and a nit; the end
+    /// read with a recommendation recorded; a third piece shown without a read.
+    fn opinions() -> Fake {
+        let fake = Fake::walking()
+            .shown(1, 9)
+            .read(
+                "Sound, with one doubt.",
+                &[
+                    (2, 3, Kind::Concern, "It ignores errors."),
+                    (5, 5, Kind::Recommendation, "Return a Result."),
+                    (7, 7, Kind::Nit, "A long line"),
+                ],
+            )
+            .titled(10, 12, "the end")
+            .read(
+                "Fine.",
+                &[(12, 12, Kind::Recommendation, "Name the error.")],
+            )
+            .titled(13, 20, "the tail");
+        fake.dismiss(1, Some("we log them")).unwrap();
+        fake.confirm(2).unwrap();
+        fake.dismiss(3, None).unwrap();
+        fake.confirm(4).unwrap();
+        fake.fulfil(4, 1).unwrap();
+        fake
+    }
+
+    #[test]
+    fn the_feedback_pane_says_what_it_is_for_until_a_read_is_given() {
+        let view = render(&Fake::walking().shown(1, 9));
+        assert_eq!(
+            view.panes[3],
+            Pane {
+                id: "feedback".into(),
+                title: "Feedback".into(),
+                body: Body::Prose(
+                    "The agent's read of each piece shows here: what it makes of the piece, and \
+                     its observations, which you may batch, dismiss or open."
+                        .into()
+                ),
+            }
+        );
+        let view = render(&opinions());
+        assert!(matches!(&view.panes[3].body, Body::Items(items) if items.len() == 6));
+    }
+
+    #[test]
+    fn the_status_line_does_not_count_observations() {
+        assert_eq!(
+            status_of(&opinions()),
+            "part 1/2 · file 1/3 · piece 3 · batch empty · the contract · a.rs"
+        );
+    }
+
+    #[test]
+    fn summary_gives_each_read_and_names_the_pieces_without_one() {
+        let text = summary(&opinions());
+        assert!(
+            text.ends_with(
+                "Feedback:\n\
+                 \"the fold\" (a.rs:1-9): Sound, with one doubt.\n   \
+                 1. concern on a.rs:2-3, dismissed by the owner, saying \"we log them\": It \
+                 ignores errors.\n   \
+                 2. recommendation on a.rs:5, confirmed by the owner, not yet a finding: Return a \
+                 Result.\n   \
+                 3. nit on a.rs:7, dismissed by the owner: A long line\n\
+                 \"the end\" (a.rs:10-12): Fine.\n   \
+                 4. recommendation on a.rs:12, recorded as finding 1: Name the error.\n\
+                 \n\
+                 Shown without a read: \"the tail\" (a.rs:13-20)."
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn document_ends_with_what_the_agent_noticed_that_did_not_become_a_finding() {
+        let fake = opinions();
+        fake.dismiss(2, None).unwrap();
+        fake.restore(2).unwrap();
+        let text = document(&fake).text;
+        assert!(
+            text.ends_with(
+                "# Observations\n\
+                 \n\
+                 ## the fold, a.rs:1-9\n\
+                 \n\
+                 - 2, a recommendation on a.rs:5: Return a Result.\n\
+                 \n\
+                 ## Dismissed\n\
+                 \n\
+                 - 1, a concern on a.rs:2-3: It ignores errors. Reason: we log them.\n\
+                 - 3, a nit on a.rs:7: A long line. No reason was given.\n"
+            ),
+            "{text}"
+        );
+        fake.confirm(2).unwrap();
+        let text = document(&fake).text;
+        assert!(
+            text.contains(
+                "- 2, a recommendation on a.rs:5, confirmed by the owner and not yet recorded: \
+                 Return a Result.\n"
+            ),
+            "{text}"
+        );
+    }
+}

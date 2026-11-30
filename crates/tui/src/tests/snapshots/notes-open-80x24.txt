@@ -1,0 +1,24 @@
+ walk · piece 3 of 9 · Plan::advance                                      ready
+ [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch ────────────── 4
+  43▌     pub fn advance(&self, cursor: Cursor, pie│▸? F1 advance skips empty…
+  44▌         if cursor.piece + 1 < pieces {       │    advance moves to the
+  45▌             return Some(Cursor {             │    next section even when
+  46▌                 piece: cursor.piece + 1,     │    it has no pieces.
+  47▌                 ..cursor                     │     adopt   reject
+  48▌             });                              │ ✓ F2 Coverage::record ove…↓
+  49▌         }                                    │ [n] notes
+  50▌         if cursor.section + 1 < self.sections│ The change moves the
+  51▌             return Some(Cursor {             │ walk's state into the
+  52▌                 section: cursor.section + 1, │ walker component and
+  53▌                 piece: 0,                    │ leaves the skill a thin
+  54▌             });                              │ map from tools and verbs
+  55▌         }                                    │ onto it. Read the walker
+  56▌         None                                 │ first, then how the skill ↓
+ [c] conversation ──────────────────────────────────────────────────────────────
+
+
+
+
+
+› Ask about the code, or type / for a command.
+ notes  C-n down  C-p up  C-v page  M-v back  M-< top        Tab pane  C-x more

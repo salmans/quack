@@ -1,0 +1,88 @@
+package quack:batch@0.1.0;
+
+/// The batch of one review: every suggestion made, none applied.
+interface findings {
+  use quack:workspace/files@0.1.0.{span};
+
+  /// Starts at 1 with each review. The conversation uses the name.
+  type number = u32;
+
+  variant check {
+    unverified,
+    holds(string),
+    fails(string),
+  }
+
+  record premise {
+    claim: string,
+    check: check,
+  }
+
+  /// A decision left to the owner, with the owner's answer once given.
+  record question {
+    ask: string,
+    answer: option<string>,
+  }
+
+  variant status {
+    open,
+    adopted,
+    /// Rejected or set aside, with the reason, so it is not raised twice.
+    set-aside(string),
+  }
+
+  /// What the author of a finding supplies.
+  record draft {
+    name: string,
+    site: span,
+    /// The rule the finding rests on.
+    rule: string,
+    /// The whole fix: the target shape with its types named.
+    design: string,
+    premises: list<string>,
+    /// Decisions left to the owner.
+    questions: list<string>,
+  }
+
+  record finding {
+    number: number,
+    name: string,
+    site: span,
+    rule: string,
+    design: string,
+    premises: list<premise>,
+    questions: list<question>,
+    status: status,
+  }
+
+  variant refusal {
+    unknown(number),
+    /// Another finding already has this name.
+    name-taken(number),
+    /// A required field is empty; carries the field's name.
+    blank(string),
+    no-such-premise(u32),
+    no-such-question(u32),
+    /// Adoption needs every question answered; carries the asks still unanswered.
+    undecided(list<string>),
+    /// Adoption needs no premise to fail; carries the claims that fail.
+    premise-fails(list<string>),
+  }
+
+  add: func(draft: draft) -> result<number, refusal>;
+  /// Replaces the draft fields. An unchanged claim keeps its check; an unchanged ask keeps its answer.
+  amend: func(number: number, draft: draft) -> result<_, refusal>;
+  /// A failing check returns an adopted finding to open.
+  settle: func(number: number, premise: u32, check: check) -> result<_, refusal>;
+  decide: func(number: number, question: u32, answer: string) -> result<_, refusal>;
+
+  adopt: func(number: number) -> result<_, refusal>;
+  set-aside: func(number: number, reason: string) -> result<_, refusal>;
+  reopen: func(number: number) -> result<_, refusal>;
+
+  all: func() -> list<finding>;
+}
+
+world batch {
+  export findings;
+}

@@ -1,0 +1,62 @@
+ walk · piece 3 of 9 · Plan::advance                                ⠋ replying…
+ [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch ────────────── 4
+  43▌     pub fn advance(&self, cursor: Cursor, pie│▸? F1 advance skips empty…
+  44▌         if cursor.piece + 1 < pieces {       │    advance moves to the
+  45▌             return Some(Cursor {             │    next section even when
+  46▌                 piece: cursor.piece + 1,     │    it has no pieces.
+  47▌                 ..cursor                     │     adopt   reject
+  48▌             });                              │ ✓ F2 Coverage::record ove…
+  49▌         }                                    │ • F3 name the cast in fra…
+  50▌         if cursor.section + 1 < self.sections│ – F4 rename Kind to Weight
+  51▌             return Some(Cursor {             │ [l] plan ────────── folded
+  52▌                 section: cursor.section + 1, │
+  53▌                 piece: 0,                    │
+  54▌             });                              │
+  55▌         }                                    │
+  56▌         None                                 │
+ [c] conversation ──────────────────────────────────────────────────────────────
+▌ why does advance return None here? [src/walk.rs:52-57]
+  · Read src/walk.rs:43-58
+Because the plan is exhausted: the last section has no next piece, so the caller
+ends the
+
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline              C-c interrupt · Tab pane  C-x more
+
+.SSSSqqq............qqq.............................................A
+.qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSSS.qqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333333333333333333qAwwSSSSSSSSSSSSSSSSSSSSSSS
+011102333333333333333333333333333333333333332222222q....qqqqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333332222222222222q....qqqqqqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333333333333322222q....qqqqqqqqqqqqqqqqq
+011102333333333333333333333333222222222222222222222q....qqqqqqq.qqqqqqqq
+011102333333333333333222222222222222222222222222222qAgg
+011102333333333222222222222222222222222222222222222qAqq
+011102333333333333333333333333333333333333333333333qAqqqqqqqqqqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333332222222222222q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333333333333333332q
+011102333333333333333333333333322222222222222222222q
+011102333333333333333222222222222222222222222222222q
+011102333333333222222222222222222222222222222222222q
+011102333333333333222222222222222222222222222222222q
+.qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+AASSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSqqqqqqqqqqqqqqqqqqqq
+qqqqqqqqqqqqqqqqqqqqqqqqqq
+
+
+
+AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..............SSSqqqqqqqqqqqqqSSSqqqqq..SSSqqqqq
+
+.  Text: 
+0  fg=Magenta bg=256:236 BOLD
+1  bg=256:236 BOLD
+2  bg=256:236
+3  fg=syntax bg=256:236
+A  Accent: fg=Magenta BOLD
+F  Focus: fg=Magenta BOLD | REVERSED
+S  Strong: BOLD
+g  Good: fg=Green BOLD
+h  Hushed: DIM | ITALIC
+q  Quiet: DIM
+w  Warning: fg=Yellow BOLD

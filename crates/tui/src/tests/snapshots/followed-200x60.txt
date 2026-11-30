@@ -1,0 +1,60 @@
+ walk · piece 3 of 9 · Plan::advance                                                                                                                          src/walk.rs:43-58  following  ⠋ replying…
+╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
+│▌ why does advance return None here? [src/walk.rs:52-57]                                                                                      ││▸? F1 advance skips empty sections                    │
+│                                                                                                                                              ││    advance moves to the next section even when it    │
+│  · Read src/walk.rs:43-58                                                                                                                    ││    has no pieces.                                    │
+│Because the plan is exhausted: the last section has no next piece, so the caller ends the                                                     ││     adopt   reject                                   │
+│                                                                                                                                              ││ ✓ F2 Coverage::record overflows                      │
+│                                                                                                                                              ││ • F3 name the cast in fraction                       │
+│                                                                                                                                              ││ – F4 rename Kind to Weight                           │
+│                                                                                                                                              │╰──────────────────────────────────────────────────────╯
+│                                                                                                                                              │╭─ [l] plan ────────────────────────────────── folded ─╮
+│                                                                                                                                              │╰──────────────────────────────────────────────────────╯
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+│                                                                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline  M-p history  PgDn code  M-{ last turn  C-g detach                                                                                   C-c interrupt · Tab pane  C-x more

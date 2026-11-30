@@ -1,0 +1,377 @@
+//! Emacs as the follower, through `emacsclient --eval`. Every form quack sends Emacs is in this
+//! file: the definitions in [`DEFINITIONS`], sent with each call so that a restarted server needs
+//! nothing else, the face `quack-piece` defined for the owner's highlight, and the calls that use
+//! them.
+//!
+//! The face. quack defines `quack-piece` through its defface spec, and records the spec it set
+//! and the face's attributes after in the symbol's properties `quack-spec` and
+//! `quack-attributes`. The face is quack's to define, and to define again when the highlight or
+//! the owner's colours change, while it is undefined, or while its defface spec is the one quack
+//! recorded (or the one quack's `defface` set before it recorded any), nothing customizes or
+//! themes it, and its attributes are still those recorded. Anything else is the owner's doing,
+//! by a `defface` of their own, Customize, a theme or `set-face-attribute`, and quack leaves the
+//! face as it is. A customization made before quack first defines the face applies over quack's
+//! spec, as it does over any defface.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use tokio::process::Command;
+
+use super::{Fault, Paint, Piece, Selected};
+use crate::highlight::Highlight;
+
+const PROGRAM: &str = "emacsclient";
+
+/// Defines the `quack-` functions and variables, idempotently, and evaluates to `quack-ready`.
+const DEFINITIONS: &str = r##"(progn
+  (defconst quack--shade 0.15
+    "How far the derived highlight lies from the default background toward the foreground.")
+
+  (defconst quack--quiet 'fringe
+    "The face the derived highlight inherits where the frame's default colours are unknown.")
+
+  (defconst quack--earlier '((t :inherit highlight :extend t))
+    "The spec quack's own `defface' gave `quack-piece' before quack recorded its specs.")
+
+  (defvar quack--overlay nil
+    "The overlay over the piece quack is showing, in whichever buffer it is.")
+
+  (defun quack--window ()
+    "The window the owner reads in: the selected one, or the one the minibuffer was entered from."
+    (or (minibuffer-selected-window)
+        (frame-selected-window (selected-frame))))
+
+  (defun quack--blend (frame)
+    "The default background of FRAME moved `quack--shade' of the way toward its foreground, as
+#rrggbb; nil when FRAME does not know either colour."
+    (let ((back (color-values (face-background 'default frame) frame))
+          (fore (color-values (face-foreground 'default frame) frame)))
+      (when (and back fore)
+        (apply #'format "#%02x%02x%02x"
+               (mapcar (lambda (n)
+                         (round (+ (* (nth n back) (- 1 quack--shade))
+                                   (* (nth n fore) quack--shade))
+                                257.0))
+                       '(0 1 2))))))
+
+  (defun quack--known (highlight frame)
+    "Whether HIGHLIGHT names no colour, or a colour FRAME knows."
+    (or (not (eq (car highlight) 'colour))
+        (color-defined-p (cadr highlight) frame)))
+
+  (defun quack--spec (highlight frame)
+    "The spec for HIGHLIGHT, (derived), (colour NAME) or (face FACE), on FRAME; an unknown
+colour is derived."
+    (let ((shade (quack--blend frame)))
+      (cond ((eq (car highlight) 'face)
+             `((t :inherit ,(cadr highlight) :extend t)))
+            ((and (eq (car highlight) 'colour) (quack--known highlight frame))
+             `((t :background ,(cadr highlight) :extend t)))
+            (shade `((t :background ,shade :extend t)))
+            (t `((t :inherit ,quack--quiet :extend t))))))
+
+  (defun quack--attributes (frame)
+    "The attributes of `quack-piece' on FRAME that a spec of quack's sets."
+    (mapcar (lambda (attribute) (face-attribute 'quack-piece attribute frame))
+            '(:background :inherit :extend)))
+
+  (defun quack--ours-p (frame)
+    "Whether `quack-piece' is quack's to define: undefined, or as quack last left it on FRAME."
+    (let ((spec (get 'quack-piece 'face-defface-spec)))
+      (or (null spec)
+          (and (member spec (list (get 'quack-piece 'quack-spec) quack--earlier))
+               (not (or (get 'quack-piece 'saved-face)
+                        (get 'quack-piece 'customized-face)
+                        (get 'quack-piece 'theme-face)
+                        (get 'quack-piece 'face-override-spec)))
+               (or (null (get 'quack-piece 'quack-attributes))
+                   (equal (quack--attributes frame) (get 'quack-piece 'quack-attributes)))))))
+
+  (defun quack--face (highlight)
+    "Defines `quack-piece' for HIGHLIGHT while it is quack's to define, and says what came of it:
+`quack-owners' when it is the owner's, `quack-unknown-colour' when HIGHLIGHT names a colour Emacs
+does not know, else `quack-defined'."
+    (let ((frame (window-frame (quack--window))))
+      (if (not (quack--ours-p frame))
+          'quack-owners
+        (let ((spec (quack--spec highlight frame)))
+          (unless (equal spec (get 'quack-piece 'face-defface-spec))
+            (face-spec-set 'quack-piece spec 'face-defface-spec)
+            (set-face-documentation
+             'quack-piece
+             "The piece of code quack is showing. Define or customize it to choose its look.")
+            (put 'quack-piece 'quack-spec spec))
+          (put 'quack-piece 'quack-attributes (quack--attributes frame))
+          (if (quack--known highlight frame) 'quack-defined 'quack-unknown-colour)))))
+
+  (defun quack--visit (file)
+    "The buffer visiting FILE: the one there is, as it is, or a new one made without questions."
+    (unless (file-readable-p file)
+      (error "%s cannot be read" file))
+    (or (find-buffer-visiting file)
+        (let ((enable-local-variables :safe)
+              (enable-local-eval nil)
+              (large-file-warning-threshold nil)
+              (vc-follow-symlinks t))
+          (find-file-noselect file t))))
+
+  (defun quack--line (buffer line)
+    "The position where LINE of BUFFER starts, counted in the whole buffer."
+    (with-current-buffer buffer
+      (save-restriction
+        (widen)
+        (save-excursion
+          (goto-char (point-min))
+          (forward-line (1- line))
+          (point)))))
+
+  (defun quack--show-buffer (window buffer start)
+    "Shows BUFFER in WINDOW with point at START."
+    (unless (eq (window-buffer window) buffer)
+      (set-window-buffer window buffer))
+    (set-window-point window start))
+
+  (defun quack-show (file first last title)
+    "Shows lines FIRST to LAST of FILE in the owner's window, highlighted, near its top third."
+    (let* ((buffer (quack--visit file))
+           (window (quack--window))
+           (start (quack--line buffer first))
+           (end (quack--line buffer (1+ last))))
+      (if (overlayp quack--overlay)
+          (move-overlay quack--overlay start end buffer)
+        (setq quack--overlay (make-overlay start end buffer)))
+      (overlay-put quack--overlay 'face 'quack-piece)
+      (overlay-put quack--overlay 'quack-piece t)
+      (overlay-put quack--overlay 'help-echo title)
+      (quack--show-buffer window buffer start)
+      (let* ((height (window-body-height window))
+             (above (max 0 (min (/ height 3) (- height (- last first) 2)))))
+        (set-window-start window (quack--line buffer (max 1 (- first above)))))
+      (unless (active-minibuffer-window)
+        (let ((message-log-max nil))
+          (message "quack: %s, lines %d to %d" title first last)))
+      'quack-shown))
+
+  (defun quack-clear ()
+    "Removes the highlight of the piece quack was showing."
+    (when (overlayp quack--overlay)
+      (delete-overlay quack--overlay))
+    'quack-cleared)
+
+  (defun quack-visit (file line)
+    "Shows FILE at LINE in the owner's window and gives its frame the focus when it is graphical."
+    (let* ((buffer (quack--visit file))
+           (window (quack--window))
+           (frame (window-frame window)))
+      (quack--show-buffer window buffer (quack--line buffer line))
+      (when (display-graphic-p frame)
+        (select-frame-set-input-focus frame))
+      'quack-visited))
+
+  (defun quack--hex (text)
+    "The UTF-8 bytes of TEXT in hexadecimal."
+    (mapconcat (lambda (byte) (format "%02x" byte))
+               (encode-coding-string text 'utf-8) ""))
+
+  (defun quack-selection ()
+    "\"FIRST LAST FILE\" for the active region of the owner's window, else for point's line, with
+FILE in hexadecimal; nil when the window shows no file."
+    (let* ((window (quack--window))
+           (buffer (window-buffer window))
+           (file (buffer-file-name buffer)))
+      (when file
+        (with-current-buffer buffer
+          (save-restriction
+            (widen)
+            (let* ((point (window-point window))
+                   (mark (and (region-active-p) (mark t)))
+                   (from (min point (or mark point)))
+                   (to (max point (or mark point)))
+                   (to (if (and (> to from)
+                                (save-excursion (goto-char to) (bolp)))
+                           (1- to)
+                         to)))
+              (format "%d %d %s"
+                      (line-number-at-pos from t)
+                      (line-number-at-pos to t)
+                      (quack--hex file))))))))
+
+  'quack-ready)"##;
+
+/// Which Emacs server to ask: the one `emacsclient` finds by itself, or one by name or socket.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Server {
+    Usual,
+    Named(String),
+}
+
+/// The Emacs that follows: its server, and the highlight its face is defined for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Emacs {
+    pub(crate) server: Server,
+    pub(crate) highlight: Highlight,
+}
+
+impl Emacs {
+    /// Whether the server answers, and what came of defining the face.
+    pub(super) async fn probe(&self) -> Result<Paint, Fault> {
+        let printed = self.eval(&self.face()).await?;
+        match printed.as_str() {
+            "quack-defined" => Ok(Paint::Set),
+            "quack-unknown-colour" => Ok(Paint::Unknown),
+            "quack-owners" => Ok(Paint::Owners),
+            _ => Err(Fault::refused(format!(
+                "Emacs answered the probe with {printed}, which quack does not understand"
+            ))),
+        }
+    }
+
+    pub(super) async fn show(&self, piece: &Piece) -> Result<(), Fault> {
+        let call = format!(
+            "(quack-show {} {} {} {})",
+            lisp(&path(&piece.file())),
+            piece.span.first,
+            piece.span.last,
+            lisp(&piece.title)
+        );
+        self.eval(&call).await.map(drop)
+    }
+
+    pub(super) async fn clear(&self) -> Result<(), Fault> {
+        self.eval("(quack-clear)").await.map(drop)
+    }
+
+    pub(super) async fn visit(&self, piece: &Piece) -> Result<(), Fault> {
+        let call = format!(
+            "(quack-visit {} {})",
+            lisp(&path(&piece.file())),
+            piece.span.first
+        );
+        self.eval(&call).await.map(drop)
+    }
+
+    pub(super) async fn selection(&self) -> Result<Selected, Fault> {
+        let printed = self.eval("(quack-selection)").await?;
+        selected(&printed).ok_or_else(|| {
+            Fault::refused(format!(
+                "Emacs answered the question for its selection with {printed}, which quack does \
+                 not understand"
+            ))
+        })
+    }
+
+    /// The call that defines the face for the highlight.
+    fn face(&self) -> String {
+        let highlight = match &self.highlight {
+            Highlight::Derived => "(list 'derived)".to_owned(),
+            Highlight::Colour(colour) => format!("(list 'colour {})", lisp(&colour.spelling())),
+            Highlight::Face(face) => format!("(list 'face (intern {}))", lisp(face.name())),
+        };
+        format!("(quack--face {highlight})")
+    }
+
+    /// Evaluates `call` after the definitions and the face's, and gives back what Emacs printed.
+    async fn eval(&self, call: &str) -> Result<String, Fault> {
+        let mut command = Command::new(PROGRAM);
+        if let Server::Named(name) = &self.server {
+            command.arg(format!("--socket-name={name}"));
+        }
+        let output = command
+            .arg("--eval")
+            .arg(format!("(progn {DEFINITIONS} {} {call})", self.face()))
+            .env_remove("ALTERNATE_EDITOR")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|error| Fault::unstarted(PROGRAM, &error))?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        }
+        let said = String::from_utf8_lossy(&output.stderr);
+        let first = said
+            .lines()
+            .map(|line| line.trim_start_matches("emacsclient: ").trim())
+            .find(|line| !line.is_empty())
+            .map_or_else(
+                || format!("emacsclient ended with {}", output.status),
+                str::to_owned,
+            );
+        Err(Fault::refused(
+            first.replace("*ERROR*: ", "Emacs signalled an error: "),
+        ))
+    }
+}
+
+/// `text` as an Emacs Lisp string literal in plain ASCII: what is not printable ASCII is escaped
+/// by its code point, so no character of a file name or title can end the string or change its
+/// meaning.
+pub(crate) fn lisp(text: &str) -> String {
+    let mut literal = String::with_capacity(text.len() + 2);
+    literal.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => literal.push_str("\\\""),
+            '\\' => literal.push_str("\\\\"),
+            ' '..='~' => literal.push(c),
+            other => literal.push_str(&format!("\\U{:08X}", u32::from(other))),
+        }
+    }
+    literal.push('"');
+    literal
+}
+
+fn path(file: &Path) -> String {
+    file.to_string_lossy().into_owned()
+}
+
+/// What `quack-selection` printed: `nil`, or `"FIRST LAST HEX"`.
+fn selected(printed: &str) -> Option<Selected> {
+    if printed == "nil" {
+        return Some(Selected::Nothing);
+    }
+    let inner = printed.strip_prefix('"')?.strip_suffix('"')?;
+    let mut words = inner.splitn(3, ' ');
+    let first = words.next()?.parse().ok()?;
+    let last = words.next()?.parse().ok()?;
+    let file = PathBuf::from(String::from_utf8(unhex(words.next()?)?).ok()?);
+    Some(Selected::Lines { file, first, last })
+}
+
+fn unhex(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lisp_string_escapes_quotes_backslashes_and_everything_past_ascii() {
+        assert_eq!(lisp("plain name.rs"), r#""plain name.rs""#);
+        assert_eq!(lisp(r#"a"b\c"#), r#""a\"b\\c""#);
+        assert_eq!(lisp("é\n😀"), r#""\U000000E9\U0000000A\U0001F600""#);
+    }
+
+    #[test]
+    fn the_selection_is_read_from_what_emacs_prints() {
+        assert_eq!(selected("nil"), Some(Selected::Nothing));
+        assert_eq!(
+            selected("\"3 7 2f612062c3a9\""),
+            Some(Selected::Lines {
+                file: PathBuf::from("/a bé"),
+                first: 3,
+                last: 7
+            })
+        );
+        assert_eq!(selected("\"3 x 2f\""), None);
+        assert_eq!(selected("\"3 7 2\""), None);
+    }
+}

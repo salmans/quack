@@ -1,0 +1,1346 @@
+use crate::bindings::exports::quack::skill::session::{Body, Effect, Item, Pane, Pick, Tone};
+use crate::bindings::quack::batch::findings::Status;
+use crate::bindings::quack::feedback::reads::{self, Kind, State};
+use crate::bindings::quack::walk::walker::{Omission, Part, Progress, Section};
+use crate::command;
+use crate::inner::Inner;
+use crate::refusal::Refusal;
+use crate::review::{Review, Target};
+use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
+use crate::view::{self, Chapter};
+
+/// Something the owner may do to an item.
+pub(crate) trait Verb {
+    fn name(&self) -> &'static str;
+}
+
+/// A pane of items the owner may pick from. What an item offers is said once, by `offers`,
+/// and both the rendered item and the pick read it.
+pub(crate) trait Listing {
+    const PANE: &'static str;
+    const TITLE: &'static str;
+    type Subject;
+    type Verb: Verb;
+
+    fn subjects(inner: &impl Inner) -> Vec<Self::Subject>;
+    fn id(subject: &Self::Subject) -> String;
+    fn label(subject: &Self::Subject) -> String;
+    fn detail(subject: &Self::Subject) -> Vec<String>;
+    fn tone(subject: &Self::Subject) -> Tone;
+    /// How deep the subject sits under the subjects before it.
+    fn depth(subject: &Self::Subject) -> u8;
+    fn offers(subject: &Self::Subject) -> Vec<Self::Verb>;
+    fn apply(
+        verb: Self::Verb,
+        subject: Self::Subject,
+        review: &mut Review,
+        inner: &impl Inner,
+    ) -> Result<Vec<Effect>, Refusal>;
+}
+
+pub(crate) fn pane<L: Listing>(inner: &impl Inner) -> Pane {
+    let items = L::subjects(inner)
+        .iter()
+        .map(|subject| Item {
+            id: L::id(subject),
+            label: L::label(subject),
+            detail: L::detail(subject),
+            tone: L::tone(subject),
+            depth: L::depth(subject),
+            verbs: L::offers(subject)
+                .into_iter()
+                .map(|verb| verb.name().to_owned())
+                .collect(),
+        })
+        .collect();
+    Pane {
+        id: L::PANE.into(),
+        title: L::TITLE.into(),
+        body: Body::Items(items),
+    }
+}
+
+pub(crate) fn act(
+    review: &mut Review,
+    inner: &impl Inner,
+    pick: Pick,
+) -> Result<Vec<Effect>, Refusal> {
+    match pick.pane.as_str() {
+        <Parts as Listing>::PANE => choose::<Parts>(review, inner, pick),
+        <Findings as Listing>::PANE => choose::<Findings>(review, inner, pick),
+        <Opinions as Listing>::PANE => choose::<Opinions>(review, inner, pick),
+        _ => Err(Refusal::NoPane(pick.pane)),
+    }
+}
+
+fn choose<L: Listing>(
+    review: &mut Review,
+    inner: &impl Inner,
+    pick: Pick,
+) -> Result<Vec<Effect>, Refusal> {
+    let Some(subject) = L::subjects(inner)
+        .into_iter()
+        .find(|subject| L::id(subject) == pick.item)
+    else {
+        return Err(Refusal::NoItem {
+            pane: L::PANE,
+            item: pick.item,
+        });
+    };
+    perform::<L>(review, inner, subject, &pick.verb)
+}
+
+/// Does the verb of this name to the subject, when the subject offers it now: a pick and a
+/// command both come here.
+pub(crate) fn perform<L: Listing>(
+    review: &mut Review,
+    inner: &impl Inner,
+    subject: L::Subject,
+    verb: &str,
+) -> Result<Vec<Effect>, Refusal> {
+    let verb = offered::<L>(&subject, verb)?;
+    L::apply(verb, subject, review, inner)
+}
+
+/// Does a verb a command built with arguments of its own, when the subject offers a verb of that
+/// name now.
+pub(crate) fn exert<L: Listing>(
+    review: &mut Review,
+    inner: &impl Inner,
+    subject: L::Subject,
+    verb: L::Verb,
+) -> Result<Vec<Effect>, Refusal> {
+    offered::<L>(&subject, verb.name())?;
+    L::apply(verb, subject, review, inner)
+}
+
+/// The verb of this name the subject offers now.
+fn offered<L: Listing>(subject: &L::Subject, verb: &str) -> Result<L::Verb, Refusal> {
+    let offered = L::offers(subject);
+    let names = offered.iter().map(Verb::name).collect();
+    offered
+        .into_iter()
+        .find(|offer| offer.name() == verb)
+        .ok_or_else(|| Refusal::NotOffered {
+            verb: verb.into(),
+            offered: names,
+        })
+}
+
+/// The plan pane: each part over its sections, then what is left out.
+pub(crate) struct Parts;
+
+/// A row of the plan pane.
+pub(crate) enum Row {
+    /// A part with its place in the plan.
+    Part(Ordinal, Part),
+    /// A section with its place across the plan.
+    Section(Ordinal, Section),
+    /// The heading over what is left out, with how many things are.
+    LeftOut(usize),
+    /// One thing left out, with its place in the list.
+    Omitted(Ordinal, Omission),
+}
+
+/// What the owner may do to a row, with the part or section it is done to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanVerb {
+    Delegate(Target),
+}
+
+impl Verb for PlanVerb {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Delegate(_) => "delegate",
+        }
+    }
+}
+
+impl Listing for Parts {
+    const PANE: &'static str = "plan";
+    const TITLE: &'static str = "Plan";
+    type Subject = Row;
+    type Verb = PlanVerb;
+
+    fn subjects(inner: &impl Inner) -> Vec<Row> {
+        let Some(plan) = inner.plan() else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for Chapter {
+            ordinal,
+            part,
+            sections,
+        } in view::numbered(&plan)
+        {
+            rows.push(Row::Part(ordinal, part.clone()));
+            for (ordinal, section) in sections {
+                rows.push(Row::Section(ordinal, section.clone()));
+            }
+        }
+        if !plan.left_out.is_empty() {
+            rows.push(Row::LeftOut(plan.left_out.len()));
+        }
+        for (index, omission) in (0..).zip(plan.left_out) {
+            rows.push(Row::Omitted(Ordinal::of(index), omission));
+        }
+        rows
+    }
+
+    // Sections are their number alone, so no other row's id can be taken for one.
+    fn id(row: &Row) -> String {
+        match row {
+            Row::Part(ordinal, _) => format!("part {ordinal}"),
+            Row::Section(ordinal, _) => ordinal.to_string(),
+            Row::LeftOut(_) => "left out".into(),
+            Row::Omitted(ordinal, _) => format!("left out {ordinal}"),
+        }
+    }
+
+    fn label(row: &Row) -> String {
+        match row {
+            Row::Part(ordinal, part) => format!("{ordinal}. {}", part.title),
+            Row::Section(_, section) => section.path.clone(),
+            Row::LeftOut(_) => "Left out".into(),
+            Row::Omitted(_, omission) => omission.what.clone(),
+        }
+    }
+
+    fn detail(row: &Row) -> Vec<String> {
+        match row {
+            Row::Part(_, part) => vec![part.about.clone(), view::done(part)],
+            Row::Section(_, section) => view::section_lines(section),
+            Row::LeftOut(things) => vec![format!(
+                "{} in scope that the walk will not visit.",
+                view::count(*things, "thing", "things")
+            )],
+            Row::Omitted(_, omission) => vec![omission.why.clone()],
+        }
+    }
+
+    fn tone(row: &Row) -> Tone {
+        match row {
+            Row::Part(_, part) => {
+                let fates = || part.sections.iter().map(|section| &section.progress);
+                if fates().any(|p| matches!(p, Progress::Pending | Progress::Current)) {
+                    Tone::Plain
+                } else if fates().all(|p| *p == Progress::Delegated) {
+                    Tone::Muted
+                } else {
+                    Tone::Settled
+                }
+            }
+            Row::Section(_, section) => match section.progress {
+                Progress::Pending => Tone::Plain,
+                Progress::Current => Tone::Pending,
+                Progress::Walked => Tone::Settled,
+                Progress::Delegated => Tone::Muted,
+            },
+            Row::LeftOut(_) | Row::Omitted(..) => Tone::Muted,
+        }
+    }
+
+    fn depth(row: &Row) -> u8 {
+        match row {
+            Row::Part(..) | Row::LeftOut(_) => 0,
+            Row::Section(..) | Row::Omitted(..) => 1,
+        }
+    }
+
+    fn offers(row: &Row) -> Vec<PlanVerb> {
+        let open =
+            |section: &Section| matches!(section.progress, Progress::Pending | Progress::Current);
+        match row {
+            Row::Part(ordinal, part) if part.sections.iter().any(open) => {
+                vec![PlanVerb::Delegate(Target::Part(*ordinal))]
+            }
+            Row::Section(ordinal, section) if open(section) => {
+                vec![PlanVerb::Delegate(Target::Section(*ordinal))]
+            }
+            Row::Part(..) | Row::Section(..) | Row::LeftOut(_) | Row::Omitted(..) => Vec::new(),
+        }
+    }
+
+    fn apply(
+        verb: PlanVerb,
+        _: Row,
+        review: &mut Review,
+        inner: &impl Inner,
+    ) -> Result<Vec<Effect>, Refusal> {
+        match verb {
+            PlanVerb::Delegate(target) => review.delegate(inner, target),
+        }
+    }
+}
+
+/// The batch pane: each finding over its questions.
+pub(crate) struct Findings;
+
+/// A row of the batch pane.
+pub(crate) enum Entry {
+    Finding(Known),
+    Question(Asked),
+}
+
+/// What the owner may do to a finding's own row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FindingVerb {
+    Adopt,
+    Reopen,
+    Open,
+}
+
+impl FindingVerb {
+    /// The verb's name, which the command that does it also bears.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Adopt => "adopt",
+            Self::Reopen => "reopen",
+            Self::Open => "open",
+        }
+    }
+}
+
+/// What the owner may do to a row of the batch pane, with what it is done to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BatchVerb {
+    Finding(FindingVerb, Known),
+    /// Puts the answer command for the question in the owner's input line.
+    Answer(Asked),
+}
+
+impl Verb for BatchVerb {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Finding(verb, _) => verb.word(),
+            Self::Answer(_) => command::ANSWER,
+        }
+    }
+}
+
+impl Listing for Findings {
+    const PANE: &'static str = "batch";
+    const TITLE: &'static str = "Batch";
+    type Subject = Entry;
+    type Verb = BatchVerb;
+
+    fn subjects(inner: &impl Inner) -> Vec<Entry> {
+        Known::every(inner)
+            .into_iter()
+            .flat_map(|known| {
+                let questions = known.asked().into_iter().map(Entry::Question);
+                std::iter::once(Entry::Finding(known)).chain(questions)
+            })
+            .collect()
+    }
+
+    // A finding is its number alone; a question's id has words in it, so the two never meet.
+    fn id(entry: &Entry) -> String {
+        match entry {
+            Entry::Finding(known) => known.number().to_string(),
+            Entry::Question(asked) => {
+                format!("{} question {}", asked.known().number(), asked.ordinal())
+            }
+        }
+    }
+
+    fn label(entry: &Entry) -> String {
+        match entry {
+            Entry::Finding(known) => {
+                let label = format!("{}. {}", known.number(), known.name());
+                match known.unanswered().len() {
+                    0 => label,
+                    n => format!("{label} · {}", view::count(n, "question", "questions")),
+                }
+            }
+            Entry::Question(asked) => asked.ask().into(),
+        }
+    }
+
+    fn detail(entry: &Entry) -> Vec<String> {
+        match entry {
+            Entry::Finding(known) => view::finding_lines(known.finding()),
+            Entry::Question(asked) => match asked.answer() {
+                Some(answer) => vec![format!("Answer: {answer}")],
+                None => vec!["Not answered yet.".into()],
+            },
+        }
+    }
+
+    fn tone(entry: &Entry) -> Tone {
+        match entry {
+            Entry::Finding(known) => match known.finding().status {
+                Status::Open => Tone::Pending,
+                Status::Adopted => Tone::Settled,
+                Status::SetAside(_) => Tone::Muted,
+            },
+            Entry::Question(asked) => match asked.answer() {
+                Some(_) => Tone::Settled,
+                None => Tone::Pending,
+            },
+        }
+    }
+
+    fn depth(entry: &Entry) -> u8 {
+        match entry {
+            Entry::Finding(_) => 0,
+            Entry::Question(_) => 1,
+        }
+    }
+
+    fn offers(entry: &Entry) -> Vec<BatchVerb> {
+        match entry {
+            Entry::Finding(known) => {
+                let verbs = match known.finding().status {
+                    Status::Open => [FindingVerb::Adopt, FindingVerb::Open],
+                    Status::Adopted | Status::SetAside(_) => {
+                        [FindingVerb::Reopen, FindingVerb::Open]
+                    }
+                };
+                verbs
+                    .into_iter()
+                    .map(|verb| BatchVerb::Finding(verb, known.clone()))
+                    .collect()
+            }
+            Entry::Question(asked) => vec![BatchVerb::Answer(asked.clone())],
+        }
+    }
+
+    fn apply(
+        verb: BatchVerb,
+        _: Entry,
+        review: &mut Review,
+        inner: &impl Inner,
+    ) -> Result<Vec<Effect>, Refusal> {
+        match verb {
+            BatchVerb::Finding(FindingVerb::Adopt, known) => review.adopt(inner, known),
+            BatchVerb::Finding(FindingVerb::Reopen, known) => review.reopen(inner, known),
+            BatchVerb::Finding(FindingVerb::Open, known) => {
+                Ok(vec![Effect::Edit(known.finding().site.clone())])
+            }
+            BatchVerb::Answer(asked) => Ok(vec![Effect::Draft(command::line(&asked))]),
+        }
+    }
+}
+
+/// The feedback pane: the agent's read of each piece, newest first, each over its observations,
+/// the dismissed ones last.
+pub(crate) struct Opinions;
+
+/// A row of the feedback pane.
+pub(crate) enum Line {
+    /// A piece with the agent's read of it.
+    Read(reads::Piece, reads::Read),
+    Observation(Noted),
+}
+
+/// What the owner may do to an observation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Treatment {
+    /// Confirms a recommendation for the batch.
+    Batch,
+    /// Dismisses it, with the reason when the command gave one.
+    Dismiss(Option<Text>),
+    Restore,
+    Open,
+}
+
+impl Treatment {
+    /// The verb's name, which the command that does it also bears.
+    pub(crate) const fn word(&self) -> &'static str {
+        match self {
+            Self::Batch => "batch",
+            Self::Dismiss(_) => "dismiss",
+            Self::Restore => "restore",
+            Self::Open => "open",
+        }
+    }
+}
+
+/// A treatment with the observation it is done to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Handling(pub(crate) Treatment, pub(crate) Noted);
+
+impl Verb for Handling {
+    fn name(&self) -> &'static str {
+        self.0.word()
+    }
+}
+
+impl Listing for Opinions {
+    const PANE: &'static str = "feedback";
+    const TITLE: &'static str = "Feedback";
+    type Subject = Line;
+    type Verb = Handling;
+
+    fn subjects(inner: &impl Inner) -> Vec<Line> {
+        let mut noted = Noted::every(inner);
+        noted.sort_by_key(|n| {
+            let dismissed = matches!(n.observation().state, State::Dismissed(_));
+            (dismissed, n.number())
+        });
+        let mut rows = Vec::new();
+        for account in inner.accounts().into_iter().rev() {
+            let Some(read) = account.read else { continue };
+            let span = account.piece.span.clone();
+            rows.push(Line::Read(account.piece, read));
+            rows.extend(
+                noted
+                    .iter()
+                    .filter(|n| n.piece().span == span)
+                    .cloned()
+                    .map(Line::Observation),
+            );
+        }
+        rows
+    }
+
+    // An observation is its number alone; a read's id has words in it, so the two never meet.
+    fn id(line: &Line) -> String {
+        match line {
+            Line::Read(piece, _) => format!("read {}", view::place(&piece.span)),
+            Line::Observation(noted) => noted.number().to_string(),
+        }
+    }
+
+    fn label(line: &Line) -> String {
+        match line {
+            Line::Read(piece, _) => piece.title.clone(),
+            Line::Observation(noted) => {
+                let observation = noted.observation();
+                let state = match &observation.state {
+                    State::Standing => String::new(),
+                    State::Confirmed => ", confirmed".into(),
+                    State::Recorded(finding) => format!(", finding {finding}"),
+                    State::Dismissed(_) => ", dismissed".into(),
+                };
+                format!(
+                    "{}. {}{state}: {}",
+                    observation.number,
+                    view::kind(observation.kind),
+                    observation.text
+                )
+            }
+        }
+    }
+
+    fn detail(line: &Line) -> Vec<String> {
+        match line {
+            Line::Read(piece, read) => vec![read.overall.clone(), view::place(&piece.span)],
+            Line::Observation(noted) => {
+                let observation = noted.observation();
+                let site = &observation.site;
+                let lines = match site.first == site.last {
+                    true => format!("Line {} of {}.", site.first, site.path),
+                    false => format!("Lines {} to {} of {}.", site.first, site.last, site.path),
+                };
+                let state = match &observation.state {
+                    State::Standing => "Neither confirmed nor dismissed.".into(),
+                    State::Confirmed => "Confirmed for the batch; the agent has not recorded it \
+                                         as a finding yet."
+                        .into(),
+                    State::Recorded(finding) => format!("Recorded as finding {finding}."),
+                    State::Dismissed(None) => "Dismissed, with no reason given.".into(),
+                    State::Dismissed(Some(reason)) => format!("Dismissed: {}", Closing(reason)),
+                };
+                vec![observation.text.clone(), lines, state]
+            }
+        }
+    }
+
+    // A standing recommendation waits for the owner and a confirmed one for the agent.
+    fn tone(line: &Line) -> Tone {
+        let Line::Observation(noted) = line else {
+            return Tone::Plain;
+        };
+        let observation = noted.observation();
+        match (&observation.kind, &observation.state) {
+            (Kind::Recommendation, State::Standing) | (_, State::Confirmed) => Tone::Pending,
+            (_, State::Standing) => Tone::Plain,
+            (_, State::Recorded(_)) => Tone::Settled,
+            (_, State::Dismissed(_)) => Tone::Muted,
+        }
+    }
+
+    fn depth(line: &Line) -> u8 {
+        match line {
+            Line::Read(..) => 0,
+            Line::Observation(_) => 1,
+        }
+    }
+
+    fn offers(line: &Line) -> Vec<Handling> {
+        let Line::Observation(noted) = line else {
+            return Vec::new();
+        };
+        let observation = noted.observation();
+        let treatments = match (&observation.kind, &observation.state) {
+            (Kind::Recommendation, State::Standing) => {
+                vec![Treatment::Batch, Treatment::Dismiss(None), Treatment::Open]
+            }
+            (_, State::Standing | State::Confirmed) => {
+                vec![Treatment::Dismiss(None), Treatment::Open]
+            }
+            (_, State::Recorded(_)) => vec![Treatment::Open],
+            (_, State::Dismissed(_)) => vec![Treatment::Restore, Treatment::Open],
+        };
+        treatments
+            .into_iter()
+            .map(|treatment| Handling(treatment, noted.clone()))
+            .collect()
+    }
+
+    fn apply(
+        Handling(treatment, noted): Handling,
+        _: Line,
+        review: &mut Review,
+        inner: &impl Inner,
+    ) -> Result<Vec<Effect>, Refusal> {
+        match treatment {
+            Treatment::Batch => review.confirm(inner, noted),
+            Treatment::Dismiss(reason) => review.dismiss(inner, noted, reason),
+            Treatment::Restore => review.restore(inner, noted),
+            Treatment::Open => Ok(vec![Effect::Edit(noted.observation().site.clone())]),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bindings::exports::quack::skill::session::{Action, Remark};
+    use crate::bindings::quack::batch::findings::{self, Check};
+    use crate::fake::{Fake, sketch, span};
+    use crate::inner::{Reads, Walk};
+
+    fn pick(
+        review: &mut Review,
+        fake: &Fake,
+        pane: &str,
+        item: &str,
+        verb: &str,
+    ) -> Result<Vec<Effect>, String> {
+        review.act(
+            fake,
+            Action::Picked(Pick {
+                pane: pane.into(),
+                item: item.into(),
+                verb: verb.into(),
+            }),
+        )
+    }
+
+    fn items(pane: Pane) -> Vec<Item> {
+        match pane.body {
+            Body::Items(items) => items,
+            other => panic!("items expected, got {other:?}"),
+        }
+    }
+
+    fn verbs(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// a.rs walked, b.rs delegated, c.rs current in the second part; findings open, adopted
+    /// and set aside.
+    fn mixed() -> Fake {
+        let fake = Fake::walking().shown(1, 3);
+        fake.advance().unwrap();
+        fake.delegate(1).unwrap();
+        fake.with(sketch(1, "open one"))
+            .with(sketch(2, "adopted one").status(Status::Adopted))
+            .with(sketch(3, "set one").status(Status::SetAside("later".into())))
+    }
+
+    /// Each row of the plan pane as its id, label, depth, tone and verbs.
+    fn rows(fake: &Fake) -> Vec<(String, String, u8, Tone, Vec<String>)> {
+        items(pane::<Parts>(fake))
+            .into_iter()
+            .map(|item| (item.id, item.label, item.depth, item.tone, item.verbs))
+            .collect()
+    }
+
+    fn row(
+        id: &str,
+        label: &str,
+        depth: u8,
+        tone: Tone,
+        offered: &[&str],
+    ) -> (String, String, u8, Tone, Vec<String>) {
+        (id.into(), label.into(), depth, tone, verbs(offered))
+    }
+
+    #[test]
+    fn plan_rows_are_each_part_over_its_sections_then_what_is_left_out() {
+        assert_eq!(
+            rows(&Fake::walking()),
+            [
+                row("part 1", "1. the contract", 0, Tone::Plain, &["delegate"]),
+                row("1", "a.rs", 1, Tone::Pending, &["delegate"]),
+                row("2", "b.rs", 1, Tone::Plain, &["delegate"]),
+                row("part 2", "2. the host side", 0, Tone::Plain, &["delegate"]),
+                row("3", "c.rs", 1, Tone::Plain, &["delegate"]),
+                row("left out", "Left out", 0, Tone::Muted, &[]),
+                row("left out 1", "Cargo.lock", 1, Tone::Muted, &[]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_part_with_nothing_left_to_walk_offers_nothing_and_settles() {
+        assert_eq!(
+            rows(&mixed())[..5],
+            [
+                row("part 1", "1. the contract", 0, Tone::Settled, &[]),
+                row("1", "a.rs", 1, Tone::Settled, &[]),
+                row("2", "b.rs", 1, Tone::Muted, &[]),
+                row("part 2", "2. the host side", 0, Tone::Plain, &["delegate"]),
+                row("3", "c.rs", 1, Tone::Pending, &["delegate"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_part_all_delegated_is_muted() {
+        let fake = Fake::walking();
+        fake.delegate_part(1).unwrap();
+        assert_eq!(rows(&fake)[3].3, Tone::Muted);
+    }
+
+    #[test]
+    fn a_plan_with_nothing_left_out_has_no_left_out_rows() {
+        let ids: Vec<String> = rows(&Fake::planned(&["a.rs"]))
+            .into_iter()
+            .map(|row| row.0)
+            .collect();
+        assert_eq!(ids, ["part 1", "1"]);
+    }
+
+    #[test]
+    fn a_part_row_says_what_it_is_about_and_how_far_it_has_come() {
+        let rendered = items(pane::<Parts>(&mixed()));
+        assert_eq!(
+            rendered[0].detail,
+            ["What the walker promises.", "2 of 2 files done"]
+        );
+        assert_eq!(
+            rendered[3].detail,
+            ["How the host runs it.", "0 of 1 file done"]
+        );
+    }
+
+    #[test]
+    fn left_out_rows_give_how_many_and_each_reason() {
+        let rendered = items(pane::<Parts>(&Fake::walking()));
+        assert_eq!(
+            rendered[5].detail,
+            ["1 thing in scope that the walk will not visit."]
+        );
+        assert_eq!(rendered[6].detail, ["generated"]);
+    }
+
+    #[test]
+    fn a_section_row_is_its_path_with_size_and_coverage() {
+        let rendered = items(pane::<Parts>(&Fake::walking().shown(1, 3)));
+        assert_eq!(
+            rendered[1],
+            Item {
+                id: "1".into(),
+                label: "a.rs".into(),
+                detail: vec![
+                    "100 lines, 2 places planned".into(),
+                    "3 lines shown, 0 skipped".into()
+                ],
+                tone: Tone::Pending,
+                depth: 1,
+                verbs: vec!["delegate".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn finding_items_offer_by_status() {
+        let offered: Vec<(String, Tone, u8, Vec<String>)> = items(pane::<Findings>(&mixed()))
+            .into_iter()
+            .map(|item| (item.label, item.tone, item.depth, item.verbs))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                (
+                    "1. open one".into(),
+                    Tone::Pending,
+                    0,
+                    verbs(&["adopt", "open"])
+                ),
+                (
+                    "2. adopted one".into(),
+                    Tone::Settled,
+                    0,
+                    verbs(&["reopen", "open"])
+                ),
+                (
+                    "3. set one".into(),
+                    Tone::Muted,
+                    0,
+                    verbs(&["reopen", "open"])
+                ),
+            ]
+        );
+    }
+
+    /// An open finding with two questions, the first answered, after one without questions.
+    fn asking() -> Fake {
+        Fake::walking().with(sketch(1, "plain")).with(
+            sketch(2, "the \"fold\"")
+                .question("a trait?", Some("yes"))
+                .question("rename it?", None),
+        )
+    }
+
+    #[test]
+    fn a_finding_heads_a_row_for_each_of_its_questions() {
+        let rendered = items(pane::<Findings>(&asking()));
+        let row = |id: &str, label: &str, depth, tone, detail: &[&str], offered: &[&str]| Item {
+            id: id.into(),
+            label: label.into(),
+            detail: verbs(detail),
+            tone,
+            depth,
+            verbs: verbs(offered),
+        };
+        let grounds = [
+            "Site: a.rs:1-2",
+            "Rule: one authority per rule",
+            "Design: a newtype",
+        ];
+        assert_eq!(
+            rendered,
+            [
+                row(
+                    "1",
+                    "1. plain",
+                    0,
+                    Tone::Pending,
+                    &grounds,
+                    &["adopt", "open"]
+                ),
+                row(
+                    "2",
+                    "2. the \"fold\" · 1 question",
+                    0,
+                    Tone::Pending,
+                    &grounds,
+                    &["adopt", "open"]
+                ),
+                row(
+                    "2 question 1",
+                    "a trait?",
+                    1,
+                    Tone::Settled,
+                    &["Answer: yes"],
+                    &["answer"]
+                ),
+                row(
+                    "2 question 2",
+                    "rename it?",
+                    1,
+                    Tone::Pending,
+                    &["Not answered yet."],
+                    &["answer"]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_finding_counts_its_unanswered_questions_in_its_label() {
+        let fake =
+            Fake::walking().with(sketch(1, "a").question("one?", None).question("two?", None));
+        assert_eq!(
+            items(pane::<Findings>(&fake))[0].label,
+            "1. a · 2 questions"
+        );
+        let fake = Fake::walking().with(sketch(1, "a").question("one?", Some("yes")));
+        assert_eq!(items(pane::<Findings>(&fake))[0].label, "1. a");
+    }
+
+    #[test]
+    fn answer_on_a_question_drafts_the_command_for_it_by_number() {
+        assert_eq!(
+            pick(
+                &mut Review::default(),
+                &asking(),
+                "batch",
+                "2 question 2",
+                "answer"
+            ),
+            Ok(vec![Effect::Draft("answer 2 2 ".into())])
+        );
+        assert_eq!(
+            pick(
+                &mut Review::default(),
+                &asking(),
+                "batch",
+                "2 question 1",
+                "answer"
+            ),
+            Ok(vec![Effect::Draft("answer 2 1 ".into())])
+        );
+    }
+
+    #[test]
+    fn the_drafted_line_with_the_answer_typed_answers_the_question() {
+        let fake = asking();
+        let mut review = Review::default();
+        let Ok(effects) = pick(&mut review, &fake, "batch", "2 question 2", "answer") else {
+            panic!("answer refused")
+        };
+        let [Effect::Draft(line)] = effects.as_slice() else {
+            panic!("one draft expected")
+        };
+        review
+            .act(&fake, Action::Command(format!("{line}keep it")))
+            .unwrap();
+        assert_eq!(
+            fake.finding(2).questions[1].answer.as_deref(),
+            Some("keep it")
+        );
+        let rendered = items(pane::<Findings>(&fake));
+        assert_eq!(rendered[1].label, "2. the \"fold\"");
+        assert_eq!(rendered[3].tone, Tone::Settled);
+        assert_eq!(rendered[3].detail, ["Answer: keep it"]);
+    }
+
+    #[test]
+    fn every_offered_verb_is_accepted_and_no_other() {
+        let all = [
+            "delegate", "adopt", "reopen", "open", "answer", "batch", "dismiss", "restore",
+        ];
+        for fake in [mixed, Fake::walking, asking, opinions] {
+            for (pane, rendered) in [
+                (Parts::PANE, items(pane::<Parts>(&fake()))),
+                (Findings::PANE, items(pane::<Findings>(&fake()))),
+                (Opinions::PANE, items(pane::<Opinions>(&fake()))),
+            ] {
+                for item in rendered {
+                    for verb in all {
+                        let outcome = pick(&mut Review::default(), &fake(), pane, &item.id, verb);
+                        let offered = item.verbs.iter().any(|v| v == verb);
+                        // An offered verb may still be refused by the batch, as adopt is while a
+                        // question is unanswered, but never as a verb the item lacks.
+                        let unoffered = outcome
+                            .as_ref()
+                            .is_err_and(|refused| refused.starts_with("That item does not offer"));
+                        assert_eq!(
+                            !unoffered, offered,
+                            "{pane} {} {verb}: {outcome:?}",
+                            item.id
+                        );
+                        let undecided = outcome.as_ref().is_err_and(|refused| {
+                            refused.starts_with("It cannot be adopted while a question")
+                        });
+                        if offered {
+                            assert!(
+                                outcome.is_ok() || undecided,
+                                "{pane} {} {verb}: {outcome:?}",
+                                item.id
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adopt_by_pick_waits_for_the_next_tell() {
+        let fake = mixed();
+        let mut review = Review::default();
+        assert_eq!(
+            pick(&mut review, &fake, "batch", "1", "adopt"),
+            Ok(Vec::new())
+        );
+        assert_eq!(fake.finding(1).status, Status::Adopted);
+        let said = review.act(
+            &fake,
+            Action::Said(Remark {
+                text: "next".into(),
+                about: None,
+            }),
+        );
+        assert_eq!(
+            said,
+            Ok(vec![Effect::Tell(
+                "[tool] The owner adopted \"open one\".\nnext".into()
+            )])
+        );
+    }
+
+    #[test]
+    fn reopen_by_pick_returns_the_finding_to_open() {
+        let fake = mixed();
+        pick(&mut Review::default(), &fake, "batch", "3", "reopen").unwrap();
+        assert_eq!(fake.finding(3).status, Status::Open);
+    }
+
+    #[test]
+    fn adopt_with_an_unanswered_question_names_it() {
+        let fake = Fake::walking().with(sketch(1, "a").question("a trait?", None));
+        assert_eq!(
+            pick(&mut Review::default(), &fake, "batch", "1", "adopt"),
+            Err(
+                "It cannot be adopted while a question is unanswered: \"a trait?\". Select the \
+                 question under the finding in the batch box and press RET to answer it, or use \
+                 the answer command."
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn adopt_with_a_failing_premise_names_it() {
+        let fake = Fake::walking()
+            .with(sketch(1, "a").premise("ten callers", Check::Fails("eight".into())))
+            .turning_away(findings::Refusal::PremiseFails(vec!["ten callers".into()]));
+        assert_eq!(
+            pick(&mut Review::default(), &fake, "batch", "1", "adopt"),
+            Err(
+                "It cannot be adopted while a premise fails: \"ten callers\". Ask the agent to \
+                 amend the finding, or set it aside."
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn open_opens_the_editor_at_the_finding() {
+        assert_eq!(
+            pick(&mut Review::default(), &mixed(), "batch", "2", "open"),
+            Ok(vec![Effect::Edit(span("a.rs", 1, 2))])
+        );
+    }
+
+    #[test]
+    fn delegate_a_section_by_pick_tells_the_agent() {
+        let effects = pick(
+            &mut Review::default(),
+            &Fake::walking(),
+            "plan",
+            "2",
+            "delegate",
+        );
+        assert_eq!(
+            effects,
+            Ok(vec![Effect::Tell(
+                "[tool] The owner delegated section 2, b.rs, to you. Review it alone against \
+                 the project's rules, record what you find, and report in a few sentences."
+                    .into()
+            )])
+        );
+    }
+
+    #[test]
+    fn delegate_the_current_part_by_pick_names_its_files_and_the_part_entered() {
+        let fake = Fake::walking();
+        let effects = pick(&mut Review::default(), &fake, "plan", "part 1", "delegate");
+        assert_eq!(
+            effects,
+            Ok(vec![Effect::Tell(
+                "[tool] The owner delegated part 1, \"the contract\", to you: a.rs and b.rs. \
+                 Review them alone against the project's rules, one file per turn: record what \
+                 you find in each and report on it in a few sentences. Part 1, \"the \
+                 contract\", is finished. Now in part 2 of 2, \"the host side\": How the host \
+                 runs it. When the walk goes on, begin with one or two sentences that place \
+                 this part, then show the first piece of c.rs, section 3 of 3."
+                    .into()
+            )])
+        );
+        assert_eq!(fake.position().at.map(|at| at.part), Some(1));
+    }
+
+    #[test]
+    fn delegate_a_part_by_pick_names_only_the_files_left() {
+        let fake = Fake::walking().shown(1, 3);
+        fake.advance().unwrap();
+        let Ok(effects) = pick(&mut Review::default(), &fake, "plan", "part 1", "delegate") else {
+            panic!("delegate refused")
+        };
+        let [Effect::Tell(text)] = effects.as_slice() else {
+            panic!("one tell expected")
+        };
+        assert!(
+            text.starts_with(
+                "[tool] The owner delegated part 1, \"the contract\", to you: b.rs. Review them"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn unknown_pane_is_refused() {
+        assert_eq!(
+            pick(&mut Review::default(), &mixed(), "code", "1", "open"),
+            Err("There is no pane \"code\" with items to pick.".into())
+        );
+    }
+
+    #[test]
+    fn unknown_item_is_refused() {
+        assert_eq!(
+            pick(&mut Review::default(), &mixed(), "batch", "9", "open"),
+            Err("The batch pane has no item \"9\".".into())
+        );
+    }
+
+    #[test]
+    fn verb_the_item_does_not_offer_is_refused_with_what_it_offers() {
+        assert_eq!(
+            pick(&mut Review::default(), &mixed(), "batch", "2", "adopt"),
+            Err("That item does not offer \"adopt\" now; it offers reopen, open.".into())
+        );
+        assert_eq!(
+            pick(&mut Review::default(), &mixed(), "plan", "1", "delegate"),
+            Err("That item does not offer \"delegate\"; it offers nothing now.".into())
+        );
+        assert_eq!(
+            pick(
+                &mut Review::default(),
+                &mixed(),
+                "plan",
+                "left out 1",
+                "delegate"
+            ),
+            Err("That item does not offer \"delegate\"; it offers nothing now.".into())
+        );
+    }
+
+    /// Two pieces read: the fold (a.rs:1-9) with a concern, a recommendation and a nit, then the
+    /// end (a.rs:10-12) with a strength; the concern dismissed, the nit dismissed with a reason,
+    /// and a recommendation of the end recorded.
+    fn opinions() -> Fake {
+        let fake = Fake::walking()
+            .shown(1, 9)
+            .read(
+                "Sound, with one doubt.",
+                &[
+                    (2, 3, Kind::Concern, "It ignores errors."),
+                    (5, 5, Kind::Recommendation, "Return a Result."),
+                    (7, 7, Kind::Nit, "A long line."),
+                ],
+            )
+            .titled(10, 12, "the end")
+            .read(
+                "Fine.",
+                &[
+                    (11, 11, Kind::Strength, "Clear names."),
+                    (12, 12, Kind::Recommendation, "Name the error."),
+                ],
+            );
+        fake.dismiss(1, None).unwrap();
+        fake.dismiss(3, Some("we wrap at 100")).unwrap();
+        fake.confirm(5).unwrap();
+        fake.fulfil(5, 1).unwrap();
+        fake
+    }
+
+    #[test]
+    fn feedback_rows_are_each_read_newest_first_over_its_observations_dismissed_last() {
+        let rows: Vec<(String, String, u8, Tone, Vec<String>)> =
+            items(pane::<Opinions>(&opinions()))
+                .into_iter()
+                .map(|item| (item.id, item.label, item.depth, item.tone, item.verbs))
+                .collect();
+        assert_eq!(
+            rows,
+            [
+                row("read a.rs:10-12", "the end", 0, Tone::Plain, &[]),
+                row(
+                    "4",
+                    "4. strength: Clear names.",
+                    1,
+                    Tone::Plain,
+                    &["dismiss", "open"]
+                ),
+                row(
+                    "5",
+                    "5. recommendation, finding 1: Name the error.",
+                    1,
+                    Tone::Settled,
+                    &["open"]
+                ),
+                row("read a.rs:1-9", "the fold", 0, Tone::Plain, &[]),
+                row(
+                    "2",
+                    "2. recommendation: Return a Result.",
+                    1,
+                    Tone::Pending,
+                    &["batch", "dismiss", "open"]
+                ),
+                row(
+                    "1",
+                    "1. concern, dismissed: It ignores errors.",
+                    1,
+                    Tone::Muted,
+                    &["restore", "open"]
+                ),
+                row(
+                    "3",
+                    "3. nit, dismissed: A long line.",
+                    1,
+                    Tone::Muted,
+                    &["restore", "open"]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_confirmed_recommendation_waits_and_offers_only_dismiss_and_open() {
+        let fake = opinions();
+        fake.confirm(2).unwrap();
+        let rendered = items(pane::<Opinions>(&fake));
+        let confirmed = rendered.iter().find(|item| item.id == "2").unwrap();
+        assert_eq!(
+            confirmed.label,
+            "2. recommendation, confirmed: Return a Result."
+        );
+        assert_eq!(confirmed.tone, Tone::Pending);
+        assert_eq!(confirmed.verbs, verbs(&["dismiss", "open"]));
+    }
+
+    #[test]
+    fn a_read_row_gives_the_overall_and_the_place_and_an_observation_its_sentence_lines_and_state()
+    {
+        let rendered = items(pane::<Opinions>(&opinions()));
+        let detail = |id: &str| {
+            rendered
+                .iter()
+                .find(|item| item.id == id)
+                .unwrap()
+                .detail
+                .clone()
+        };
+        assert_eq!(
+            detail("read a.rs:1-9"),
+            ["Sound, with one doubt.", "a.rs:1-9"]
+        );
+        assert_eq!(
+            detail("2"),
+            [
+                "Return a Result.",
+                "Line 5 of a.rs.",
+                "Neither confirmed nor dismissed."
+            ]
+        );
+        assert_eq!(
+            detail("1"),
+            [
+                "It ignores errors.",
+                "Lines 2 to 3 of a.rs.",
+                "Dismissed, with no reason given."
+            ]
+        );
+        assert_eq!(detail("3")[2], "Dismissed: we wrap at 100.");
+        assert_eq!(detail("5")[2], "Recorded as finding 1.");
+    }
+
+    #[test]
+    fn a_piece_without_a_read_has_no_row() {
+        let fake = Fake::walking().shown(1, 9);
+        assert!(items(pane::<Opinions>(&fake)).is_empty());
+    }
+
+    #[test]
+    fn batch_on_a_recommendation_confirms_it_and_tells_the_agent_at_once() {
+        let fake = opinions();
+        let mut review = Review::default();
+        review
+            .act(
+                &fake,
+                Action::Said(Remark {
+                    text: "hm".into(),
+                    about: None,
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            pick(&mut review, &fake, "feedback", "2", "batch"),
+            Ok(vec![Effect::Tell(
+                "[tool] The owner confirmed your recommendation 2, \"Return a Result.\", for the \
+                 batch. Design it in full and record it with record_finding, naming observation 2."
+                    .into()
+            )])
+        );
+        assert_eq!(fake.observation(2).state, State::Confirmed);
+    }
+
+    #[test]
+    fn dismiss_by_pick_has_no_reason_and_waits_for_the_next_tell() {
+        let fake = opinions();
+        let mut review = Review::default();
+        assert_eq!(
+            pick(&mut review, &fake, "feedback", "4", "dismiss"),
+            Ok(Vec::new())
+        );
+        assert_eq!(fake.observation(4).state, State::Dismissed(None));
+        assert_eq!(
+            review.act(
+                &fake,
+                Action::Said(Remark {
+                    text: "next".into(),
+                    about: None,
+                })
+            ),
+            Ok(vec![Effect::Tell(
+                "[tool] The owner dismissed your observation 4, a strength: \"Clear names.\" Take \
+                 it as guidance for the rest of the review.\nnext"
+                    .into()
+            )])
+        );
+    }
+
+    #[test]
+    fn restore_by_pick_stands_the_observation_again_and_says_so_with_the_next_tell() {
+        let fake = opinions();
+        let mut review = Review::default();
+        pick(&mut review, &fake, "feedback", "1", "restore").unwrap();
+        assert_eq!(fake.observation(1).state, State::Standing);
+        assert_eq!(
+            review.act(
+                &fake,
+                Action::Said(Remark {
+                    text: "next".into(),
+                    about: None,
+                })
+            ),
+            Ok(vec![Effect::Tell(
+                "[tool] The owner restored your observation 1, a concern: \"It ignores errors.\" \
+                 It stands again.\nnext"
+                    .into()
+            )])
+        );
+    }
+
+    #[test]
+    fn open_on_an_observation_opens_the_editor_at_its_lines() {
+        assert_eq!(
+            pick(&mut Review::default(), &opinions(), "feedback", "1", "open"),
+            Ok(vec![Effect::Edit(span("a.rs", 2, 3))])
+        );
+    }
+
+    #[test]
+    fn a_read_row_offers_nothing() {
+        assert_eq!(
+            pick(
+                &mut Review::default(),
+                &opinions(),
+                "feedback",
+                "read a.rs:1-9",
+                "open"
+            ),
+            Err("That item does not offer \"open\"; it offers nothing now.".into())
+        );
+    }
+}

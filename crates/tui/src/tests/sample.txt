@@ -1,0 +1,90 @@
+use std::collections::BTreeMap;
+
+/// A plan of the code to walk, section by section.
+pub struct Plan {
+    sections: Vec<Section>,
+}
+
+pub struct Section {
+    pub name: String,
+    pub lines: u32,
+    pub decisions: u32,
+}
+
+/// Where the walk is: the section and the piece within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    section: usize,
+    piece: usize,
+}
+
+pub enum Kind {
+    Decision,
+    Plumbing,
+}
+
+pub struct Piece {
+    pub path: String,
+    pub first: u32,
+    pub last: u32,
+    pub kind: Kind,
+}
+
+impl Plan {
+    pub fn new(sections: Vec<Section>) -> Self {
+        Self { sections }
+    }
+
+    pub fn total(&self) -> u32 {
+        self.sections.iter().map(|s| s.lines).sum()
+    }
+
+    /// The next cursor, or none at the end of the plan.
+    pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {
+        if cursor.piece + 1 < pieces {
+            return Some(Cursor {
+                piece: cursor.piece + 1,
+                ..cursor
+            });
+        }
+        if cursor.section + 1 < self.sections.len() {
+            return Some(Cursor {
+                section: cursor.section + 1,
+                piece: 0,
+            });
+        }
+        None
+    }
+}
+
+/// Lines shown, skipped as plumbing, and delegated, per file.
+#[derive(Default)]
+pub struct Coverage {
+    shown: BTreeMap<String, u32>,
+    skipped: BTreeMap<String, u32>,
+}
+
+impl Coverage {
+    pub fn record(&mut self, piece: &Piece) {
+        let lines = piece.last - piece.first + 1;
+        let tally = match piece.kind {
+            Kind::Decision => &mut self.shown,
+            Kind::Plumbing => &mut self.skipped,
+        };
+        *tally.entry(piece.path.clone()).or_default() += lines;
+    }
+
+    pub fn shown(&self, path: &str) -> u32 {
+        self.shown.get(path).copied().unwrap_or(0)
+    }
+
+    pub fn skipped(&self, path: &str) -> u32 {
+        self.skipped.get(path).copied().unwrap_or(0)
+    }
+
+    /// The share of a file's lines the owner has seen or skipped on purpose.
+    pub fn fraction(&self, path: &str, total: u32) -> f32 {
+        let seen = self.shown(path) + self.skipped(path);
+        seen as f32 / total.max(1) as f32
+    }
+}

@@ -1,0 +1,127 @@
+package quack:feedback@0.1.0;
+
+/// The agent's own read of each piece of the walk, kept apart from the walk-through, and what
+/// the owner made of each observation in it.
+interface reads {
+  use quack:workspace/files@0.1.0.{span};
+
+  /// Starts at 1 with each review, runs across every read, and is never reused.
+  type number = u32;
+
+  enum kind {
+    /// Something that may be wrong or will cause trouble.
+    concern,
+    /// Something the code does not tell, which the owner may know.
+    question,
+    /// Something done well that should be kept as it is.
+    strength,
+    /// Something small that would not hold the change up.
+    nit,
+    /// A change the agent would make; only this kind can go to the batch.
+    recommendation,
+  }
+
+  /// A piece of the walk as it was shown: its lines and its title. A piece is known by its lines.
+  record piece {
+    span: span,
+    title: string,
+  }
+
+  /// An observation as the agent gives it, on lines of the piece's file.
+  record point {
+    first: u32,
+    last: u32,
+    kind: kind,
+    text: string,
+  }
+
+  /// A read as the agent gives it: one overall sentence and its observations.
+  record draft {
+    overall: string,
+    points: list<point>,
+  }
+
+  variant state {
+    /// Neither confirmed nor dismissed by the owner.
+    standing,
+    /// A recommendation the owner confirmed for the batch, not yet recorded as a finding.
+    confirmed,
+    /// A confirmed recommendation recorded as the finding with this number.
+    recorded(u32),
+    /// Dismissed by the owner, with the reason when one was given.
+    dismissed(option<string>),
+  }
+
+  record observation {
+    number: number,
+    /// The lines it is about, in the piece's file.
+    site: span,
+    kind: kind,
+    text: string,
+    state: state,
+  }
+
+  record read {
+    overall: string,
+    /// In number order.
+    observations: list<observation>,
+  }
+
+  /// A piece shown in the walk, with the agent's read of it once one is given.
+  record account {
+    piece: piece,
+    read: option<read>,
+  }
+
+  /// A point of a draft whose lines lie outside the file.
+  record stray {
+    /// The point's index in the draft, counting from 0.
+    point: u32,
+    /// How many lines the file has.
+    lines: u32,
+  }
+
+  variant refusal {
+    /// No observation has this number.
+    unknown(number),
+    /// The draft's overall sentence is blank.
+    blank-overall,
+    /// The point at this index of the draft, counting from 0, has a blank text.
+    blank-point(u32),
+    stray(stray),
+    /// Only a standing recommendation can be confirmed; carries the observation as it stands.
+    unconfirmable(observation),
+    /// Only a standing or confirmed observation can be dismissed; carries it as it stands.
+    undismissable(observation),
+    /// Only a dismissed observation can be restored; carries it as it stands.
+    unrestorable(observation),
+    /// Only a confirmed recommendation not yet recorded can become a finding; carries it as it
+    /// stands.
+    unconfirmed(observation),
+  }
+
+  /// Notes that the piece was shown; showing a piece with the same lines again changes its title.
+  shown: func(piece: piece);
+  /// Gives the read of a piece whose file has `lines` lines, replacing an earlier read of it: the
+  /// overall sentence is replaced; an earlier observation with the same kind, lines and text keeps
+  /// its number and state; an earlier one the owner confirmed or dismissed, or that became a
+  /// finding, is kept as it is; any other earlier one is dropped. New points take new numbers.
+  give: func(piece: piece, lines: u32, draft: draft) -> result<read, refusal>;
+  /// The owner confirms a standing recommendation for the batch.
+  confirm: func(number: number) -> result<_, refusal>;
+  /// The owner dismisses a standing or confirmed observation; a blank reason counts as none.
+  dismiss: func(number: number, reason: option<string>) -> result<_, refusal>;
+  /// The owner returns a dismissed observation to standing.
+  restore: func(number: number) -> result<_, refusal>;
+  /// The observation, when it is a confirmed recommendation not yet recorded.
+  awaiting: func(number: number) -> result<observation, refusal>;
+  /// Marks a confirmed recommendation recorded as the finding with this number.
+  fulfil: func(number: number, finding: u32) -> result<_, refusal>;
+
+  /// Every piece shown, in the order it was first shown.
+  accounts: func() -> list<account>;
+}
+
+world feedback {
+  export reads;
+}

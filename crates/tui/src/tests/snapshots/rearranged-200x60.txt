@@ -1,0 +1,60 @@
+ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1 aside · the review skill · tools.rs                                                                                                 ready
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────── 42-61 of 90 ─╮╭─ [b] batch ────────────────────────────────────────────────────────────── 4 ─╮
+│  42      /// The next cursor, or none at the end of the plan.                                                        ││▸? F1 advance skips empty sections                                            │
+│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                    ││    advance moves to the next section even when it has no pieces.             │
+│  44▌         if cursor.piece + 1 < pieces {                                                                          ││     adopt   reject                                                           │
+│  45▌             return Some(Cursor {                                                                                ││ ✓ F2 Coverage::record overflows                                              │
+│  46▌                 piece: cursor.piece + 1,                                                                        ││ • F3 name the cast in fraction                                               │
+│  47▌                 ..cursor                                                                                        ││ – F4 rename Kind to Weight                                                   │
+│  48▌             });                                                                                                 │╰──────────────────────────────────────────────────────────────────────────────╯
+│  49▌         }                                                                                                       │╭─ [n] notes ───────────────────────────────────────────────────────── folded ─╮
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                           │╰──────────────────────────────────────────────────────────────────────────────╯
+│  51▌             return Some(Cursor {                                                                                │
+│  52▌                 section: cursor.section + 1,                                                                    │
+│  53▌                 piece: 0,                                                                                       │
+│  54▌             });                                                                                                 │
+│  55▌         }                                                                                                       │
+│  56▌         None                                                                                                    │
+│  57▌     }                                                                                                           │
+│  58▌ }                                                                                                               │
+│  59                                                                                                                  │
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                  │
+│  61  #[derive(Default)]                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ [l] plan ────────────────────────────────────────────────────────────────────────────────────────────────────── 18 ─╮
+│ ✓ 1. the contract                                                                                           ━━━━ 4/4 │
+│   ✓ walker.wit                                                                                                       │
+│   ✓ skill.wit                                                                                                        │
+│   ✓ part.rs                                                                                                          │
+│   ✓ proposal.rs                                                                                                      │
+│ • 2. the review skill                                                                                       ━─── 2/5 │
+│   ✓ view.rs                                                                                                          │
+│   ✓ pick.rs                                                                                                          │
+│▸  ? tools.rs                                                                                                         │
+│      120 lines, 3 places planned                                                                                     │
+│      40 lines shown, 12 skipped                                                                                      │
+│       delegate                                                                                                       │
+│   • review.rs                                                                                                        │
+│   • command.rs                                                                                                       │
+│ • 3. the interface                                                                                          ──── 0/3 │
+│   • board.rs                                                                                                         │
+│   • draw.rs                                                                                                          │
+│   • layout.rs                                                                                                        │
+│ – Left out                                                                                                          ↓│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+› Ask about the code, or type / for a command.
+ input  RET send  M-RET newline  M-p history  PgDn code  M-{ last turn  C-g detach                                                                                                   Tab pane  C-x more

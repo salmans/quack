@@ -1,0 +1,377 @@
+//! The core and an editor that follows the code, scripted: what it is sent, when, and what the
+//! screen does with its answers.
+
+use std::time::Duration;
+
+use agent::{Agent, Script};
+use host::Divergence;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use tokio::sync::mpsc;
+
+use super::review::{PLAN, SHOW, script};
+use super::{Bench, fixture, text};
+use crate::editor::Editor;
+use crate::failure::Failure;
+use crate::follow::{self, Fault, Follower, Found, Kind, Selected};
+use crate::notes::Notes;
+
+const SECOND: &str = r#"{"path": "lib.rs", "first": 10, "last": 16, "title": "the conversion"}"#;
+
+fn scripted(kind: Kind) -> follow::Script {
+    follow::Script::new(kind)
+}
+
+/// A bench walked to the first piece with Emacs following, scripted.
+async fn shown(editor: &follow::Script) -> Bench {
+    let found = Found::Live(Follower::Script(editor.clone()), None);
+    let script = script().turn([text("And the conversion.")], super::completed());
+    let mut bench = Bench::found(script, Editor::Unset, found).await;
+    bench.line("Review lib.rs and scale.rs.").await;
+    assert!(bench.call("propose_plan", PLAN).await.is_ok());
+    bench.settle().await;
+    bench.line("/begin").await;
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.settle().await;
+    bench.drain().await;
+    bench
+}
+
+async fn ctrl_x(bench: &mut Bench, c: char) {
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    bench.key(prefix).await;
+    bench.keys(&[KeyCode::Char(c)]).await;
+}
+
+#[tokio::test]
+async fn a_piece_is_sent_once_and_a_new_one_replaces_it() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    assert_eq!(editor.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
+
+    bench.line("Should new refuse impossible values?").await;
+    bench.settle().await;
+    bench.drain().await;
+    assert_eq!(editor.sent().len(), 1, "{:?}", editor.sent());
+
+    assert!(bench.call("show", SECOND).await.is_ok());
+    bench.drain().await;
+    assert_eq!(
+        editor.sent(),
+        [
+            "show lib.rs:1-8 the Celsius newtype",
+            "show lib.rs:10-16 the conversion"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_reference_is_followed_and_the_next_piece_takes_its_place() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    let reference = r#"{"path": "scale.rs", "first": 1, "last": 4, "title": "the scales"}"#;
+    assert!(bench.call("refer", reference).await.is_ok());
+    bench.drain().await;
+    assert!(bench.call("show", SECOND).await.is_ok());
+    bench.drain().await;
+    assert_eq!(
+        editor.sent(),
+        [
+            "show lib.rs:1-8 the Celsius newtype",
+            "show scale.rs:1-4 Reference: the scales",
+            "show lib.rs:10-16 the conversion"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_code_pane_is_hidden_and_its_place_is_on_the_status_line() {
+    let editor = scripted(Kind::Emacs);
+    let bench = shown(&editor).await;
+    let screen = bench.said();
+    assert!(!screen.contains("pub struct Celsius(f64);"), "{screen}");
+    assert!(bench.rows()[0].contains("lib.rs:1-8"), "{screen}");
+    assert!(
+        screen
+            .contains("Each piece is shown in Emacs, so the code pane is hidden; C-x p shows it."),
+        "{screen}"
+    );
+}
+
+#[tokio::test]
+async fn a_view_without_a_piece_clears_the_editor() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    assert!(bench.call("next_section", "{}").await.is_ok());
+    bench.drain().await;
+    assert_eq!(editor.sent().last().map(String::as_str), Some("clear"));
+    let before = editor.sent().len();
+    bench.line("Go on.").await;
+    bench.settle().await;
+    bench.drain().await;
+    assert_eq!(editor.sent().len(), before, "{:?}", editor.sent());
+}
+
+#[tokio::test]
+async fn a_failing_editor_is_noticed_once_and_the_pane_comes_back_until_it_answers() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    editor.fail(Some(Fault::refused("can't find socket".into())));
+    assert!(bench.call("show", SECOND).await.is_ok());
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(
+        screen.contains(
+            "Emacs stopped following the code, so it is shown in the pane: can't find socket."
+        ),
+        "{screen}"
+    );
+    assert!(screen.contains("impl From<Celsius> for f64"), "{screen}");
+
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.drain().await;
+    let screen = bench.said();
+    assert_eq!(screen.matches("stopped following").count(), 1, "{screen}");
+
+    editor.fail(Some(Fault::slow(Duration::from_secs(3))));
+    assert!(bench.call("show", SECOND).await.is_ok());
+    bench.drain().await;
+    assert!(
+        bench.said().contains("it did not answer within 3 seconds."),
+        "{}",
+        bench.said()
+    );
+
+    editor.fail(None);
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(
+        screen.contains("Emacs answers again and follows the code."),
+        "{screen}"
+    );
+    assert!(!screen.contains("pub struct Celsius(f64);"), "{screen}");
+    assert_eq!(editor.sent().len(), 5, "{:?}", editor.sent());
+}
+
+#[tokio::test]
+async fn the_toggle_shows_and_hides_the_code_pane() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    ctrl_x(&mut bench, 'p').await;
+    assert!(bench.said().contains("pub struct Celsius(f64);"));
+    ctrl_x(&mut bench, 'p').await;
+    assert!(!bench.said().contains("pub struct Celsius(f64);"));
+    assert_eq!(editor.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn the_editors_selection_attaches_inside_the_workspace_only() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    editor.select(Selected::Lines {
+        file: fixture().join("scale.rs"),
+        first: 3,
+        last: 5,
+    });
+    ctrl_x(&mut bench, 'a').await;
+    bench.drain().await;
+    assert_eq!(editor.sent().last().map(String::as_str), Some("select"));
+    let screen = bench.said();
+    assert!(screen.contains("› [scale.rs:3-5]"), "{screen}");
+
+    let detach = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+    bench.key(detach).await;
+    editor.select(Selected::Lines {
+        file: "/etc/hosts".into(),
+        first: 1,
+        last: 2,
+    });
+    ctrl_x(&mut bench, 'a').await;
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(
+        screen.contains("is outside the reviewed directory, so its lines were not attached."),
+        "{screen}"
+    );
+    assert!(!screen.contains("[/etc/hosts"), "{screen}");
+
+    editor.select(Selected::Nothing);
+    ctrl_x(&mut bench, 'a').await;
+    bench.drain().await;
+    assert!(
+        bench
+            .said()
+            .contains("The selected window in Emacs shows no file, so nothing was attached.")
+    );
+}
+
+#[tokio::test]
+async fn a_template_follower_has_no_selection_and_open_uses_the_editor() {
+    let editor = scripted(Kind::Template);
+    let vi = Editor::read([Some("vi".into()), None]);
+    let found = Found::Live(Follower::Script(editor.clone()), None);
+    let mut bench = Bench::found(script(), vi, found).await;
+    bench.line("Review lib.rs and scale.rs.").await;
+    assert!(bench.call("propose_plan", PLAN).await.is_ok());
+    bench.settle().await;
+    bench.line("/begin").await;
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.settle().await;
+    bench.drain().await;
+    ctrl_x(&mut bench, 'a').await;
+    assert!(
+        bench.said().contains(
+            "Selections need the Emacs follower; the scripted editor only shows the code."
+        ),
+        "{}",
+        bench.said()
+    );
+    assert_eq!(editor.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
+
+    ctrl_x(&mut bench, 'p').await;
+    bench.focus("the Celsius newtype").await;
+    bench
+        .key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL))
+        .await;
+    let flow = bench
+        .key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL))
+        .await;
+    assert!(matches!(flow, crate::core::Flow::Edit(_)), "{flow:?}");
+}
+
+#[tokio::test]
+async fn open_goes_to_emacs_while_it_follows() {
+    let editor = scripted(Kind::Emacs);
+    let vi = Editor::read([Some("vi".into()), None]);
+    let found = Found::Live(Follower::Script(editor.clone()), None);
+    let mut bench = Bench::found(script(), vi, found).await;
+    bench.line("Review lib.rs and scale.rs.").await;
+    assert!(bench.call("propose_plan", PLAN).await.is_ok());
+    bench.settle().await;
+    bench.line("/begin").await;
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.settle().await;
+    ctrl_x(&mut bench, 'p').await;
+    bench.focus("the Celsius newtype").await;
+    bench
+        .key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL))
+        .await;
+    let flow = bench
+        .key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL))
+        .await;
+    assert!(matches!(flow, crate::core::Flow::Go), "{flow:?}");
+    bench.drain().await;
+    assert_eq!(
+        editor.sent().last().map(String::as_str),
+        Some("visit lib.rs:1")
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_session_sends_its_piece_once() {
+    let editor = scripted(Kind::Emacs);
+    let bench = shown(&editor).await;
+    let Bench { core, shelf, .. } = bench;
+    let session = core.close().await;
+    let id = Failure::id(session.id()).unwrap();
+    drop(session);
+
+    let again = scripted(Kind::Emacs);
+    let runtime = host::Runtime::new().unwrap();
+    let session = shelf
+        .store
+        .open(&runtime, id, Divergence::Refuse)
+        .await
+        .unwrap();
+    let found = Found::Live(Follower::Script(again.clone()), None);
+    let mut resumed = Bench::over(
+        session,
+        shelf,
+        mpsc::unbounded_channel(),
+        Agent::scripted(Script::new()),
+        Editor::Unset,
+        (crate::core::Opening::Resumed, &Notes::default(), found),
+    )
+    .await;
+    resumed.drain().await;
+    resumed.focus_input().await;
+    resumed.drain().await;
+    assert_eq!(again.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
+}
+
+#[tokio::test]
+async fn an_emacs_chosen_but_down_shows_the_pane_and_is_tried_at_the_next_piece() {
+    let editor = scripted(Kind::Emacs);
+    let fault = Fault::refused("can't find socket".into());
+    let found = Found::Down(Follower::Script(editor.clone()), fault);
+    let mut bench = Bench::found(script(), Editor::Unset, found).await;
+    let screen = bench.said();
+    assert!(
+        screen.contains("Emacs did not answer (can't find socket), so the code is shown in"),
+        "{screen}"
+    );
+    bench.line("Review lib.rs and scale.rs.").await;
+    assert!(bench.call("propose_plan", PLAN).await.is_ok());
+    bench.settle().await;
+    bench.line("/begin").await;
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.settle().await;
+    bench.drain().await;
+    assert_eq!(editor.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
+    let screen = bench.said();
+    assert!(
+        screen.contains("Emacs answers again and follows the code."),
+        "{screen}"
+    );
+    assert!(!screen.contains("pub struct Celsius(f64);"), "{screen}");
+}
+
+/// The agent's read of the newtype: a concern on the constructor and a strength.
+const READ: &str = r#"{
+    "overall": "A thin newtype over f64 that keeps no rule of its own yet.",
+    "observations": [
+        {"first": 5, "last": 7, "kind": "concern",
+         "text": "new accepts a temperature below absolute zero."},
+        {"first": 1, "last": 2, "kind": "strength",
+         "text": "The doc comment names the unit."}
+    ]
+}"#;
+
+#[tokio::test]
+async fn the_feedback_box_shows_the_read_and_open_sends_an_observations_lines_to_emacs() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    let given = bench.call("feedback", READ).await;
+    assert!(
+        given
+            .as_deref()
+            .is_ok_and(|text| text.starts_with("The feedback box now shows your read")),
+        "{given:?}"
+    );
+    bench.drain().await;
+    bench.focus("Feedback").await;
+    let screen = bench.text();
+    assert!(screen.contains("the Celsius newtype"), "{screen}");
+    assert!(screen.contains("• 1. concern: new accepts"), "{screen}");
+    assert!(screen.contains("• 2. strength: The doc co…"), "{screen}");
+    assert!(
+        screen.contains("· feedback 1 concern, 1 strength"),
+        "{screen}"
+    );
+
+    bench
+        .keys(&[
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Right,
+            KeyCode::Enter,
+        ])
+        .await;
+    bench.drain().await;
+    assert_eq!(
+        editor.sent().last().map(String::as_str),
+        Some("visit lib.rs:5"),
+        "{:?}",
+        editor.sent()
+    );
+}

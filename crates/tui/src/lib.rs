@@ -1,0 +1,27 @@
+//! The terminal interface: a screen model the caller updates, a pure drawing of it, and key handling
+//! that turns the owner's keys into intents for the caller.
+
+mod arrangement;
+mod board;
+mod conversation;
+mod draft;
+mod draw;
+mod focus;
+mod input;
+mod keymap;
+mod layout;
+mod markup;
+mod rearrange;
+mod screen;
+mod source;
+mod style;
+mod wrap;
+
+#[cfg(test)]
+mod tests;
+
+pub use arrangement::{Arrangement, Damage};
+pub use draw::draw;
+pub use input::Intent;
+pub use screen::{Reading, Screen};
+pub use style::{Colour, Look, Theme, Tint, mark};

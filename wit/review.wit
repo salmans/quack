@@ -1,0 +1,11 @@
+package quack:review@0.1.0;
+
+/// The review skill before composition. Plugging `quack:batch/batch`, `quack:walk/walk` and
+/// `quack:feedback/feedback` into it yields a component of world `quack:skill/skill`.
+world review {
+  import quack:batch/findings@0.1.0;
+  import quack:walk/walker@0.1.0;
+  import quack:feedback/reads@0.1.0;
+  import quack:workspace/history@0.1.0;
+  export quack:skill/session@0.1.0;
+}

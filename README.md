@@ -1,1 +1,350 @@
 # quack
+
+An interactive code review tool: an AI agent walks the owner through code one piece at a time, findings
+collect in a batch, and nothing in the tree changes. The review rules live in a WebAssembly component that
+implements one skill; the native host (terminal, files, agent, session log) runs it with wasmtime and knows
+nothing about reviews. See `wit/` for the contracts.
+
+## Prerequisites
+
+- Rust (edition 2024, 1.97 or newer) with the `wasm32-unknown-unknown` target
+- `wasm-tools` 1.263 or newer and `wac` (`wac-cli`) 0.12 or newer, for the component-model async ABI; `just`
+
+- Claude Code (`claude`) on `PATH`, signed in to a subscription; quack never sets `ANTHROPIC_API_KEY`
+
+## Running a review
+
+```
+just components            # builds the review skill into target/quack/review.wasm
+cargo build --release -p quack
+target/release/quack ~/code/some-repo
+```
+
+Or install it, so that `quack` runs from anywhere with no flags:
+
+```
+just install               # quack into ~/.cargo/bin, the skill into ~/.local/share/quack/review.wasm
+quack ~/code/some-repo
+```
+
+`CARGO_INSTALL_ROOT` moves the binary (into its `bin/`) and `XDG_DATA_HOME` moves the skill.
+
+The agent walks you through the code; your editor shows each piece it shows (or, without one, the code pane
+does), the conversation streams in the terminal, and the plan and the batch of findings stay on screen.
+Nothing in the reviewed tree changes.
+
+```
+quack [review] [--skill <component>] [<setting flags>] [<directory>]
+quack resume [<session id>] [<setting flags>] [--accept-divergence]
+quack list
+quack notes [--global]
+quack config
+quack check [<session id>] [--accept-divergence]
+```
+
+- `quack` starts a new session over the directory, the current one by default. The setting flags are
+  `--model`, `--follow`, `--theme` and `--highlight` (see [Settings](#settings)); `--model` is passed to
+  the agent (`haiku`, `sonnet`, ...).
+- `quack resume` reopens a session and its agent conversation: the one named, or the latest over the current
+  directory. A session whose log no longer replays as recorded (the skill or the reviewed files changed) is
+  refused with an explanation; `--accept-divergence` opens it anyway.
+- `quack check` replays a session against the skill as it is now, without a terminal and without
+  starting the agent: the one named, or the latest over the current directory. It says whether the
+  session replays as recorded, gives the divergence in the words `resume` would use when it does not,
+  and, when it opens (as recorded, or with `--accept-divergence`), prints the skill's status line and
+  where the review stands as its panes show it: the piece, the plan, the batch. It exits with 0 when
+  the session opened and 1 otherwise, and it writes nothing: the log is read, never opened for
+  appending, and a torn last line stays where it is. Run it after rebuilding the skill and before
+  resuming a session you care about.
+- `quack list` prints each session over the current directory: id, creation time, status line. The status
+  line is the one recorded when the session's view last changed; `list` reads it without opening the session.
+- The skill component is `--skill`, else `$QUACK_SKILL`; with neither, the first that exists of
+  `$XDG_DATA_HOME/quack/review.wasm` (by default `~/.local/share/quack/review.wasm`), where `just install` puts
+  it, and `quack/review.wasm` in the directory above the executable's, which is where `just components` puts it
+  for a cargo build. When none is found, the error names every place quack looked.
+- Sessions live in `$XDG_STATE_HOME/quack/sessions/<id>/`, by default `~/.local/state/quack/sessions/<id>/`:
+  the session's header and event log, `model`, `follow` and `status` (the model, the `--follow` choice and
+  the latest status line), and in
+  `documents/` what the skill keeps, such as `batch.md`.
+- On exit quack prints the session id and the command that resumes it.
+
+### Settings
+
+Four settings stand from session to session: `model`, `follow`, `theme` and `highlight`. Each is
+taken from the first of these that gives it, most specific first:
+
+1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`;
+2. what is remembered with the session, on resume: the model and the follow choice are remembered
+   whenever a flag gives them (the theme and the highlight belong to your terminal and your editor,
+   not to the session, so they are not remembered);
+3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT` (one set
+   to nothing counts as unset);
+4. the config file, `$XDG_CONFIG_HOME/quack/config.toml` (by default `~/.config/quack/config.toml`);
+5. quack's default: the agent's own model, Emacs when its server answers, the theme `COLORFGBG`
+   suggests, and a highlight derived from your Emacs theme.
+
+Every place spells a value the same way. `quack config` opens the file in `$VISUAL` or `$EDITOR`,
+making it first when it is missing, with every setting commented out under a line saying what it
+does and the values it takes, and prints its path when the editor exits:
+
+```toml
+# quack's settings. Each is optional: remove the # before one to set it. A command-line
+# flag, a session's remembered choice and a QUACK_ environment variable come first.
+
+# The model the agent runs: haiku, sonnet, opus, or a full model name.
+# model = "sonnet"
+
+# Where you read the code: emacs, emacs:<server name or socket>, none, or a command template with {file}, {first}, {last} and {title}.
+# follow = "emacs"
+
+# The code pane's colours, for a dark or a light terminal: dark or light.
+# theme = "dark"
+
+# The highlight over the piece in Emacs and the code pane: a colour as #rrggbb or a colour name, or face:<emacs face> to inherit that face.
+# highlight = "#2a3340"
+```
+
+The file is the flat subset of TOML those four need: one `key = "value"` per line (double quotes
+with TOML's escapes, or single quotes taken as they are), `#` comments and blank lines. A mistake
+in it stops quack at start with one sentence naming the file, the line and what is wrong, an
+unknown key included; a missing file is no mistake. A variable holding a value quack cannot use
+stops it the same way.
+
+### Notes
+
+Notes are your standing instructions for reviews: what to look at first, what to always ask about. Each
+session adds them to the agent's prompt after the skill's own, so they refine the review without replacing
+it, and the opening notice names the files in force. They live in two places, both optional:
+
+- `.quack/review.md` in the reviewed directory, for that project;
+- `$XDG_CONFIG_HOME/quack/review.md` (by default `~/.config/quack/review.md`), for every project, added first.
+
+`quack notes` opens the project's notes in `$VISUAL` or `$EDITOR`, creating them first; `quack notes
+--global` opens the general ones. Without an editor it creates the file and prints its path. The project's
+`.quack/` directory ignores itself: quack puts a `.gitignore` of `*` in it, so git never shows the notes and
+the project's own files are untouched. A session only reads notes; a file that cannot be read, or one over
+16 KiB, stops the session from starting with a message naming it.
+
+### Reading the code in your editor
+
+Each time the review shows a piece of code, quack sends it to your running editor, which opens the file,
+moves to the piece and highlights it; the terminal keeps the conversation, the plan and the batch, and the
+code pane is not drawn. The status line keeps the piece's file and lines on its right.
+
+Emacs needs only its server. Put `(server-start)` in your init file, or type `M-x server-start` once; quack
+asks it at start and the opening notice says whether Emacs follows. quack visits the file in the selected
+window without raising or focusing the frame, puts the piece's first line near the top third, and marks the
+piece with one overlay in the face `quack-piece`. It never edits, saves or reverts a buffer: a buffer with
+unsaved changes keeps them.
+
+The highlight is calm by default: quack takes your frame's default background and moves it 15% of
+the way toward its foreground, so it reads as a slightly lifted band in your own theme, dark or
+light, in a graphical frame and in a 256-colour or true-colour terminal frame alike. Where the
+frame's colours are unknown (a terminal frame whose theme sets none), the face inherits `fringe`
+instead. quack works this out again each time it talks to Emacs, so a theme you load later is
+followed. To choose it yourself, set `highlight` (see [Settings](#settings)) to a colour, `#rrggbb`
+or a name Emacs knows such as `"dark slate gray"`, or to `face:<face>` to inherit one of your
+faces, such as `face:hl-line`. A colour Emacs does not know is said once, in the opening notice, and
+the derived shade is used. The code pane uses a `#rrggbb` highlight for its own shading of the piece
+too (exactly where `COLORTERM` says `truecolor` or `24bit`, else the nearest of the 256 colours);
+a name or a face leaves the pane's shading as it is.
+
+Emacs has the last word: if you define `quack-piece` yourself (a `defface` in your init file,
+`M-x customize-face`, a theme, or `set-face-attribute`), quack leaves it alone and the opening
+notice says the setting is not used there. quack tells its own definition from yours by the spec
+and attributes it records on the face's symbol, so its own default is replaced when the setting or
+your colours change, and yours never is. For example:
+
+```elisp
+(defface quack-piece '((t :background "#2a3340" :extend t)) "The piece quack shows.")
+```
+
+| key | does |
+|---|---|
+| `C-x p` | shows or hides the code pane for this run while the editor follows |
+| `C-x a` | attaches Emacs's region, or its current line, to your next remark, as marking in the code pane does |
+| `C-x C-f` in code | opens the line in Emacs while it follows, with the frame raised, else in `$VISUAL` or `$EDITOR` |
+
+The `follow` setting chooses: `emacs`, `emacs:<server name or socket>` for a named server, `none` for
+the code pane, or a command template for another editor. With none given at any level, Emacs follows
+when its server answers, else the pane shows the code.
+
+A template is split at whitespace and run without a shell for each piece, with `{file}` (absolute),
+`{first}`, `{last}` and `{title}` filled into each argument on its own, so a name with spaces stays one
+argument. It must name `{file}`, and the program must return at once rather than wait for the file to close.
+Two templates, written from each editor's documented command line and not tried here:
+
+```
+quack --follow 'code --goto {file}:{first}'     # Visual Studio Code: -g file:line[:character]
+quack --follow 'subl {file}:{first}'            # Sublime Text: a :line or :line:column suffix
+```
+
+A template has no highlight to clear and no selection to give: `C-x a` says so.
+
+When the editor stops answering, quack says so once, shows the code pane, and sends the next piece to the
+editor again; once it answers, the pane is hidden again. With following off, or no editor found, the code
+pane shows the code as before.
+
+### Keys a first session needs
+
+The input line is home. Whatever pane has focus, a letter you type goes to the input line and focus
+goes with it, and `C-g` in a pane with nothing open there brings you back. The focused pane's title
+bar is a reversed strip in the accent colour, the cursor shows only in the input line, and the bottom
+line starts with the focused pane's name and lists the keys that work there.
+
+| key | does |
+|---|---|
+| type, `RET` | says the text to the agent; while it is busy the text waits for its turn |
+| `M-RET`, `C-j` | starts a new line in the input; pasted text keeps its lines and is not sent |
+| `/begin` `RET` | accepts the proposed plan; `/` then `Tab` completes the commands (`/batch` writes the batch) |
+| `Tab`, `S-Tab`, `C-x o` | moves between the panes, the conversation and the input line |
+| `C-x` and a pane's key | jumps to that pane; each title bar shows its key, as `[b] Batch` |
+| `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
+| `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, ...), applies it; focus then returns to the input line |
+| `C-SPC` in code, move, `RET` | marks lines and attaches them to your next remark (`C-x SPC` marks too) |
+| `C-x C-f` in code | opens the line in `$VISUAL` or `$EDITOR` |
+| `C-c` | interrupts the agent's turn |
+| `C-x C-b` | lists the panes, to show, hide, move or go to any of them (see Arranging the screen) |
+| `C-x C-c` | quits |
+
+The jump keys follow one rule: the conversation takes `c` and the input line `i`, then each pane in
+the view's order takes the first letter of its title that is still free, skipping the letters other
+`C-x` chords use (`a`, `o`, `p`; the keys that arrange the screen take no letter); a title with no free letter takes the first free letter of the
+alphabet. So `Plan` is `l`, `Batch` is `b`, and of two panes `Batch` and `Backlog` the second gets
+`k`. The code pane's title is the piece's, so its key can change from piece to piece.
+
+All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table):
+
+| where | keys |
+|---|---|
+| input line | `RET` send · `M-RET` `C-j` newline · `C-b` `C-f` `←` `→` a character · `M-b` `M-f` `M-←` `M-→` `C-←` `C-→` a word · `C-a` `Home` start of the row, again for the start of the line · `C-e` `End` end of the row, again for the end of the line · `M-<` `M->` start and end of the text · `↑` `↓` `C-p` `C-n` a row, past the first or last row the history · `M-p` `M-n` history · `DEL` `C-h` erase back · `C-d` `Del` erase forward · `M-DEL` `C-w` the word back · `M-d` `M-Del` the word forward · `C-k` to the end of the line · `C-u` to its start · `C-g` detaches attached lines · `PgDn` `PgUp` `C-v` `M-v` page the code · `M-{` (or `M-↑`) scrolls the conversation to the start of the latest turn, focus staying here |
+| `/` command line | `Tab` completes, `RET` runs |
+| code pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` `PgDn` `PgUp` a page · `M-<` `M->` `Home` `End` top and bottom · `C-b` `C-f` `←` `→` sideways · `C-l` back to the piece · `C-SPC` or `C-x SPC` mark · `RET` ask · `C-x C-f` editor |
+| marking | `RET`, `C-SPC`, `M-w` or `C-x SPC` attach · `C-g` `Esc` drop |
+| items pane | `C-n` `C-p` `↓` `↑` select · `M-<` `M->` first and last · `C-v` `M-v` `PgDn` `PgUp` page through a long detail · `RET` verbs |
+| verbs open | `C-f` `C-b` `→` `←` choose · `RET` apply · `C-g` `Esc` close |
+| prose pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom |
+| conversation | `M-{` `M-}` the start of the previous and the next turn (also `M-↑` `M-↓` and `C-↑` `C-↓`; past the last turn it follows the latest) · `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom (`M->` follows the latest) |
+| any pane | `C-g` `Esc` back to the input line; a letter goes there too · `C-x ↑` `C-x ↓` move the pane up or down its column · `C-x ←` `C-x →` move it to the main or the side column · `C-x ^` `C-x -` give it more or less of its column's height |
+| pane list | `C-n` `C-p` `↓` `↑` select · `RET` go there, showing it · `C-t` show or hide · `M-p` `M-n` (also `M-↑` `M-↓`, `C-x ↑` `C-x ↓`) move up or down its column · `C-b` `C-f` `←` `→` move to the main or the side column · `C-g` `Esc` close |
+| everywhere | `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x a`, `C-x p` while your editor follows |
+
+Meta keys reach quack as `ESC` and the key, so `M-b`, `M-f`, `M-d` and `M-RET` need Option to act as
+Meta: "Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2, `macos_option_as_alt` in kitty;
+WezTerm's left Option does so by default. Option with an arrow moves by a word without that setting,
+as those terminals send it as a sequence of its own. Option-Backspace deletes a word where the
+terminal sends `ESC DEL` for it, which is with Option as Meta, and in iTerm2's Natural Text Editing
+preset, which sends `C-w`.
+
+The conversation is a run of turns: each of your remarks, and everything that follows it until
+your next one. A quiet rule sets each turn apart from the one above, and your remark is a block
+with a bar in the accent down its left edge and its text in bold. Where the conversation has 8
+rows or more, a blank row follows the rule and another the remark; with fewer, as at 80x24 with
+the code pane, only the rule is kept. The opening notice sits above the first turn; a notice or
+error that arrives after a reply stays with that turn, above the next rule. When a reply is longer
+than the pane, its remark stays pinned as the pane's first rows (up to a quarter of them, at most
+three, clipped with `…`) while the reply scrolls beneath, whether you follow the latest or scroll:
+the remark pinned is always that of the turn whose row is first under it.
+
+A prose pane in the side column is folded to its title row until it has focus, so the plan and the
+batch keep their room; a long item detail shows `↓` and `↑` in the pane's last column while more of it
+is below or above. When the selected item heads others, as a finding heads its questions, its detail
+takes at most four rows, fewer in a short pane, ending in a quiet note such as `… 6 more rows`, so
+the rows under it stay in sight; `C-v` and `M-v` page through the rest. A label too long for its row
+ends in `…`, and a header's meter gives way before its label does.
+
+### Arranging the screen
+
+The layout is yours to change, and quack remembers it for every session and every project in
+`$XDG_STATE_HOME/quack/arrangement` (by default `~/.local/state/quack/arrangement`), a small text
+file it rewrites whenever you rearrange the screen. Until you change something, the screen is laid
+out as described above.
+
+- `C-x 0` hides the focused pane or the conversation; focus goes back to the input line. While
+  anything is hidden, a quiet row above the input line names it with its jump key, as
+  `hidden  [b] Batch +2`: `+2` says two of its items are new or changed since you last saw it, and
+  `*` that a prose or code pane's text changed. `C-x` and its key shows it again.
+- `C-x 1` zooms: only the focused pane, with the conversation under it, or only the conversation.
+  `C-x 1` again or `C-x 0` ends the zoom; a zoom is never saved.
+- `C-x C-b` lists every pane in the order the screen shows them, with its column and whether it is
+  shown, hidden, folded, zoomed, in the editor or out of room. In the list, `C-n` and `C-p` select,
+  `C-t` shows or hides, `M-p` and `M-n` move the pane up or down its column, `←` and `→` move it to
+  the main or the side column, `RET` goes to it and `C-g` closes the list.
+- Without the list: `C-x ↑` and `C-x ↓` move the focused pane past the next pane shown in its
+  column, `C-x ←` and `C-x →` move it to the main or the side column, `C-x ^` and `C-x -` give it 10%
+  more or less of its column's height, and `C-x }` and `C-x {` widen or narrow the side column by 5%
+  of the screen.
+- `C-x +` puts everything back as quack lays it out.
+
+When the terminal is too small for every pane you show, the panes at the end of a column give way,
+never the focused one, and are named in the hidden row until there is room. A file quack cannot read
+is ignored with a notice, and your next change replaces it; panes it names that the current skill
+does not have are kept for when one does.
+
+### The look
+
+The screen takes its colours from your terminal's own palette (its foreground, background and the
+ANSI colours), so it follows your theme, dark or light. One accent, magenta, marks the focused pane,
+the bar down your remarks and the agent's spinner; secondary text is dim; every state also has a shape (`?`
+pending, `✓` settled, `–` muted, `✗` an error) so nothing depends on colour alone. Until the
+conversation has its first turn the screen shows a small opening with the keys that matter. The top
+line carries the skill's status on the left and, on the right, the model, whether your editor
+follows, and what the agent is doing, with a spinner that turns only while it works. A run of more
+than four tool calls in the conversation shows as a count of the earlier ones and the last three.
+From 140x40 on, panes are drawn as rounded boxes; below that, each has a title bar and no frame.
+
+- The `theme` setting, `dark` or `light`, picks the code pane's syntax colours and the shading of
+  the shown and marked lines, the only colours that are not your terminal's. Without it, quack reads
+  the background from `COLORFGBG` where your terminal sets it (rxvt, Konsole, iTerm2 with that
+  option on), and otherwise assumes a dark background.
+- `NO_COLOR` set to anything but the empty string draws the screen with attributes only (bold, dim,
+  italic, reversed), as <https://no-color.org> asks.
+
+To see every key screen in your own theme without a session, print the gallery; it draws the
+opening, a walk with its code pane, the walk while your editor follows, the batch with its verbs
+open, a busy turn, three turns, a finding with its questions, and the screen with a pane hidden, a
+pane zoomed, the pane list open and a pane moved, one after the other, at the terminal's size or
+the one given:
+
+```
+cargo run -p tui --example gallery            # the terminal's size
+cargo run -p tui --example gallery 80 24      # a size of your choosing
+cargo run -p tui --example demo               # the interface live, on a scripted agent
+```
+
+## Testing
+
+`just gate` runs everything that needs no network. The live end-to-end test drives the real agent with
+`--model haiku` over `crates/quack/fixture` and spends a little subscription quota:
+
+```
+just components
+cargo test -p quack live -- --ignored --nocapture
+```
+
+## Recipes
+
+| recipe | does |
+|---|---|
+| `just install` | `components`, then installs `quack` with `cargo install` and copies the skill to `$XDG_DATA_HOME/quack/review.wasm` |
+| `just components` | builds `batch`, `walker`, `review`, wraps them as components, composes them into `target/quack/review.wasm`, validates |
+| `just probe` | builds the test-only skill `crates/host/tests/probe` into `target/quack/fixtures/probe.wasm` |
+| `just test` | `components` and `probe`, then `cargo test --workspace` |
+| `just validate` | `wasm-tools validate` on the four wasm files |
+| `just capabilities` | asserts each component's imports and exports are exactly its world's, with no `wasi:*` |
+| `just gate` | `cargo fmt --check`, `cargo clippy -D warnings`, `test`, `validate`, `capabilities` |
+
+## How components are built
+
+Each crate under `components/` is compiled for `wasm32-unknown-unknown` as a core module carrying its
+`wit-bindgen` type information, then wrapped with `wasm-tools component new`. That target has no WASI, so the
+component imports only what its world names. Building for `wasm32-wasip2` instead pulls in about fifteen
+`wasi:cli`, `wasi:io` and `wasi:clocks` imports through the standard library, which would break capability
+by import. `wac plug` then plugs `batch` and `walker` into `review`; the result imports only
+`quack:workspace/files` and `quack:workspace/history` and exports only `quack:skill/session`.
+
+Several contract functions are `async func` (the component-model async ABI, WASI Preview 3). They need no
+`wasi:*` import on this route: guests enable `wit-bindgen`'s `async` feature and the host runs every export
+through wasmtime's `component-model-async` on tokio. `docs/async.md` holds the rules a component must respect.
+
+Wrapped parts are in `target/quack/parts/`, the composed skill is `target/quack/review.wasm`.

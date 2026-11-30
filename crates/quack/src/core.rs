@@ -1,0 +1,748 @@
+use std::collections::{HashSet, VecDeque};
+use std::io;
+use std::path::Path;
+use std::process::ExitStatus;
+
+use agent::{Builtin, Event, Handler, Outcome, ToolName};
+use host::{Action, Body, Document, Effect, Error, Failure, Manifest, Remark, Session, Span, View};
+use ratatui::crossterm::event::KeyEvent;
+use tokio::sync::{mpsc, oneshot};
+use tui::{Intent, Look, Reading, Screen};
+
+use crate::arrangement::Place;
+use crate::closing::Closing;
+use crate::editor::{Edit, Editor};
+use crate::follow::{Errand, Fault, Follow, Found, Kind, Order, Piece, Report, Trouble};
+use crate::gist::gist;
+use crate::notes::Notes;
+use crate::store::{self, Refusal};
+use crate::talk::{Heard, Talk};
+
+const ENDED: &str = "The review session has ended, so no tool takes calls now.";
+const FAILED: &str = "The skill failed on this call and was restarted from its log without it. \
+                      Make the call again if it is still wanted.";
+const RECOVERED: &str = "The skill stopped on an internal error and was restarted from its log. \
+                         The session goes on.";
+
+/// Everything that reaches the core, in the one order it is handled.
+#[derive(Debug)]
+pub(crate) enum Input {
+    Key(KeyEvent),
+    /// Text pasted into the terminal, whole.
+    Paste(String),
+    Resize(u16, u16),
+    Call(Call),
+    Agent(Heard),
+    /// What the editor that follows the code made of an order.
+    Follow(Report),
+    /// A beat of the spinner, which the terminal loop sends only while the screen spins.
+    Tick,
+}
+
+/// A call from the agent to one of the skill's tools, with where its result goes.
+#[derive(Debug)]
+pub(crate) struct Call {
+    pub(crate) tool: ToolName,
+    pub(crate) args: String,
+    pub(crate) reply: oneshot::Sender<Result<String, String>>,
+}
+
+/// What the terminal loop does after an input.
+#[derive(Debug)]
+pub(crate) enum Flow {
+    Go,
+    /// Hand the terminal to the editor, then report with [`Core::edited`].
+    Edit(Edit),
+    End(End),
+}
+
+/// Why a session ended.
+#[derive(Debug)]
+pub(crate) enum End {
+    Quit,
+    /// The session's instance no longer matches its log.
+    Dead(String),
+    /// The agent's process is gone.
+    Lost(agent::Error),
+}
+
+/// What quack says once the terminal is restored.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Parting {
+    Plain(String),
+    Failure(String),
+}
+
+impl Parting {
+    /// Adds a sentence to what is said.
+    pub(crate) fn add(&mut self, sentence: &str) {
+        let (Self::Plain(text) | Self::Failure(text)) = self;
+        text.push(' ');
+        text.push_str(sentence);
+    }
+}
+
+/// How the session came to the screen.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Opening {
+    New,
+    Resumed,
+}
+
+/// Whether the agent is free, or in a turn with the turns that wait for it.
+enum Agent {
+    Idle,
+    Turn { queued: VecDeque<Queued> },
+}
+
+/// A turn that waits for the agent's current one to end.
+enum Queued {
+    /// The owner's remark, which the screen shows waiting.
+    Remark(String),
+    /// What the owner did in the interface, which the screen does not show as a turn.
+    Action(String),
+}
+
+/// Where the owner reads the code: in the code pane, or in the editor that follows it.
+enum Reader {
+    Pane,
+    Editor(Following),
+}
+
+/// The editor that follows the code, whether it answers, and what it was last sent.
+struct Following {
+    follow: Follow,
+    reach: Reach,
+    pane: Pane,
+    /// The span of the piece the editor was last told to show, until it was told to clear it.
+    sent: Option<Span>,
+}
+
+/// Whether the editor answers: it did last time, or it failed and these kinds of fault have
+/// been noticed since.
+enum Reach {
+    Live,
+    Down(Vec<Trouble>),
+}
+
+/// The code pane while the editor follows, as the owner last toggled it.
+#[derive(Clone, Copy)]
+enum Pane {
+    Hidden,
+    Shown,
+}
+
+/// The one owner of the session, the screen and the agent's handle. It decides what each input
+/// does to them; the terminal and the processes are someone else's.
+pub(crate) struct Core {
+    session: Session,
+    screen: Screen,
+    talk: Talk,
+    agent: Agent,
+    editor: Editor,
+    reader: Reader,
+    loaded: HashSet<String>,
+    /// The status line this run last recorded beside the session, for `quack list`.
+    recorded: Option<String>,
+    /// Where the owner's arrangement of the screen is kept.
+    place: Place,
+}
+
+/// Serves the skill's tools by passing each call to the core and waiting for its result.
+pub(crate) fn serve(inbox: mpsc::UnboundedSender<Input>) -> impl Handler {
+    move |tool: ToolName, args: String| {
+        let inbox = inbox.clone();
+        async move {
+            let (reply, result) = oneshot::channel();
+            if inbox.send(Input::Call(Call { tool, args, reply })).is_err() {
+                return Err(ENDED.to_owned());
+            }
+            result.await.unwrap_or_else(|_| Err(ENDED.to_owned()))
+        }
+    }
+}
+
+impl Core {
+    pub(crate) fn new(
+        session: Session,
+        manifest: &Manifest,
+        talk: Talk,
+        editor: Editor,
+        place: Place,
+        (width, height): (u16, u16),
+        look: Look,
+    ) -> Self {
+        let mut screen = Screen::new(manifest, width, height);
+        screen.look(look);
+        Self {
+            session,
+            screen,
+            talk,
+            agent: Agent::Idle,
+            editor,
+            reader: Reader::Pane,
+            loaded: HashSet::new(),
+            recorded: None,
+            place,
+        }
+    }
+
+    pub(crate) fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn session_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
+
+    #[cfg(test)]
+    pub(crate) fn idle(&self) -> bool {
+        matches!(self.agent, Agent::Idle)
+    }
+
+    /// Greets the owner, naming the notes in force and saying what was found of the editor, and
+    /// shows the session's view, which a follower is sent to, in the arrangement kept.
+    pub(crate) async fn open(&mut self, opening: Opening, notes: &Notes, found: Found) -> Flow {
+        let id = self.session.id();
+        let mut greeting = match opening {
+            Opening::New => format!(
+                "Session {id} has started. Tell the agent below what to review; Tab moves \
+                 between panes and C-x C-c quits."
+            ),
+            Opening::Resumed => {
+                format!("Session {id} is resumed, with its panes as they were.")
+            }
+        };
+        if let Some(notes) = notes.in_force() {
+            greeting.push_str(&format!(" {notes}"));
+        }
+        if let Some(sentence) = found.sentence() {
+            greeting.push_str(&format!(" {sentence}"));
+        }
+        self.reader = match found {
+            Found::Live(follow, _) => Reader::Editor(Following::new(follow, Reach::Live)),
+            Found::Down(follow, fault) => {
+                Reader::Editor(Following::new(follow, Reach::Down(vec![fault.trouble])))
+            }
+            Found::Off | Found::Unanswered(_) => Reader::Pane,
+        };
+        self.screen.read(self.reading());
+        self.screen.notice(&greeting);
+        match self.place.read().await {
+            Ok(arrangement) => self.screen.arrange(arrangement),
+            Err(notice) => self.screen.notice(&notice),
+        }
+        self.refresh().await
+    }
+
+    pub(crate) async fn handle(&mut self, input: Input) -> Flow {
+        match input {
+            Input::Key(key) => match self.screen.press(key) {
+                Some(intent) => self.intend(intent).await,
+                None => Flow::Go,
+            },
+            Input::Paste(text) => {
+                self.screen.paste(&text);
+                Flow::Go
+            }
+            Input::Resize(width, height) => {
+                self.screen.resize(width, height);
+                Flow::Go
+            }
+            Input::Call(call) => self.call(call).await,
+            Input::Agent(heard) => self.hear(heard),
+            Input::Follow(report) => {
+                self.followed(report).await;
+                Flow::Go
+            }
+            Input::Tick => {
+                self.screen.tick();
+                Flow::Go
+            }
+        }
+    }
+
+    /// Takes what came of the editor the last [`Flow::Edit`] ran.
+    pub(crate) fn edited(&mut self, outcome: io::Result<ExitStatus>) {
+        match outcome {
+            Ok(status) if status.success() => {}
+            Ok(status) => self
+                .screen
+                .notice(&format!("The editor ended with {}", Closing(status))),
+            Err(error) => self.screen.error(&format!(
+                "The editor could not be started: {}",
+                Closing(error)
+            )),
+        }
+    }
+
+    /// Closes the agent and gives back the session, whose log is already on disk.
+    pub(crate) async fn close(self) -> Session {
+        self.talk.close().await;
+        self.session
+    }
+
+    async fn intend(&mut self, intent: Intent) -> Flow {
+        match intent {
+            Intent::Say(remark) => self.act(Action::Said(remark)).await,
+            Intent::Pick(pick) => self.act(Action::Picked(pick)).await,
+            Intent::Command(line) => self.act(Action::Command(line)).await,
+            Intent::Edit(span) => self.edit(&span).map_or(Flow::Go, Flow::Edit),
+            Intent::Selection => {
+                self.select();
+                Flow::Go
+            }
+            Intent::Toggle => {
+                if let Reader::Editor(following) = &mut self.reader {
+                    following.pane = match following.pane {
+                        Pane::Hidden => Pane::Shown,
+                        Pane::Shown => Pane::Hidden,
+                    };
+                }
+                self.screen.read(self.reading());
+                Flow::Go
+            }
+            Intent::Arranged(arrangement) => {
+                if let Err(failure) = self.place.write(&arrangement).await {
+                    self.screen.error(&failure);
+                }
+                Flow::Go
+            }
+            Intent::Interrupt => {
+                if let Agent::Turn { .. } = self.agent {
+                    self.talk.interrupt();
+                }
+                Flow::Go
+            }
+            Intent::Quit => Flow::End(End::Quit),
+        }
+    }
+
+    async fn act(&mut self, action: Action) -> Flow {
+        let remark = match &action {
+            Action::Said(remark) => Some(remark.clone()),
+            Action::Picked(_) | Action::Command(_) => None,
+        };
+        let flow = match self.session.act(action).await {
+            Ok(Ok(effects)) => self.apply(effects, remark).await,
+            Ok(Err(refusal)) => {
+                self.screen.error(&refusal);
+                Flow::Go
+            }
+            Err(error) => self.fault(error),
+        };
+        self.settle(flow).await
+    }
+
+    async fn call(&mut self, call: Call) -> Flow {
+        let Call { tool, args, reply } = call;
+        let line = gist(tool.as_str(), &args, self.session.header().workspace());
+        let (result, flow) = match self.session.call(tool.as_str(), &args).await {
+            Ok(result) => (result, Flow::Go),
+            Err(error) => (Err(FAILED.to_owned()), self.fault(error)),
+        };
+        match &result {
+            Ok(_) => self.screen.tool(&line),
+            Err(_) => self.screen.tool(&format!("{line}, refused")),
+        }
+        // The tool server may have stopped waiting; the call is in the log either way.
+        let _delivered = reply.send(result);
+        self.settle(flow).await
+    }
+
+    /// The one place that decides what each effect does; `remark` is what the owner said, when
+    /// the effects answer a remark.
+    async fn apply(&mut self, effects: Vec<Effect>, mut remark: Option<Remark>) -> Flow {
+        let mut flow = Flow::Go;
+        for effect in effects {
+            match effect {
+                Effect::Tell(text) => self.tell(text, remark.take()),
+                Effect::Notice(text) => self.screen.notice(&text),
+                Effect::Keep(document) => self.keep(&document).await,
+                Effect::Draft(command) => self.screen.draft(&command),
+                Effect::Edit(span) => match (&flow, self.edit(&span)) {
+                    (Flow::Go, Some(edit)) => flow = Flow::Edit(edit),
+                    (_, Some(_)) => self.screen.notice(
+                        "The skill asked to open more than one place in the editor, so only the \
+                         first is opened.",
+                    ),
+                    (_, None) => {}
+                },
+            }
+        }
+        flow
+    }
+
+    /// Sends the text to the agent as the owner's turn, or queues it behind the turn under way;
+    /// the remark it carries, if any, shows in the conversation as sent or as waiting.
+    fn tell(&mut self, text: String, remark: Option<Remark>) {
+        match (&mut self.agent, remark) {
+            (Agent::Idle, remark) => {
+                if let Some(remark) = remark {
+                    self.screen.said(remark);
+                }
+                self.talk.turn(text);
+                self.screen.busy();
+                self.agent = Agent::Turn {
+                    queued: VecDeque::new(),
+                };
+            }
+            (Agent::Turn { queued }, Some(remark)) => {
+                queued.push_back(Queued::Remark(text));
+                self.screen.wait(remark);
+            }
+            (Agent::Turn { queued }, None) => {
+                queued.push_back(Queued::Action(text));
+                self.screen.notice(
+                    "The agent is still on its turn. This goes to it as soon as the turn ends.",
+                );
+            }
+        }
+    }
+
+    /// The one place that decides where "open in the editor" goes: to Emacs while it follows and
+    /// answers, with no terminal handed over; otherwise to `$VISUAL` or `$EDITOR`, returned to run.
+    fn edit(&mut self, span: &Span) -> Option<Edit> {
+        if let Reader::Editor(following) = &self.reader
+            && let (Reach::Live, Kind::Emacs) = (&following.reach, following.follow.kind())
+        {
+            let piece = self.piece(span.clone(), place(span));
+            following.follow.order(Order::Visit(piece));
+            return None;
+        }
+        let edit = self.editor.at(self.session.header().workspace(), span);
+        if edit.is_none() {
+            self.screen
+                .notice("No editor is set. Set VISUAL or EDITOR to open code from quack.");
+        }
+        edit
+    }
+
+    /// Asks the following Emacs for its selection, which arrives later as a [`Report`].
+    fn select(&mut self) {
+        match &self.reader {
+            Reader::Editor(following) if following.follow.kind() == Kind::Emacs => {
+                following.follow.order(Order::Select);
+            }
+            Reader::Editor(following) => self.screen.notice(&format!(
+                "Selections need the Emacs follower; {} only shows the code.",
+                following.follow.name()
+            )),
+            Reader::Pane => self
+                .screen
+                .notice("No editor follows the code, so there is no selection to attach."),
+        }
+    }
+
+    /// Takes what the editor made of an order: an answer brings it back if it was down, a fault
+    /// takes it down with one notice per kind, and a selection is attached when it lies in the
+    /// workspace.
+    async fn followed(&mut self, report: Report) {
+        let Reader::Editor(following) = &mut self.reader else {
+            return;
+        };
+        let name = following.follow.name().to_owned();
+        let selected = match report {
+            Report::Done => None,
+            Report::Selected(selected) => Some(selected),
+            Report::Failed(errand, fault) => {
+                if errand == Errand::Select {
+                    self.screen.notice(&format!(
+                        "{name} did not say what is selected, so nothing was attached: {fault}"
+                    ));
+                }
+                if let Some(notice) = following.fail(&fault, &name) {
+                    self.screen.notice(&notice);
+                }
+                self.screen.read(self.reading());
+                return;
+            }
+        };
+        if let Reach::Down(_) = following.reach {
+            following.reach = Reach::Live;
+            self.screen
+                .notice(&format!("{name} answers again and follows the code."));
+            self.screen.read(self.reading());
+        }
+        if let Some(selected) = selected {
+            match selected.within(self.session.header().workspace()).await {
+                Ok(inside) => self.screen.attach(inside.span()),
+                Err(outside) => self.screen.notice(&outside.to_string()),
+            }
+        }
+    }
+
+    /// Where the screen reads code, from whether an editor follows, answers, and the toggle.
+    fn reading(&self) -> Reading {
+        match &self.reader {
+            Reader::Editor(Following {
+                reach: Reach::Live,
+                pane,
+                ..
+            }) => match pane {
+                Pane::Hidden => Reading::Editor,
+                Pane::Shown => Reading::Both,
+            },
+            Reader::Editor(_) | Reader::Pane => Reading::Pane,
+        }
+    }
+
+    /// Tells the editor about the view's piece when its span differs from the one last sent,
+    /// and to clear it when the view has none.
+    fn pursue(&mut self, shown: Option<(Span, String)>) {
+        let root = self.session.header().workspace().to_owned();
+        let Reader::Editor(following) = &mut self.reader else {
+            return;
+        };
+        match (shown, &following.sent) {
+            (Some((span, _)), Some(sent)) if span == *sent => {}
+            (Some((span, title)), _) => {
+                following.follow.order(Order::Show(Piece {
+                    root,
+                    span: span.clone(),
+                    title,
+                }));
+                following.sent = Some(span);
+            }
+            (None, Some(_)) => {
+                following.follow.order(Order::Clear);
+                following.sent = None;
+            }
+            (None, None) => {}
+        }
+    }
+
+    fn piece(&self, span: Span, title: String) -> Piece {
+        Piece {
+            root: self.session.header().workspace().to_owned(),
+            span,
+            title,
+        }
+    }
+
+    async fn keep(&mut self, document: &Document) {
+        match store::keep(&self.session, document).await {
+            Ok(path) => {
+                self.screen
+                    .notice(&format!("{} is kept at {}.", document.name, path.display()))
+            }
+            Err(Refusal::Name(name)) => self.screen.error(&format!(
+                "The skill asked to keep a document named \"{name}\", which is not a plain file \
+                 name, so it was not written."
+            )),
+            Err(Refusal::Write(path, error)) => self.screen.error(&format!(
+                "{} could not be written: {}",
+                path.display(),
+                Closing(error)
+            )),
+        }
+    }
+
+    /// The one place that turns what the agent did into screen updates.
+    fn hear(&mut self, heard: Heard) -> Flow {
+        match heard {
+            Heard::Event(event) => self.show(event),
+            Heard::Restarted => self.screen.notice(
+                "The agent had no conversation for this session, so a new one started under the \
+                 same id.",
+            ),
+            Heard::Lost(error) => return Flow::End(End::Lost(error)),
+        }
+        Flow::Go
+    }
+
+    fn show(&mut self, event: Event) {
+        match event {
+            Event::Text(chunk) => self.screen.stream(&chunk),
+            Event::TextEnded => self.screen.streamed(),
+            Event::ToolCalled { name, input, .. } if name.parse::<Builtin>().is_ok() => {
+                let line = gist(&name, &input, self.session.header().workspace());
+                self.screen.tool(&line);
+            }
+            Event::ToolDenied { name, reason, .. } => self.screen.notice(&format!(
+                "The agent was not allowed to use {name}: {}",
+                Closing(reason)
+            )),
+            Event::TurnEnded(end) => self.ended(end.outcome),
+            Event::Init {
+                model: Some(model), ..
+            } => self.screen.model(&model),
+            Event::Init { .. }
+            | Event::ToolCalled { .. }
+            | Event::ToolFinished { .. }
+            | Event::Unknown(_) => {}
+        }
+    }
+
+    /// A turn is over: say how it ended, then send the next queued turn if one waits.
+    fn ended(&mut self, outcome: Outcome) {
+        self.screen.idle();
+        match outcome {
+            Outcome::Completed => {}
+            Outcome::Interrupted => self.screen.notice("The agent's turn was interrupted."),
+            Outcome::Failed(reason) => self
+                .screen
+                .error(&format!("The agent's turn failed: {}", Closing(reason))),
+        }
+        if let Agent::Turn { queued } = &mut self.agent {
+            let text = match queued.pop_front() {
+                Some(Queued::Remark(text)) => {
+                    self.screen.sent();
+                    text
+                }
+                Some(Queued::Action(text)) => text,
+                None => {
+                    self.agent = Agent::Idle;
+                    return;
+                }
+            };
+            self.talk.turn(text);
+            self.screen.busy();
+        }
+    }
+
+    fn fault(&mut self, error: Error) -> Flow {
+        match error {
+            Error::Recovered { .. } => {
+                self.screen.notice(RECOVERED);
+                Flow::Go
+            }
+            Error::Dead(reason) => Flow::End(End::Dead(reason)),
+            other => {
+                self.screen
+                    .error(&format!("The session failed on that: {}", Closing(other)));
+                Flow::Go
+            }
+        }
+    }
+
+    /// Shows the view after an input, unless the input ended the session.
+    async fn settle(&mut self, flow: Flow) -> Flow {
+        if let Flow::End(_) = flow {
+            return flow;
+        }
+        match self.refresh().await {
+            Flow::Go => flow,
+            ended => ended,
+        }
+    }
+
+    async fn refresh(&mut self) -> Flow {
+        let rendered = match self.session.render().await {
+            Err(error @ Error::Recovered { .. }) => {
+                self.fault(error);
+                self.session.render().await
+            }
+            rendered => rendered,
+        };
+        match rendered {
+            Ok(view) => {
+                self.record(&view.status).await;
+                self.load(&view).await;
+                let shown = view.panes.iter().find_map(|pane| match &pane.body {
+                    Body::Code(span) => Some((span.clone(), pane.title.clone())),
+                    Body::Items(_) | Body::Prose(_) => None,
+                });
+                self.screen.show(view);
+                self.pursue(shown);
+                Flow::Go
+            }
+            Err(error) => self.fault(error),
+        }
+    }
+
+    /// Records the status line beside the session when it differs from the one last recorded.
+    async fn record(&mut self, status: &str) {
+        if self.recorded.as_deref() == Some(status) {
+            return;
+        }
+        if let Err(failure) = store::record(&self.session, status).await {
+            self.screen.error(&failure.to_string());
+        }
+        self.recorded = Some(status.to_owned());
+    }
+
+    /// Reads each file a code pane shows, once; the reviewed tree does not change in a session.
+    async fn load(&mut self, view: &View) {
+        for pane in &view.panes {
+            if let Body::Code(span) = &pane.body
+                && self.loaded.insert(span.path.clone())
+            {
+                match self.session.workspace().lines(&span.path).await {
+                    Ok(lines) => self.screen.load(&span.path, &lines),
+                    Err(failure) => self.screen.error(&unread(&span.path, &failure)),
+                }
+            }
+        }
+    }
+}
+
+impl Following {
+    fn new(follow: Follow, reach: Reach) -> Self {
+        Self {
+            follow,
+            reach,
+            pane: Pane::Hidden,
+            sent: None,
+        }
+    }
+
+    /// Takes the editor down on a fault and says what to tell the owner: the first fault since
+    /// it last answered, and then each new kind of fault once.
+    fn fail(&mut self, fault: &Fault, name: &str) -> Option<String> {
+        match &mut self.reach {
+            Reach::Down(noticed) if noticed.contains(&fault.trouble) => return None,
+            Reach::Down(noticed) => noticed.push(fault.trouble),
+            Reach::Live => self.reach = Reach::Down(vec![fault.trouble]),
+        }
+        Some(format!(
+            "{name} stopped following the code, so it is shown in the pane: {fault} The next \
+             piece is sent to {name} again."
+        ))
+    }
+}
+
+/// A span as the owner reads it: the file, then its line or lines.
+pub(crate) fn place(span: &Span) -> String {
+    match span.first == span.last {
+        true => format!("{}:{}", span.path, span.first),
+        false => format!("{}:{}-{}", span.path, span.first, span.last),
+    }
+}
+
+fn unread(path: &str, failure: &Failure) -> String {
+    let why = match failure {
+        Failure::OutsideWorkspace => "it lies outside the workspace".to_owned(),
+        Failure::Missing => "it does not exist".to_owned(),
+        Failure::NotText => "it is not text".to_owned(),
+        Failure::Unreadable => "it cannot be read".to_owned(),
+        Failure::OutOfRange(lines) => format!("it has only {lines} lines"),
+    };
+    format!("The code pane cannot show {path}, because {why}.")
+}
+
+impl End {
+    /// What to tell the owner about the session in `dir` once the terminal is restored.
+    pub(crate) fn parting(&self, id: &str, dir: &Path) -> Parting {
+        match self {
+            Self::Quit => Parting::Plain(format!(
+                "Session {id} is saved. Resume it with: quack resume {id}"
+            )),
+            Self::Dead(reason) => Parting::Failure(format!(
+                "Session {id} cannot go on: {} Its log is kept in {}.",
+                Closing(reason),
+                dir.display()
+            )),
+            Self::Lost(agent::Error::NotFound(program)) => Parting::Failure(format!(
+                "The agent cannot run because {program} is not on PATH. Session {id} is saved. \
+                 Install Claude Code, then resume it with: quack resume {id}"
+            )),
+            Self::Lost(error) => Parting::Failure(format!(
+                "The agent stopped: {} Session {id} is saved. Resume it with: quack resume \
+                 {id}",
+                Closing(error)
+            )),
+        }
+    }
+}

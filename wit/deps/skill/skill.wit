@@ -1,0 +1,121 @@
+package quack:skill@0.1.0;
+
+/// What any skill is to the host: tools for the agent, actions for the owner,
+/// and a view made of panes. The host renders and forwards; it does not interpret.
+///
+/// The host runs one `call` or `act` at a time, in the order of its session log.
+/// `render` may be called at any moment, also while one of those is suspended.
+interface session {
+  use quack:workspace/files@0.1.0.{span};
+
+  /// A tool the agent may call. `schema` is the JSON Schema of its arguments.
+  record tool {
+    name: string,
+    description: string,
+    schema: string,
+  }
+
+  /// A command the owner may give by name.
+  record command {
+    name: string,
+    description: string,
+  }
+
+  record manifest {
+    name: string,
+    /// Appended to the agent's system prompt.
+    prompt: string,
+    tools: list<tool>,
+    commands: list<command>,
+    /// The agent's own tools this skill permits, by name.
+    builtins: list<string>,
+  }
+
+  enum tone {
+    plain,
+    pending,
+    settled,
+    muted,
+  }
+
+  record item {
+    id: string,
+    label: string,
+    detail: list<string>,
+    tone: tone,
+    /// How deep the item sits in its pane's outline: 0 at the top, and one more than an item
+    /// before it that it belongs under, which heads it.
+    depth: u8,
+    /// What the owner may do to this item.
+    verbs: list<string>,
+  }
+
+  variant body {
+    /// The host reads the span from the workspace and shows it.
+    code(span),
+    items(list<item>),
+    prose(string),
+  }
+
+  record pane {
+    id: string,
+    title: string,
+    body: body,
+  }
+
+  record view {
+    /// One line: where the session is.
+    status: string,
+    panes: list<pane>,
+  }
+
+  record remark {
+    text: string,
+    /// The lines the owner had selected, if any.
+    about: option<span>,
+  }
+
+  record pick {
+    pane: string,
+    item: string,
+    verb: string,
+  }
+
+  variant action {
+    said(remark),
+    picked(pick),
+    command(string),
+  }
+
+  /// A document the host keeps with the session, never in the reviewed tree.
+  record document {
+    name: string,
+    text: string,
+  }
+
+  variant effect {
+    /// Send this to the agent as the owner's turn.
+    tell(string),
+    /// Open the span in the owner's editor.
+    edit(span),
+    notice(string),
+    /// Keep this document with the session.
+    keep(document),
+    /// Put this command, not yet given, in the owner's input line for the owner to finish.
+    draft(string),
+  }
+
+  describe: func() -> manifest;
+  /// A tool call from the agent. `args` is JSON matching the tool's schema.
+  /// Both outcomes are text returned to the agent.
+  call: async func(tool: string, args: string) -> result<string, string>;
+  /// An action by the owner. An error is shown to the owner.
+  act: async func(action: action) -> result<list<effect>, string>;
+  render: func() -> view;
+}
+
+world skill {
+  import quack:workspace/files@0.1.0;
+  import quack:workspace/history@0.1.0;
+  export session;
+}
