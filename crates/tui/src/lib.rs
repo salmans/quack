@@ -21,6 +21,7 @@ mod wrap;
 mod tests;
 
 pub use arrangement::{Arrangement, Damage};
+pub use conversation::Transcript;
 pub use draw::draw;
 pub use input::Intent;
 pub use screen::{Reading, Screen};

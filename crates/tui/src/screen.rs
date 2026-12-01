@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 
 use crate::arrangement::{Arrangement, Zoom};
 use crate::board::{Board, Shown};
-use crate::conversation::{Agent, Conversation, Entry, Opener, Rows};
+use crate::conversation::{Agent, Conversation, Entry, Opener, Rows, Transcript};
 use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
 use crate::keymap::{self, Context, Pending};
@@ -228,6 +228,16 @@ impl Screen {
 
     pub fn error(&mut self, text: &str) {
         self.conversation.push(Entry::Error(text.to_string()));
+    }
+
+    /// The conversation so far, for the caller to keep and give back with [`Screen::recall`].
+    pub fn transcript(&self) -> Transcript {
+        self.conversation.transcript()
+    }
+
+    /// A conversation the caller kept from an earlier run, in place of the one on screen.
+    pub fn recall(&mut self, transcript: Transcript) {
+        self.conversation.recall(transcript);
     }
 
     /// The agent is working on a turn.

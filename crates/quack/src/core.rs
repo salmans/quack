@@ -7,7 +7,7 @@ use agent::{Builtin, Event, Handler, Outcome, ToolName};
 use host::{Action, Body, Document, Effect, Error, Failure, Manifest, Remark, Session, Span, View};
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use tokio::sync::{mpsc, oneshot};
-use tui::{Intent, Look, Reading, Screen};
+use tui::{Intent, Look, Reading, Screen, Transcript};
 
 use crate::arrangement::Place;
 use crate::closing::Closing;
@@ -90,6 +90,15 @@ pub(crate) enum Opening {
     Resumed,
 }
 
+/// What became of keeping the conversation with the session.
+enum Kept {
+    Nothing,
+    /// The text last written.
+    Text(String),
+    /// The last write failed, which the owner was told.
+    Failed,
+}
+
 /// Whether the agent is free, or in a turn with the turns that wait for it.
 enum Agent {
     Idle,
@@ -145,6 +154,7 @@ pub(crate) struct Core {
     loaded: HashSet<String>,
     /// The status line this run last recorded beside the session, for `quack list`.
     recorded: Option<String>,
+    kept: Kept,
     /// Where the owner's arrangement of the screen is kept.
     place: Place,
 }
@@ -184,6 +194,7 @@ impl Core {
             reader: Reader::Pane,
             loaded: HashSet::new(),
             recorded: None,
+            kept: Kept::Nothing,
             place,
         }
     }
@@ -212,7 +223,22 @@ impl Core {
                  between panes and C-x C-c quits."
             ),
             Opening::Resumed => {
-                format!("Session {id} is resumed, with its panes as they were.")
+                let kept = store::conversation(&self.session).await;
+                let panes = format!("Session {id} is resumed, with its panes");
+                match kept.as_deref().map(Transcript::parse) {
+                    Some(Some(transcript)) => {
+                        self.screen.recall(transcript);
+                        format!("{panes} and its conversation as they were.")
+                    }
+                    Some(None) => format!(
+                        "{panes} as they were. Its conversation could not be read, so it starts \
+                         empty; the agent still has it."
+                    ),
+                    None => format!(
+                        "{panes} as they were. Its conversation was not kept, so it starts \
+                         empty; the agent still has it."
+                    ),
+                }
             }
         };
         if let Some(notes) = notes.in_force() {
@@ -256,7 +282,14 @@ impl Core {
                 Flow::Go
             }
             Input::Call(call) => self.call(call).await,
-            Input::Agent(heard) => self.hear(heard),
+            Input::Agent(heard) => {
+                let ended = matches!(heard, Heard::Event(Event::TurnEnded(_)));
+                let flow = self.hear(heard);
+                if ended {
+                    self.transcribe().await;
+                }
+                flow
+            }
             Input::Follow(report) => {
                 self.followed(report).await;
                 Flow::Go
@@ -283,7 +316,8 @@ impl Core {
     }
 
     /// Closes the agent and gives back the session, whose log is already on disk.
-    pub(crate) async fn close(self) -> Session {
+    pub(crate) async fn close(mut self) -> Session {
+        self.transcribe().await;
         self.talk.close().await;
         self.session
     }
@@ -654,6 +688,27 @@ impl Core {
                 Flow::Go
             }
             Err(error) => self.fault(error),
+        }
+    }
+
+    /// Keeps the conversation beside the session when it differs from what was last kept, and
+    /// says so the first time that fails. It is kept when a turn of the agent ends and when the
+    /// session closes.
+    async fn transcribe(&mut self) {
+        let text = self.screen.transcript().to_string();
+        if matches!(&self.kept, Kept::Text(kept) if *kept == text) {
+            return;
+        }
+        match store::transcribe(&self.session, &text).await {
+            Ok(()) => self.kept = Kept::Text(text),
+            Err(failure) => {
+                if !matches!(self.kept, Kept::Failed) {
+                    self.screen.error(&format!(
+                        "{failure} The conversation will be missing when this session is resumed."
+                    ));
+                }
+                self.kept = Kept::Failed;
+            }
         }
     }
 

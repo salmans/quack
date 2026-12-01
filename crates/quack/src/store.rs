@@ -153,7 +153,7 @@ pub(crate) async fn keep(session: &Session, document: &Document) -> Result<PathB
     Ok(path)
 }
 
-/// What quack keeps beside a session's own files, one small text file each.
+/// What quack keeps beside a session's own files, one text file each.
 #[derive(Clone, Copy, Debug)]
 enum Note {
     /// The model the session's agent last ran with.
@@ -162,6 +162,8 @@ enum Note {
     Status,
     /// Where the owner chose to read code, as `--follow` spells it.
     Follow,
+    /// What the conversation pane showed, as the screen spells it.
+    Conversation,
 }
 
 impl Note {
@@ -170,6 +172,7 @@ impl Note {
             Self::Model => "model",
             Self::Status => "status",
             Self::Follow => "follow",
+            Self::Conversation => "conversation",
         }
     }
 }
@@ -201,6 +204,16 @@ pub(crate) async fn remembered(session: &Session) -> Values {
 /// Records the status line of the session's latest view.
 pub(crate) async fn record(session: &Session, status: &str) -> Result<(), Failure> {
     write(session.dir(), Note::Status, status).await
+}
+
+/// Keeps the text of the session's conversation, in place of what was kept before.
+pub(crate) async fn transcribe(session: &Session, text: &str) -> Result<(), Failure> {
+    write(session.dir(), Note::Conversation, text).await
+}
+
+/// The text of the conversation kept with the session, if one was.
+pub(crate) async fn conversation(session: &Session) -> Option<String> {
+    read(session.dir(), Note::Conversation).await
 }
 
 // Written aside and renamed, so a reader never sees half a note.

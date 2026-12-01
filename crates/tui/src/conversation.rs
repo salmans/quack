@@ -1,8 +1,10 @@
 use std::collections::VecDeque;
+use std::fmt;
 use std::ops::Range;
 
 use host::Remark;
 use ratatui::text::{Line, Span};
+use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, Spacing};
 use crate::markup;
@@ -10,6 +12,7 @@ use crate::style::{ERROR, MORE, NOTICE, REMARK, RULE, Role, TOOL};
 use crate::wrap::{Cell, clip, wrap_styled};
 
 /// What the agent did or quack said: a block of the agent's text, a tool line, a notice, an error.
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) enum Entry {
     Agent(String),
     Tool(String),
@@ -18,12 +21,14 @@ pub(crate) enum Entry {
 }
 
 /// What the owner said to open a turn: a remark, or a command line.
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) enum Opener {
     Remark(Remark),
     Command(String),
 }
 
 /// The owner's remark and everything that followed it until the owner's next one.
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Turn {
     pub(crate) opener: Opener,
     pub(crate) entries: Vec<Entry>,
@@ -62,6 +67,28 @@ pub(crate) struct Conversation {
     pub(crate) scroll: Scroll,
 }
 
+/// A conversation as the caller keeps it between runs: what came before the first turn and the
+/// turns, without the remarks that waited. Its text is what [`Transcript::parse`] reads back.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Transcript {
+    preface: Vec<Entry>,
+    turns: Vec<Turn>,
+}
+
+impl Transcript {
+    /// The transcript its text spells, or none when the text is not one.
+    pub fn parse(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}
+
+impl fmt::Display for Transcript {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = serde_json::to_string(self).map_err(|_| fmt::Error)?;
+        f.write_str(&text)
+    }
+}
+
 /// The conversation as rows, with the rows each turn and its opener take.
 pub(crate) struct Rows {
     pub(crate) lines: Vec<Line<'static>>,
@@ -93,6 +120,22 @@ impl Conversation {
             agent: Agent::Idle,
             scroll: Scroll::Latest,
         }
+    }
+
+    pub(crate) fn transcript(&self) -> Transcript {
+        Transcript {
+            preface: self.preface.clone(),
+            turns: self.turns.clone(),
+        }
+    }
+
+    /// Takes up a conversation kept earlier in place of this one, at its latest row.
+    pub(crate) fn recall(&mut self, transcript: Transcript) {
+        *self = Self {
+            preface: transcript.preface,
+            turns: transcript.turns,
+            ..Self::new()
+        };
     }
 
     #[cfg(test)]
@@ -452,6 +495,35 @@ mod tests {
 
     fn shown(conversation: &Conversation) -> Vec<String> {
         laid(conversation, Spacing::Airy)
+    }
+
+    #[test]
+    fn a_transcript_read_back_from_its_text_shows_the_same_rows() {
+        let mut conversation = Conversation::new();
+        conversation.push(Entry::Notice("The session has started.".into()));
+        conversation.open(Opener::Remark(Remark {
+            text: "Why a newtype?".into(),
+            about: Some(host::Span {
+                path: "src/walk.rs".into(),
+                first: 3,
+                last: 5,
+            }),
+        }));
+        conversation.stream("Because the range ");
+        conversation.stream("is narrower.");
+        conversation.push(Entry::Tool("Read src/walk.rs".into()));
+        conversation.open(Opener::Command("next".into()));
+        conversation.push(Entry::Error("There is no next piece.".into()));
+        conversation.agent = Agent::Idle;
+        conversation.waiting.push_back(remark("And then?"));
+
+        let text = conversation.transcript().to_string();
+        let mut recalled = Conversation::new();
+        recalled.recall(Transcript::parse(&text).unwrap());
+        // A remark that waited was never sent, so it is not kept.
+        conversation.waiting.clear();
+        assert_eq!(shown(&recalled), shown(&conversation));
+        assert!(Transcript::parse("not one").is_none());
     }
 
     fn laid(conversation: &Conversation, spacing: Spacing) -> Vec<String> {

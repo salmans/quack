@@ -47,7 +47,9 @@ quack check [<session id>] [--accept-divergence]
   the agent (`haiku`, `sonnet`, ...).
 - `quack resume` reopens a session and its agent conversation: the one named, or the latest over the current
   directory. A session whose log no longer replays as recorded (the skill or the reviewed files changed) is
-  refused with an explanation; `--accept-divergence` opens it anyway.
+  refused with an explanation; `--accept-divergence` opens it anyway. The conversation pane comes back as
+  it was: quack keeps what it showed in the session's directory. A session from before quack kept it opens
+  with an empty conversation, which the agent still has.
 - `quack check` replays a session against the skill as it is now, without a terminal and without
   starting the agent: the one named, or the latest over the current directory. It says whether the
   session replays as recorded, gives the divergence in the words `resume` would use when it does not,

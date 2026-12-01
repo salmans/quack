@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 host = { path = "../host" }
 ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 syntect.workspace = true
 unicode-width.workspace = true
 

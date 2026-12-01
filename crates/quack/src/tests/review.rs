@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use agent::{Agent, Event, Script};
@@ -398,14 +399,15 @@ async fn quit_ends_the_session() {
     ));
 }
 
-#[tokio::test]
-async fn a_resumed_session_shows_the_same_panes() {
+/// The walked session closed and opened again, after `between` had its directory.
+async fn reopened(between: impl FnOnce(&Path)) -> (Vec<String>, Bench) {
     let mut bench = walked(Editor::Unset).await;
     bench.focus_input().await;
     let before = bench.rows();
     let Bench { core, shelf, .. } = bench;
     let session = core.close().await;
     let id = Failure::id(session.id()).unwrap();
+    between(session.dir());
     drop(session);
 
     let runtime = host::Runtime::new().unwrap();
@@ -425,6 +427,12 @@ async fn a_resumed_session_shows_the_same_panes() {
         (Opening::Resumed, &Notes::default(), Found::Off),
     )
     .await;
+    (before, resumed)
+}
+
+#[tokio::test]
+async fn a_resumed_session_shows_the_same_panes() {
+    let (before, resumed) = reopened(|_| {}).await;
     let after = rows(&resumed.core);
     // The panes sit above the conversation, which takes a quarter of the height.
     let panes = usize::from(super::HEIGHT - 2 - super::HEIGHT / 4);
@@ -434,10 +442,41 @@ async fn a_resumed_session_shows_the_same_panes() {
         "{}",
         after[0]
     );
+}
+
+#[tokio::test]
+async fn a_resumed_session_shows_the_conversation_it_had() {
+    let (_, resumed) = reopened(|_| {}).await;
+    let kept = resumed.core.screen().transcript().to_string();
+    for said in [
+        "Tell the agent below what to review",
+        "Review lib.rs and scale.rs.",
+        "This is the Celsius newtype.",
+        "Should new refuse impossible values?",
+        "is resumed, with its panes and its conversation as they were.",
+    ] {
+        assert!(kept.contains(said), "{said}: {kept}");
+    }
     assert!(
         resumed
-            .text()
-            .contains("is resumed, with its panes as they were.")
+            .said()
+            .contains("and its conversation as they were.")
+    );
+}
+
+#[tokio::test]
+async fn a_session_whose_conversation_was_not_kept_or_cannot_be_read_says_so() {
+    let (_, resumed) =
+        reopened(|dir| std::fs::remove_file(dir.join("conversation")).unwrap()).await;
+    let said = resumed.said();
+    assert!(said.contains("Its conversation was not kept"), "{said}");
+
+    let (_, resumed) =
+        reopened(|dir| std::fs::write(dir.join("conversation"), "not one").unwrap()).await;
+    let said = resumed.said();
+    assert!(
+        said.contains("Its conversation could not be read"),
+        "{said}"
     );
 }
 

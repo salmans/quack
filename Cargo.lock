@@ -2182,6 +2182,8 @@ version = "0.1.0"
 dependencies = [
  "host",
  "ratatui",
+ "serde",
+ "serde_json",
  "syntect",
  "unicode-width",
 ]
