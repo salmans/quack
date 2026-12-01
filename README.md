@@ -203,7 +203,7 @@ line starts with the focused pane's name and lists the keys that work there.
 | `C-x` and a pane's key | jumps to that pane; each title bar shows its key, as `[b] Batch` |
 | click, wheel | focuses the pane, the conversation or the input line under the pointer; the wheel also scrolls it |
 | `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
-| `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, ...), applies it; focus then returns to the input line |
+| `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, ...), applies it; focus stays on the pane, and a verb that drafts a command (`answer`) puts you in the input line |
 | `C-SPC` in code, move, `RET` | marks lines and attaches them to your next remark (`C-x SPC` marks too) |
 | `C-x C-f` in code | opens the line in `$VISUAL` or `$EDITOR` |
 | `C-c` | interrupts the agent's turn |

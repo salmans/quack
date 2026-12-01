@@ -111,7 +111,7 @@ fn ctrl_g_in_the_input_line_detaches_the_lines() {
 }
 
 #[test]
-fn an_applied_verb_gives_focus_back_to_the_input_line() {
+fn an_applied_verb_closes_the_verbs_and_leaves_focus_on_its_pane() {
     let mut screen = noted(80, 24);
     jump(&mut screen, 'b');
     let intents = press(&mut screen, &[key(KeyCode::Enter), key(KeyCode::Enter)]);
@@ -121,8 +121,24 @@ fn an_applied_verb_gives_focus_back_to_the_input_line() {
         verb: "adopt".to_string(),
     };
     assert_eq!(intents, [Intent::Pick(pick)]);
-    assert_eq!(screen.focus, Focus::Input);
+    assert!(matches!(
+        screen.focus,
+        Focus::Items {
+            verbs: Verbs::Closed,
+            ..
+        }
+    ));
+    // The pane takes the next keys: down an item, and its verbs open again.
+    press(&mut screen, &[key(KeyCode::Down), key(KeyCode::Enter)]);
+    assert!(matches!(
+        screen.focus,
+        Focus::Items {
+            verbs: Verbs::Open(0),
+            ..
+        }
+    ));
     typed(&mut screen, "x");
+    assert_eq!(screen.focus, Focus::Input);
     assert_eq!(screen.draft.text, "x");
 }
 

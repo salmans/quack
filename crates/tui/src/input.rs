@@ -276,8 +276,10 @@ impl Screen {
             item: item.id.clone(),
             verb: item.verbs.get(*n)?.clone(),
         };
-        // Whatever the skill makes of the verb, the owner types next.
-        self.home();
+        // The verbs close and the pane keeps focus, for the owner to go on to its next item.
+        if let Focus::Items { verbs, .. } = &mut self.focus {
+            *verbs = Verbs::Closed;
+        }
         Some(Intent::Pick(pick))
     }
 
