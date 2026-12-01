@@ -1,5 +1,5 @@
 //! A selected row that heads others shows its detail capped, so the rows it heads stay in view,
-//! and a header's label keeps its tail before its meter does.
+//! and a header's label comes before its meter: one too long for its row wraps and has none.
 
 use ratatui::crossterm::event::KeyCode;
 
@@ -25,8 +25,8 @@ const SIZES: [(u16, u16); 3] = [(80, 24), (100, 30), (200, 60)];
 fn a_selected_header_keeps_the_rows_it_heads_in_view() {
     for (width, height) in SIZES {
         let shown = render(&capped(width, height));
-        assert!(shown.contains("? should advance skip t"), "{shown}");
-        assert!(shown.contains("• is an empty last sect"), "{shown}");
+        assert!(shown.contains("? should advance skip"), "{shown}");
+        assert!(shown.contains("• is an empty last"), "{shown}");
         assert!(shown.contains("more rows"), "{shown}");
     }
 }
@@ -52,7 +52,7 @@ fn paging_moves_the_capped_detail_and_keeps_the_questions() {
     press(&mut screen, &[ctrl('v')]);
     let paged = render(&screen);
     assert!(paged.contains("2 rows above"), "{paged}");
-    assert!(paged.contains("? should advance skip t"), "{paged}");
+    assert!(paged.contains("? should advance skip"), "{paged}");
     for _ in 0..6 {
         press(&mut screen, &[ctrl('v')]);
     }
@@ -97,9 +97,16 @@ fn a_label_keeps_its_tail_before_the_meter_does() {
 }
 
 #[test]
-fn a_label_too_long_for_its_row_ends_in_an_ellipsis() {
+fn a_label_too_long_for_its_row_wraps_under_itself_and_has_no_meter() {
     let shown = render(&capped(80, 24));
-    assert!(shown.contains("• F2 Coverag… · 1 question"), "{shown}");
+    let rows: Vec<&str> = shown.lines().collect();
+    let at = rows.iter().position(|r| r.contains("• F2")).unwrap();
+    assert!(rows[at].ends_with("│ • F2 Coverage::record"), "{shown}");
+    assert!(
+        rows[at + 1].ends_with("│   overflows on the last"),
+        "{shown}"
+    );
+    assert!(rows[at + 2].ends_with("│   line · 1 question"), "{shown}");
     assert!(!shown.contains("1/1"), "{shown}");
 }
 
@@ -117,5 +124,5 @@ fn a_short_pane_shortens_the_cap_to_keep_two_rows_it_heads_in_view() {
     assert!(rows[at + 2].contains("more rows"), "{shown}");
     assert!(rows[at + 3].contains("adopt   reject"), "{shown}");
     assert!(rows[at + 4].contains("? should advance skip"), "{shown}");
-    assert!(rows[at + 5].contains("• is an empty last"), "{shown}");
+    assert!(rows[at + 5].contains("them?"), "{shown}");
 }

@@ -6,14 +6,14 @@
   46▌                 piece: cursor.piece + 1,     │    that section has no
   47▌                 ..cursor                     │    … 8 more rows
   48▌             });                              │     adopt   reject
-  49▌         }                                    │   ? should advance skip t…
-  50▌         if cursor.section + 1 < self.sections│   • is an empty last sect…
-  51▌             return Some(Cursor {             │ • F2 Coverag… · 1 question
-  52▌                 section: cursor.section + 1, │   ✓ can last be below fir…
-  53▌                 piece: 0,                    │
-  54▌             });                              │
-  55▌         }                                    │
-  56▌         None                                 │
+  49▌         }                                    │   ? should advance skip
+  50▌         if cursor.section + 1 < self.sections│     them?
+  51▌             return Some(Cursor {             │   • is an empty last
+  52▌                 section: cursor.section + 1, │     section an error?
+  53▌                 piece: 0,                    │ • F2 Coverage::record
+  54▌             });                              │   overflows on the last
+  55▌         }                                    │   line · 1 question
+  56▌         None                                 │   ✓ can last be below     ↓
  [c] conversation ──────────────────────────────────────────────────────────────
 
 
@@ -32,13 +32,13 @@
 011102333333333333333333333333222222222222222222222q....qqqqqqqqqqqqq
 011102333333333333333222222222222222222222222222222q....qqqqqqq.qqqqqqqq
 011102333333333222222222222222222222222222222222222qA..ww
-011102333333333333333333333333333333333333333333333qA..qq
-011102333333333333333333333333333333332222222222222qAqqSSSSSSSSSSSSSSSSSSSSSSSS
-011102333333333333333333333333333333333333333333332qA..gg
-011102333333333333333333333333322222222222222222222q
-011102333333333333333222222222222222222222222222222q
-011102333333333222222222222222222222222222222222222q
-011102333333333333222222222222222222222222222222222q
+011102333333333333333333333333333333333333333333333q
+011102333333333333333333333333333333332222222222222qA..qq
+011102333333333333333333333333333333333333333333332q
+011102333333333333333333333333322222222222222222222qAqqSSSSSSSSSSSSSSSSSSS
+011102333333333333333222222222222222222222222222222q...SSSSSSSSSSSSSSSSSSSSS
+011102333333333222222222222222222222222222222222222q...SSSSSSSSSSSSSSSSS
+011102333333333333222222222222222222222222222222222qA..gg......................A
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 
 

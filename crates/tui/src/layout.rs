@@ -44,8 +44,8 @@
 //!   while no pane is. It is never moved or sized by the owner: it stays under the main column, or
 //!   under both columns below 120 columns, at the height above.
 //! - In the main column the panes share the height evenly. In the side column an items pane wants
-//!   as many rows as its items plus the longest wrapped detail and a verb row, so moving the
-//!   selection never resizes it. A prose pane there wants only its title bar, which is the pane
+//!   as many rows as its items' wrapped labels plus the longest wrapped detail and a verb row, so
+//!   moving the selection never resizes it. A prose pane there wants only its title bar, which is the pane
 //!   folded, unless it has focus, when it wants its whole wrapped text; a code pane there wants the
 //!   whole column. When the panes want more than the column holds, each gets at most an even share
 //!   of what the panes wanting less leave, so a long plan scrolls instead of pushing the batch off
@@ -79,11 +79,9 @@
 //! - In items and prose panes the last column of the body is kept for the signs that more rows are
 //!   above or below. A header's meter is its count, with a bar of four before it where the pane's
 //!   text is 36 columns or wider.
-//! - A row's label comes before its header's meter: when both do not fit, the meter drops its bar,
-//!   then drops altogether, and only then is the label clipped, with an ellipsis; a label too long
-//!   for its row is never cut without one. A label whose last part follows a ` · `, as a count
-//!   such as "· 2 questions" does, keeps that part whole when it fits with at least four columns
-//!   of what is before it, and what is before it is clipped instead.
+//! - A row's label comes before its header's meter: when both do not fit in the row, the meter
+//!   drops its bar, then drops altogether. A label too long for its row is never cut: it wraps and
+//!   goes on under itself, in as many rows as it needs, and has no meter.
 //! - The selected item's detail shows beneath it in full, unless the item heads others: then the
 //!   detail takes at most four rows, and fewer in a short pane, so that the item's row, its verb
 //!   row and up to two of the rows it heads fit with it, but never fewer than two. A longer detail
@@ -687,10 +685,11 @@ pub(crate) enum Meter {
 const CAP: usize = 4;
 
 /// The most rows the detail of a selected item that heads `heads` rows takes in an items pane
-/// whose body is `height` rows: [`CAP`], or fewer so that the item's row, its verb row if `verbs`
-/// and up to two of the rows it heads fit with it, but never fewer than two.
-pub(crate) fn cap(height: usize, verbs: bool, heads: usize) -> usize {
-    let under = 1 + usize::from(verbs) + heads.min(2);
+/// whose body is `height` rows: [`CAP`], or fewer so that the item's `own` rows, which are its
+/// label's and its verb row, and up to two of the rows it heads fit with it, but never fewer than
+/// two.
+pub(crate) fn cap(height: usize, own: usize, heads: usize) -> usize {
+    let under = own + heads.min(2);
     height.saturating_sub(under).clamp(2, CAP)
 }
 
@@ -797,8 +796,8 @@ fn want(board: &Board, width: u16, focused: bool, chrome: Chrome) -> u16 {
         .saturating_add(chrome.rows())
 }
 
-/// The rows an items pane wants inside its frame: its items, and the longest wrapped detail, as
-/// capped, with a verb row.
+/// The rows an items pane wants inside its frame: its items' wrapped labels, and the longest
+/// wrapped detail, as capped, with a verb row.
 fn height(items: &Items, width: usize) -> usize {
     let reserve = (0..items.items.len())
         .map(|n| {
@@ -811,7 +810,10 @@ fn height(items: &Items, width: usize) -> usize {
         })
         .max()
         .unwrap_or(0);
-    items.items.len().max(1) + reserve
+    let labels: usize = (0..items.items.len())
+        .map(|n| items.label(n, width).len())
+        .sum();
+    labels.max(1) + reserve
 }
 
 /// Heights for panes wanting `wants` rows out of `room`: what each wants when all fit, and

@@ -1,7 +1,7 @@
 use host::{Body, Item, Pane, Span, Tone};
 
 use crate::layout;
-use crate::wrap::indented;
+use crate::wrap::{indented, wrap};
 
 /// A pane's id as the skill names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,6 +239,14 @@ impl Items {
             .min(self.items.len().saturating_sub(1));
     }
 
+    /// The rows the label of the item at `n` takes in rows `width` wide: wrapped, each row after
+    /// the columns of the item's markers.
+    pub(crate) fn label(&self, n: usize, width: usize) -> Vec<String> {
+        self.items.get(n).map_or_else(Vec::new, |item| {
+            wrap(&item.label, width.saturating_sub(margin(item.depth)))
+        })
+    }
+
     /// Whether the item at `n` heads the items after it.
     pub(crate) fn heads(&self, n: usize) -> bool {
         match (self.items.get(n), self.items.get(n + 1)) {
@@ -257,7 +265,8 @@ impl Items {
             .iter()
             .take_while(|under| under.depth > item.depth)
             .count();
-        let cap = layout::cap(height, !item.verbs.is_empty(), heads);
+        let own = self.label(self.selected, width).len() + usize::from(!item.verbs.is_empty());
+        let cap = layout::cap(height, own, heads);
         (heads > 0 && rows > cap).then_some((rows, cap - 1))
     }
 
@@ -273,7 +282,8 @@ impl Items {
     /// its verbs.
     pub(crate) fn block(&self, width: usize) -> usize {
         self.current().map_or(0, |item| {
-            1 + indented(&item.detail, width, item.depth).len()
+            self.label(self.selected, width).len()
+                + indented(&item.detail, width, item.depth).len()
                 + usize::from(!item.verbs.is_empty())
         })
     }
@@ -314,6 +324,12 @@ impl Prose {
             .saturating_add_signed(delta)
             .min(rows.saturating_sub(height));
     }
+}
+
+/// The columns before an item's label: the selection's marker, two for each level of depth, the
+/// tone's marker and a space.
+pub(crate) fn margin(depth: u8) -> usize {
+    3 + 2 * usize::from(depth)
 }
 
 /// The 0-based row of a 1-based line number.

@@ -151,28 +151,6 @@ pub(crate) fn ellipsis(line: &Line<'_>, width: usize) -> Line<'static> {
     kept
 }
 
-/// A label within `width` columns: whole when it fits; else, when its last part follows a ` · `
-/// and fits with at least [`HEAD`] columns of what is before it, that part kept whole and what is
-/// before it clipped with an ellipsis; else the label clipped with an ellipsis.
-pub(crate) fn label(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    let cut = |text: &str, width: usize| {
-        let kept = clip(&Line::from(text), 0, width.saturating_sub(1)).to_string();
-        format!("{}{MORE}", kept.trim_end_matches(SEPARATORS))
-    };
-    match text.rsplit_once(" · ") {
-        Some((head, tail)) if tail.width() + 3 + HEAD < width => {
-            format!("{} · {tail}", cut(head, width - tail.width() - 3))
-        }
-        _ => cut(text, width),
-    }
-}
-
-/// The fewest columns of a label kept before its last part.
-const HEAD: usize = 4;
-
 /// The part of `line` that starts `skip` columns in and fits in `width` columns, styles kept.
 pub(crate) fn clip(line: &Line<'_>, skip: usize, width: usize) -> Line<'static> {
     let mut column = 0;
@@ -227,15 +205,6 @@ mod tests {
         );
         assert_eq!(shorten("part 1/2 · the newtype", 14), "part 1/2…");
         assert_eq!(shorten("abcdefgh", 4), "abc…");
-    }
-
-    #[test]
-    fn a_label_keeps_its_last_part_and_clips_what_is_before_it() {
-        let text = "1. the Celsius newtype · 2 questions";
-        assert_eq!(label(text, 40), text);
-        assert_eq!(label(text, 26), "1. the Cels… · 2 questions");
-        assert_eq!(label(text, 18), "1. the Celsius ne…");
-        assert_eq!(label("no parts at all", 8), "no part…");
     }
 
     #[test]

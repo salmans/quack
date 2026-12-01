@@ -1,19 +1,19 @@
  long                                                                     ready
  [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch                4
-  43▌     pub fn advance(&self, cursor: Cursor, pie│▸? F1 a finding with a lon…
-  44▌         if cursor.piece + 1 < pieces {       │    The batch keeps every
-  45▌             return Some(Cursor {             │    finding the walk
-  46▌                 piece: cursor.piece + 1,     │    records, each with the
-  47▌                 ..cursor                     │    rule it applies and the
-  48▌             });                              │    design it proposes.
-  49▌         }                                    │    A finding cannot be
-  50▌         if cursor.section + 1 < self.sections│    adopted while one of
-  51▌             return Some(Cursor {             │    its questions is
-  52▌                 section: cursor.section + 1, │    unanswered, and the
-  53▌                 piece: 0,                    │    refusal names the
-  54▌             });                              │    question.
-  55▌         }                                    │    An adopted finding
-  56▌         None                                 │    returns to open when a ↓
+  43▌     pub fn advance(&self, cursor: Cursor, pie│▸? F1 a finding with a long
+  44▌         if cursor.piece + 1 < pieces {       │   detail
+  45▌             return Some(Cursor {             │    The batch keeps every
+  46▌                 piece: cursor.piece + 1,     │    finding the walk
+  47▌                 ..cursor                     │    records, each with the
+  48▌             });                              │    rule it applies and the
+  49▌         }                                    │    design it proposes.
+  50▌         if cursor.section + 1 < self.sections│    A finding cannot be
+  51▌             return Some(Cursor {             │    adopted while one of
+  52▌                 section: cursor.section + 1, │    its questions is
+  53▌                 piece: 0,                    │    unanswered, and the
+  54▌             });                              │    refusal names the
+  55▌         }                                    │    question.
+  56▌         None                                 │    An adopted finding     ↓
  [c] conversation ──────────────────────────────────────────────────────────────
 
 

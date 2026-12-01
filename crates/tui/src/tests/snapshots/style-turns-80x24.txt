@@ -1,17 +1,17 @@
  walk · piece 3 of 9 · Plan::advance              claude-haiku-5-5  ⠋ replying…
  [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch ────────────── 4
-  43▌     pub fn advance(&self, cursor: Cursor, pie│▸? F1 advance skips empty…
-  44▌         if cursor.piece + 1 < pieces {       │    advance moves to the
-  45▌             return Some(Cursor {             │    next section even when
-  46▌                 piece: cursor.piece + 1,     │    it has no pieces.
-  47▌                 ..cursor                     │     adopt   reject
-  48▌             });                              │ ✓ F2 Coverage::record ove…
-  49▌         }                                    │ • F3 name the cast in fra…
-  50▌         if cursor.section + 1 < self.sections│ – F4 rename Kind to Weight
-  51▌             return Some(Cursor {             │ [l] plan ────────── folded
-  52▌                 section: cursor.section + 1, │
-  53▌                 piece: 0,                    │
-  54▌             });                              │
+  43▌     pub fn advance(&self, cursor: Cursor, pie│▸? F1 advance skips empty
+  44▌         if cursor.piece + 1 < pieces {       │   sections
+  45▌             return Some(Cursor {             │    advance moves to the
+  46▌                 piece: cursor.piece + 1,     │    next section even when
+  47▌                 ..cursor                     │    it has no pieces.
+  48▌             });                              │     adopt   reject
+  49▌         }                                    │ ✓ F2 Coverage::record
+  50▌         if cursor.section + 1 < self.sections│   overflows
+  51▌             return Some(Cursor {             │ • F3 name the cast in
+  52▌                 section: cursor.section + 1, │   fraction
+  53▌                 piece: 0,                    │ – F4 rename Kind to Weight
+  54▌             });                              │ [l] plan ────────── folded
   55▌         }                                    │
   56▌         None                                 │
  [c] conversation ──────────────────────────────────────────────────────────────
@@ -25,18 +25,18 @@ The fix is to look past empty sections until one has a piece or none are left.
 
 .SSSSqqq............qqq...........................qqqqqqqqqqqqqqqq..A
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSSS.qqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333333333333333333qAwwSSSSSSSSSSSSSSSSSSSSSSS
-011102333333333333333333333333333333333333332222222q....qqqqqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333332222222222222q....qqqqqqqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333333333333322222q....qqqqqqqqqqqqqqqqq
-011102333333333333333333333333222222222222222222222q....qqqqqqq.qqqqqqqq
-011102333333333333333222222222222222222222222222222qAgg
-011102333333333222222222222222222222222222222222222qAqq
-011102333333333333333333333333333333333333333333333qAqqqqqqqqqqqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333332222222222222q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333333333333333333qAwwSSSSSSSSSSSSSSSSSSSSSS
+011102333333333333333333333333333333333333332222222q...SSSSSSSS
+011102333333333333333333333333333333332222222222222q....qqqqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333333333333322222q....qqqqqqqqqqqqqqqqqqqqqq
+011102333333333333333333333333222222222222222222222q....qqqqqqqqqqqqqqqqq
+011102333333333333333222222222222222222222222222222q....qqqqqqq.qqqqqqqq
+011102333333333222222222222222222222222222222222222qAgg
+011102333333333333333333333333333333333333333333333q
+011102333333333333333333333333333333332222222222222qAqq
 011102333333333333333333333333333333333333333333332q
-011102333333333333333333333333322222222222222222222q
-011102333333333333333222222222222222222222222222222q
+011102333333333333333333333333322222222222222222222qAqqqqqqqqqqqqqqqqqqqqqqqqqq
+011102333333333333333222222222222222222222222222222q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
 011102333333333222222222222222222222222222222222222q
 011102333333333333222222222222222222222222222222222q
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq

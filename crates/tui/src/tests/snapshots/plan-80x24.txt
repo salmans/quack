@@ -8,12 +8,12 @@
   48▌             });                              │      skipped
   49▌         }                                    │       delegate            ↓
   50▌         if cursor.section + 1 < self.sections│ [b] batch ────────────── 4
-  51▌             return Some(Cursor {             │▸? F1 advance skips empty…
-  52▌                 section: cursor.section + 1, │    advance moves to the
-  53▌                 piece: 0,                    │    next section even when
-  54▌             });                              │    it has no pieces.
-  55▌         }                                    │     adopt   reject
-  56▌         None                                 │ ✓ F2 Coverage::record ove…↓
+  51▌             return Some(Cursor {             │▸? F1 advance skips empty
+  52▌                 section: cursor.section + 1, │   sections
+  53▌                 piece: 0,                    │    advance moves to the
+  54▌             });                              │    next section even when
+  55▌         }                                    │    it has no pieces.
+  56▌         None                                 │     adopt   reject        ↓
  [c] conversation ──────────────────────────────────────────────────────────────
 
 

@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Widget};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::Column;
-use crate::board::{Board, Code, Items, News, Prose, Shown, row};
+use crate::board::{self, Board, Code, Items, News, Prose, Shown, row};
 use crate::conversation::{Agent, Scroll, place};
 use crate::draft::PROMPT;
 use crate::focus::{CONVERSATION, Focus, Mark, PANES, Verbs};
@@ -22,7 +22,7 @@ use crate::markup;
 use crate::screen::{Reading, Screen};
 use crate::source::Source;
 use crate::style::{self, Colour, Role};
-use crate::wrap::{self, clip, ellipsis, shorten, wrap, wrap_styled};
+use crate::wrap::{clip, ellipsis, shorten, wrap, wrap_styled};
 
 /// What the opening says to do.
 const OPENING: &str = "Tell the agent below what to look at; its panes open here.";
@@ -545,9 +545,7 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
         let chosen = n == items.selected;
         let leads = items.heads(n);
         let start = rows.len();
-        if n > items.selected && reach == start && item.depth > chosen_depth {
-            reach = start + 1;
-        }
+        let headed = n > items.selected && reach == start && item.depth > chosen_depth;
         while heads.last().is_some_and(|(depth, _)| *depth >= item.depth) {
             heads.pop();
         }
@@ -561,7 +559,11 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
             (false, _) => Pick::No,
         };
         let progress = items.progress(n).filter(|_| leads);
-        rows.push(item_row(item, pick, leads, progress, width));
+        let label = items.label(n, width);
+        rows.extend(item_rows(item, label, pick, leads, progress, width));
+        if headed {
+            reach = rows.len();
+        }
         if chosen {
             let detail = detail(item, width);
             match capped {
@@ -622,17 +624,19 @@ enum Pick {
     No,
 }
 
-/// An item's row: the selection's marker, the indent, the tone's marker and the label; a header
-/// also has a meter of what it heads.
-fn item_row(
+/// An item's rows: the selection's marker, the indent, the tone's marker and the label, which
+/// goes on under itself in the rows after the first; a header whose label takes one row also has
+/// a meter of what it heads.
+fn item_rows(
     item: &Item,
+    label: Vec<String>,
     pick: Pick,
     leads: bool,
     progress: Option<(usize, usize)>,
     width: usize,
-) -> Line<'static> {
+) -> Vec<Line<'static>> {
     let (marker, tone) = style::tone(item.tone);
-    let label = match (item.tone, leads, pick) {
+    let role = match (item.tone, leads, pick) {
         (Tone::Muted, _, Pick::No | Pick::Marked) => Role::Quiet,
         (_, true, _) | (_, _, Pick::Lit | Pick::Marked) => Role::Strong,
         _ => Role::Text,
@@ -645,28 +649,37 @@ fn item_row(
         Pick::Lit | Pick::Marked => style::SELECTED,
         Pick::No => " ",
     };
-    let mut row = Line::from(vec![
-        Span::styled(lead, paint(Role::Accent)),
-        Span::raw("  ".repeat(usize::from(item.depth))),
-        Span::styled(format!("{marker} "), paint(tone)),
-    ]);
-    let before = row.width();
-    let meter = progress.and_then(|(settled, all)| {
-        let (bar, count) = (meter(settled, all, true), meter(settled, all, false));
-        let label = before + item.label.width();
-        match layout::meter(width, label, bar.width(), count.width()) {
-            Meter::Bar => Some(bar),
-            Meter::Count => Some(count),
-            Meter::Off => None,
-        }
-    });
-    let meter_width = meter.as_ref().map_or(0, Line::width);
-    let room = width.saturating_sub(meter_width);
-    let text = wrap::label(&item.label, room.saturating_sub(before));
-    row.spans.push(Span::styled(text, label.style()));
-    let mut row = ellipsis(&row, room);
-    if let Some(meter) = meter {
-        let pad = room.saturating_sub(row.width());
+    let before = board::margin(item.depth);
+    let meter = progress
+        .filter(|_| label.len() == 1)
+        .and_then(|(settled, all)| {
+            let (bar, count) = (meter(settled, all, true), meter(settled, all, false));
+            let label = before + item.label.width();
+            match layout::meter(width, label, bar.width(), count.width()) {
+                Meter::Bar => Some(bar),
+                Meter::Count => Some(count),
+                Meter::Off => None,
+            }
+        });
+    let mut rows: Vec<Line<'static>> = label
+        .into_iter()
+        .enumerate()
+        .map(|(n, text)| {
+            let markers = match n {
+                0 => vec![
+                    Span::styled(lead, paint(Role::Accent)),
+                    Span::raw("  ".repeat(usize::from(item.depth))),
+                    Span::styled(format!("{marker} "), paint(tone)),
+                ],
+                _ => vec![Span::raw(" ".repeat(before))],
+            };
+            let mut row = Line::from(markers);
+            row.spans.push(Span::styled(text, role.style()));
+            clip(&row, 0, width)
+        })
+        .collect();
+    if let (Some(meter), Some(row)) = (meter, rows.first_mut()) {
+        let pad = width.saturating_sub(row.width() + meter.width());
         row.spans.push(Span::raw(" ".repeat(pad)));
         let lit = pick == Pick::Lit;
         row.spans.extend(meter.spans.into_iter().map(|mut span| {
@@ -677,8 +690,11 @@ fn item_row(
         }));
     }
     match pick {
-        Pick::Lit => row.style(Role::Chip.style()),
-        Pick::Marked | Pick::No => row,
+        Pick::Lit => rows
+            .into_iter()
+            .map(|row| row.style(Role::Chip.style()))
+            .collect(),
+        Pick::Marked | Pick::No => rows,
     }
 }
 

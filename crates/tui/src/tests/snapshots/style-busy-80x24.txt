@@ -1,17 +1,17 @@
  walk · piece 3 of 9 · Plan::advance             src/walk.rs:43-58  ⠹ replying…
  [c] conversation ─────────────────────────────────│ [b] batch ────────────── 4
-▌ what does advance do at the end?                 │▸? F1 advance skips empty…
-                                                   │    advance moves to the
-  · 4 earlier tool calls                           │    next section even when
-  · Read src/walk.rs:41-49                         │    it has no pieces.
-  · Read src/walk.rs:51-59                         │     adopt   reject
-  · Read src/walk.rs:61-69                         │ ✓ F2 Coverage::record ove…
-It returns None once the last section has no next  │ • F3 name the cast in fra…
-piece.                                             │ – F4 rename Kind to Weight
-✗ The skill refused the call: there is no finding  │ [l] plan ────────── folded
-  F9.                                              │
-The caller ends the walk                           │
-                                                   │
+▌ what does advance do at the end?                 │▸? F1 advance skips empty
+                                                   │   sections
+  · 4 earlier tool calls                           │    advance moves to the
+  · Read src/walk.rs:41-49                         │    next section even when
+  · Read src/walk.rs:51-59                         │    it has no pieces.
+  · Read src/walk.rs:61-69                         │     adopt   reject
+It returns None once the last section has no next  │ ✓ F2 Coverage::record
+piece.                                             │   overflows
+✗ The skill refused the call: there is no finding  │ • F3 name the cast in
+  F9.                                              │   fraction
+The caller ends the walk                           │ – F4 rename Kind to Weight
+                                                   │ [l] plan ────────── folded
 ▌ and if a section is empty? (waiting for the      │
 ▌ agent's turn to end)                             │
                                                    │
@@ -25,18 +25,18 @@ The caller ends the walk                           │
 
 .SSSSqqq............qqq..........................qqqqqqqqqqqqqqqqq..A
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.qqqqSSSSS.qqqqqqqqqqqqqqqqq
-AASSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS.................qAwwSSSSSSSSSSSSSSSSSSSSSSS
-...................................................q....qqqqqqqqqqqqqqqqqqqq
-qqqqhhhhhhhhhhhhhhhhhhhh...........................q....qqqqqqqqqqqqqqqqqqqqqq
+AASSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS.................qAwwSSSSSSSSSSSSSSSSSSSSSS
+...................................................q...SSSSSSSS
+qqqqhhhhhhhhhhhhhhhhhhhh...........................q....qqqqqqqqqqqqqqqqqqqq
+qqqqqqqqqqqqqqqqqqqqqqqqqq.........................q....qqqqqqqqqqqqqqqqqqqqqq
 qqqqqqqqqqqqqqqqqqqqqqqqqq.........................q....qqqqqqqqqqqqqqqqq
 qqqqqqqqqqqqqqqqqqqqqqqqqq.........................q....qqqqqqq.qqqqqqqq
-qqqqqqqqqqqqqqqqqqqqqqqqqq.........................qAgg
-...........llll..........SSSS......................qAqq
-...................................................qAqqqqqqqqqqqqqqqqqqqqqqqqqq
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
+...........llll..........SSSS......................qAgg
+...................................................q
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..qAqq
 ..bbb..............................................q
-...................................................q
-...................................................q
+...................................................qAqqqqqqqqqqqqqqqqqqqqqqqqqq
+...................................................q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
 qqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh......q
 qqhhhhhhhhhhhhhhhhhhhh.............................q
 ...................................................q

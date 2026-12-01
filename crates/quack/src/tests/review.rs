@@ -636,8 +636,9 @@ async fn a_question_is_answered_from_its_row_in_the_batch_pane() {
     bench.focus("Batch").await;
     bench.keys(&[KeyCode::Down, KeyCode::Down]).await;
     let screen = bench.text();
-    assert!(screen.contains("? 1. the Cels… · 2 questions"), "{screen}");
-    assert!(screen.contains("▸  ? Name the error BelowZer…"), "{screen}");
+    assert!(screen.contains("? 1. the Celsius newtype · 2"), "{screen}");
+    assert!(screen.contains("▸  ? Name the error"), "{screen}");
+    assert!(screen.contains("│     BelowZero?"), "{screen}");
     bench.keys(&[KeyCode::Enter, KeyCode::Enter]).await;
     let rows = bench.rows();
     assert!(
@@ -654,7 +655,7 @@ async fn a_question_is_answered_from_its_row_in_the_batch_pane() {
     bench.line("yes, BelowZero").await;
     let screen = bench.text();
     assert!(screen.contains("▌ /answer 1 2 yes, BelowZero"), "{screen}");
-    assert!(screen.contains("✓ Name the error BelowZer…"), "{screen}");
+    assert!(screen.contains("✓ Name the error"), "{screen}");
     let view = bench.core.session_mut().render().await.unwrap();
     let Some(host::Body::Items(batch)) = view.panes.last().map(|pane| &pane.body) else {
         panic!("the batch pane has items")

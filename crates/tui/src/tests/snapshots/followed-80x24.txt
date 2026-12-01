@@ -1,17 +1,17 @@
  walk · piece 3 of 9 · Plan::advance             src/walk.rs:43-58  ⠋ replying…
  [c] conversation ─────────────────────────────────│ [b] batch ────────────── 4
-▌ why does advance return None here?               │▸? F1 advance skips empty…
-▌ [src/walk.rs:52-57]                              │    advance moves to the
-                                                   │    next section even when
-  · Read src/walk.rs:43-58                         │    it has no pieces.
-Because the plan is exhausted: the last section has│     adopt   reject
-no next piece, so the caller ends the              │ ✓ F2 Coverage::record ove…
-                                                   │ • F3 name the cast in fra…
+▌ why does advance return None here?               │▸? F1 advance skips empty
+▌ [src/walk.rs:52-57]                              │   sections
+                                                   │    advance moves to the
+  · Read src/walk.rs:43-58                         │    next section even when
+Because the plan is exhausted: the last section has│    it has no pieces.
+no next piece, so the caller ends the              │     adopt   reject
+                                                   │ ✓ F2 Coverage::record
+                                                   │   overflows
+                                                   │ • F3 name the cast in
+                                                   │   fraction
                                                    │ – F4 rename Kind to Weight
                                                    │ [l] plan ────────── folded
-                                                   │
-                                                   │
-                                                   │
                                                    │
                                                    │
                                                    │
