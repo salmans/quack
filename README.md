@@ -199,6 +199,7 @@ line starts with the focused pane's name and lists the keys that work there.
 | `/begin` `RET` | accepts the proposed plan; `/` then `Tab` completes the commands (`/batch` writes the batch) |
 | `Tab`, `S-Tab`, `C-x o` | moves between the panes, the conversation and the input line |
 | `C-x` and a pane's key | jumps to that pane; each title bar shows its key, as `[b] Batch` |
+| click, wheel | focuses the pane, the conversation or the input line under the pointer; the wheel also scrolls it |
 | `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
 | `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, ...), applies it; focus then returns to the input line |
 | `C-SPC` in code, move, `RET` | marks lines and attaches them to your next remark (`C-x SPC` marks too) |

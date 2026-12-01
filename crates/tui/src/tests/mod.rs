@@ -5,4 +5,5 @@ mod fixture;
 mod homing;
 mod keys;
 mod looks;
+mod pointing;
 mod scrolling;

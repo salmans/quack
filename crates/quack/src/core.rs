@@ -5,7 +5,7 @@ use std::process::ExitStatus;
 
 use agent::{Builtin, Event, Handler, Outcome, ToolName};
 use host::{Action, Body, Document, Effect, Error, Failure, Manifest, Remark, Session, Span, View};
-use ratatui::crossterm::event::KeyEvent;
+use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use tokio::sync::{mpsc, oneshot};
 use tui::{Intent, Look, Reading, Screen};
 
@@ -28,6 +28,7 @@ const RECOVERED: &str = "The skill stopped on an internal error and was restarte
 #[derive(Debug)]
 pub(crate) enum Input {
     Key(KeyEvent),
+    Mouse(MouseEvent),
     /// Text pasted into the terminal, whole.
     Paste(String),
     Resize(u16, u16),
@@ -242,6 +243,10 @@ impl Core {
                 Some(intent) => self.intend(intent).await,
                 None => Flow::Go,
             },
+            Input::Mouse(mouse) => {
+                self.screen.mouse(mouse);
+                Flow::Go
+            }
             Input::Paste(text) => {
                 self.screen.paste(&text);
                 Flow::Go

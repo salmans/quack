@@ -3,7 +3,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream};
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    EventStream,
+};
 use crossterm::execute;
 use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, enable_raw_mode};
 use futures_util::StreamExt;
@@ -71,6 +74,7 @@ async fn drive(
         let input = tokio::select! {
             key = keys.next() => match key {
                 Some(Ok(Event::Key(key))) => Input::Key(key),
+                Some(Ok(Event::Mouse(mouse))) => Input::Mouse(mouse),
                 Some(Ok(Event::Paste(text))) => Input::Paste(text),
                 Some(Ok(Event::Resize(width, height))) => Input::Resize(width, height),
                 Some(Ok(_)) => {
@@ -135,14 +139,15 @@ impl Drop for Lent<'_> {
     }
 }
 
-/// The one place the terminal's modes are set: raw input, a fresh alternate screen, and pasted
-/// text marked as a paste, with a terminal whose first draw paints every cell.
+/// The one place the terminal's modes are set: raw input, a fresh alternate screen, pasted text
+/// marked as a paste, and the mouse reported, with a terminal whose first draw paints every cell.
 fn enter() -> io::Result<DefaultTerminal> {
     enable_raw_mode()?;
     execute!(
         io::stdout(),
         EnterAlternateScreen,
         EnableBracketedPaste,
+        EnableMouseCapture,
         Clear(ClearType::All)
     )?;
     Terminal::new(CrosstermBackend::new(io::stdout()))
@@ -151,6 +156,6 @@ fn enter() -> io::Result<DefaultTerminal> {
 /// Gives the terminal back the modes it had before [`enter`].
 fn leave() {
     // A terminal that is gone cannot be given its modes back; there is nothing more to do.
-    let _gone = execute!(io::stdout(), DisableBracketedPaste);
+    let _gone = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
 }

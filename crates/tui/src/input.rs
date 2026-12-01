@@ -1,5 +1,6 @@
 use host::{Pick, Remark, Span};
-use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::Position;
 
 use crate::arrangement::{Arrangement, Change};
 use crate::board::{Board, Code, Items, row};
@@ -7,7 +8,7 @@ use crate::conversation::{Opener, Way};
 use crate::draft::Direction;
 use crate::focus::{Focus, Mark, Verbs};
 use crate::keymap::{self, Found, Op, Pending};
-use crate::layout::{self, Stop};
+use crate::layout::{self, Placement, Stop};
 use crate::rearrange::Toward;
 use crate::screen::Screen;
 use crate::wrap::wrap;
@@ -65,6 +66,50 @@ impl Screen {
         match intent {
             None if self.arrangement != before => Some(Intent::Arranged(self.arrangement.clone())),
             intent => intent,
+        }
+    }
+
+    /// Applies the mouse to the screen: a left press focuses the place under it, and the wheel
+    /// focuses that place and scrolls it.
+    pub fn mouse(&mut self, mouse: MouseEvent) {
+        let scroll = match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => None,
+            MouseEventKind::ScrollUp => Some(Op::Up),
+            MouseEventKind::ScrollDown => Some(Op::Down),
+            _ => return,
+        };
+        let Placement::Fits(areas) = layout::place(self.area, self) else {
+            return;
+        };
+        let Some(stop) = areas.stop(Position::new(mouse.column, mouse.row)) else {
+            return;
+        };
+        // Focusing the place that has focus would close its mark or its verbs.
+        if self.focus.stop(&self.panes) != stop || matches!(self.focus, Focus::List { .. }) {
+            self.close();
+            self.reach(stop);
+        }
+        if let Some(op) = scroll {
+            self.wheel(op);
+        }
+        self.reveal();
+    }
+
+    /// One notch of the wheel in the focused place: code and text scroll by [`WHEEL`] rows, the
+    /// cursor going with the code, and the selection of an items pane moves by one item.
+    fn wheel(&mut self, op: Op) {
+        let rows = distance(op, 0) * WHEEL;
+        match self.focus {
+            Focus::Code { .. } => self.with_code(self.focused(), |code, lines, height| {
+                code.page(rows, lines, height);
+            }),
+            Focus::Items { .. } => self.scroll(op),
+            Focus::Prose { .. } | Focus::Conversation => {
+                for _ in 0..WHEEL {
+                    self.scroll(op);
+                }
+            }
+            Focus::Input | Focus::List { .. } => {}
         }
     }
 
@@ -399,6 +444,9 @@ impl Screen {
         }
     }
 }
+
+/// The rows one notch of the wheel scrolls.
+const WHEEL: isize = 3;
 
 /// How far a vertical op moves in a pane `height` rows tall: a page keeps two rows in view.
 fn distance(op: Op, height: usize) -> isize {

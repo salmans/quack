@@ -92,7 +92,7 @@
 //!   fewer than they are, at least one, and the pane keeps the selected item and as many of the
 //!   rows it heads as fit in view.
 
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::{Column, Said, Share, Visibility, Width, Zoom};
@@ -140,6 +140,24 @@ pub(crate) struct Areas {
     pub(crate) side: Rect,
     pub(crate) input: Rect,
     pub(crate) hint: Rect,
+}
+
+impl Areas {
+    /// The place drawn at a cell, frame included; none under the pane list or where no place is.
+    pub(crate) fn stop(&self, at: Position) -> Option<Stop> {
+        if self.list.is_some_and(|list| list.contains(at)) {
+            return None;
+        }
+        let pane = self.panes.iter().find(|(_, area)| area.contains(at));
+        match pane {
+            Some((n, _)) => Some(Stop::Pane(*n)),
+            None if self.conversation.is_some_and(|area| area.contains(at)) => {
+                Some(Stop::Conversation)
+            }
+            None if self.input.contains(at) => Some(Stop::Input),
+            None => None,
+        }
+    }
 }
 
 /// The row naming the panes that are not drawn, the word it starts with, and those panes.

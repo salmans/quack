@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use host::{Body, Command, Item, Manifest, Pane, Span, Tone, View};
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, Event};
+use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
+use ratatui::crossterm::execute;
 use tui::{Colour, Intent, Look, Screen, Theme, draw};
 
 const PATH: &str = "crates/tui/src/input.rs";
@@ -369,6 +370,7 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
                         return Ok(());
                     }
                 }
+                Event::Mouse(mouse) => screen.mouse(mouse),
                 Event::Resize(width, height) => screen.resize(width, height),
                 _ => {}
             }
@@ -388,7 +390,10 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
+    execute!(io::stdout(), EnableMouseCapture)?;
     let result = run(&mut terminal);
+    // A terminal that is gone cannot be given its modes back.
+    let _gone = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }
