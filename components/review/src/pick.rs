@@ -23,7 +23,13 @@ pub(crate) trait Listing {
     type Verb: Verb;
 
     fn subjects(inner: &impl Inner) -> Vec<Self::Subject>;
+    /// Every subject a pick may name: the ones on screen, unless the pane shows fewer than it
+    /// once did, when picks recorded against the fuller pane must still replay.
+    fn reachable(inner: &impl Inner) -> Vec<Self::Subject> {
+        Self::subjects(inner)
+    }
     fn id(subject: &Self::Subject) -> String;
+
     fn label(subject: &Self::Subject) -> String;
     fn detail(subject: &Self::Subject) -> Vec<String>;
     fn tone(subject: &Self::Subject) -> Tone;
@@ -78,7 +84,7 @@ fn choose<L: Listing>(
     inner: &impl Inner,
     pick: Pick,
 ) -> Result<Vec<Effect>, Refusal> {
-    let Some(subject) = L::subjects(inner)
+    let Some(subject) = L::reachable(inner)
         .into_iter()
         .find(|subject| L::id(subject) == pick.item)
     else {
@@ -472,6 +478,25 @@ impl Listing for Opinions {
     const TITLE: &'static str = "Feedback";
     type Subject = Line;
     type Verb = Handling;
+
+    // Every read, newest first, so a pick of an earlier read's observation still applies.
+    fn reachable(inner: &impl Inner) -> Vec<Line> {
+        let noted = Noted::every(inner);
+        let mut rows = Vec::new();
+        for account in inner.accounts().into_iter().rev() {
+            let Some(read) = account.read else { continue };
+            let span = account.piece.span.clone();
+            rows.push(Line::Read(account.piece, read));
+            rows.extend(
+                noted
+                    .iter()
+                    .filter(|n| n.piece().span == span)
+                    .cloned()
+                    .map(Line::Observation),
+            );
+        }
+        rows
+    }
 
     // Only the read of the piece on screen; earlier reads stay reachable by number in a command.
     fn subjects(inner: &impl Inner) -> Vec<Line> {
@@ -1224,6 +1249,17 @@ mod tests {
             .read("Fine.", &[(2, 3, Kind::Concern, "It ignores errors.")])
             .titled(10, 12, "the end");
         assert!(items(pane::<Opinions>(&fake)).is_empty());
+    }
+
+    #[test]
+    fn a_pick_of_an_earlier_reads_observation_applies_though_the_pane_no_longer_lists_it() {
+        let fake = opinions();
+        assert!(
+            !feedback_rows(&fake).iter().any(|row| row.0 == "2"),
+            "the fold's read is off the pane"
+        );
+        pick(&mut Review::default(), &fake, "feedback", "2", "batch").unwrap();
+        assert_eq!(fake.observation(2).state, State::Confirmed);
     }
 
     #[test]
