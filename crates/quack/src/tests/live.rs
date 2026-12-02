@@ -207,7 +207,7 @@ async fn haiku(repo: &Path, calls: &Calls) -> Bench {
         (inbox, inputs),
         agent,
         Editor::Unset,
-        (Opening::New, &Notes::default(), Found::Off),
+        (Opening::New(None), &Notes::default(), Found::Off),
     )
     .await
 }

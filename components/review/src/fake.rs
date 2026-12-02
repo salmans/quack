@@ -821,6 +821,11 @@ impl Sketch {
         self
     }
 
+    pub(crate) fn site(mut self, path: &str, first: u32, last: u32) -> Self {
+        self.0.site = span(path, first, last);
+        self
+    }
+
     fn draft(mut self, draft: Draft) -> Self {
         self.0.name = draft.name.trim().into();
         self.0.site = draft.site;

@@ -85,9 +85,10 @@ impl Parting {
 }
 
 /// How the session came to the screen.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) enum Opening {
-    New,
+    /// A new session, with the command the owner gave on the command line, if any.
+    New(Option<String>),
     Resumed,
 }
 
@@ -215,14 +216,19 @@ impl Core {
     }
 
     /// Greets the owner, naming the notes in force and saying what was found of the editor, and
-    /// shows the session's view, which a follower is sent to, in the arrangement kept.
+    /// shows the session's view, which a follower is sent to, in the arrangement kept, after
+    /// giving the skill the command the owner gave at launch.
     pub(crate) async fn open(&mut self, opening: Opening, notes: &Notes, found: Found) -> Flow {
         let id = self.session.id();
+        let mut launched = None;
         let mut greeting = match opening {
-            Opening::New => format!(
-                "Session {id} has started. Tell the agent below what to review; Tab moves \
-                 between panes and C-x C-c quits."
-            ),
+            Opening::New(command) => {
+                launched = command;
+                format!(
+                    "Session {id} has started. Tell the agent below what to review; Tab moves \
+                     between panes and C-x C-c quits."
+                )
+            }
             Opening::Resumed => {
                 let kept = store::conversation(&self.session).await;
                 let panes = format!("Session {id} is resumed, with its panes");
@@ -260,6 +266,12 @@ impl Core {
         match self.place.read().await {
             Ok(arrangement) => self.screen.arrange(arrangement),
             Err(notice) => self.screen.notice(&notice),
+        }
+        if let Some(line) = launched {
+            match self.act(Action::Command(line)).await {
+                Flow::Go => {}
+                flow => return flow,
+            }
         }
         self.refresh().await
     }

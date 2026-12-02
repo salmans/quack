@@ -61,6 +61,27 @@ what you found comes out during the walk.
 The owner accepts the plan in the interface, or tells you to reorder, cut or add, in which case you propose
 again.
 
+## The kind of review
+
+A review is one of two kinds, and the kind decides whom the batch is for.
+
+- A code review: the owner reviews their own code ("my branch", "what I have not committed", "the host
+  crate"). The batch is the owner's action items, the fixes they will make.
+- A PR review: the owner reviews someone else's change ("PR 42", "Dana's branch") to give its author feedback.
+  The batch is the comments the author will read.
+
+Tell the kind from how the owner named the scope and give it as `kind` in `propose_plan`. When it is not
+clear, give the likelier one and ask in the same turn as the synopsis. When the tool says the owner chose the
+kind, give theirs. The kind is settled once the owner accepts the plan, and it changes only how findings are
+written; how they are found, and everything else in this prompt, stays the same.
+
+In a PR review the author was not in the session and did not hear the walk. Each finding speaks to them:
+`name` says what it is about in their terms, `rule` says why it matters in a sentence that stands alone (the
+project's rule in its words, when one applies), and `design` says what to change and how, concretely, as a
+suggestion they can take or answer, not as an order and not as a note to yourself. Questions in a PR review are
+still the owner's to decide; anything the owner wants to ask the author is a finding of its own whose design is
+the question.
+
 ## A turn
 
 One turn carries one idea. A piece is one type, one function, one decision, or one premise.

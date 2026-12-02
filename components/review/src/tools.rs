@@ -14,6 +14,7 @@ use crate::bindings::quack::walk::walker::{
 };
 use crate::bindings::quack::workspace::files::Span;
 use crate::inner::Inner;
+use crate::kind;
 use crate::refusal::Refusal;
 use crate::review::News;
 use crate::text::{Closing, Ordinal, Reference, Text};
@@ -33,11 +34,17 @@ pub(crate) trait Tool: DeserializeOwned + JsonSchema {
 pub(crate) struct Reply {
     pub(crate) text: String,
     pub(crate) news: Option<News>,
+    /// The kind of review the agent proposed, which the review weighs against the owner's word.
+    pub(crate) kind: Option<kind::Kind>,
 }
 
 impl From<String> for Reply {
     fn from(text: String) -> Self {
-        Self { text, news: None }
+        Self {
+            text,
+            news: None,
+            kind: None,
+        }
     }
 }
 
@@ -189,6 +196,12 @@ struct ProposePlan {
     /// Leave it empty only when the walk visits everything in scope.
     #[serde(default)]
     left_out: Vec<LeftOut>,
+    /// The kind of review: "code" when the owner reviews their own code and the batch is what
+    /// they will fix, "pr" when they review someone else's change and the batch is feedback for
+    /// its author. Tell it from how the owner named the scope; when the owner chose the kind,
+    /// give theirs.
+    #[serde(default)]
+    kind: Option<kind::Kind>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -257,6 +270,7 @@ impl Tool for ProposePlan {
     const NAME: &'static str = "propose_plan";
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
+        let kind = self.kind;
         let plan = inner.propose(self.into()).await?;
         let mut text = format!(
             "The plan of {} awaits the owner's acceptance:",
@@ -288,7 +302,11 @@ impl Tool for ProposePlan {
              or two, and stop. List no files: the plan and the synopsis stay on screen in their \
              own boxes.",
         );
-        Ok(text.into())
+        Ok(Reply {
+            text,
+            news: None,
+            kind,
+        })
     }
 }
 
@@ -500,6 +518,7 @@ impl Tool for NextSection {
                 Ok(Reply {
                     text,
                     news: Some(News::Finished),
+                    kind: None,
                 })
             }
         }
@@ -1535,6 +1554,7 @@ mod tests {
                        finished."
                     .into(),
                 news: Some(News::Finished),
+                kind: None,
             })
         );
     }

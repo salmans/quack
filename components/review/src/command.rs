@@ -2,6 +2,7 @@ use crate::bindings::exports::quack::skill::session::{self, Effect};
 use crate::bindings::quack::batch::findings;
 use crate::bindings::quack::feedback::reads;
 use crate::inner::Inner;
+use crate::kind::Kind;
 use crate::pick::{self, Entry, FindingVerb, Findings, Handling, Line, Opinions, Treatment};
 use crate::refusal::{Among, Refusal, Unplaced};
 use crate::review::{Review, Target};
@@ -12,6 +13,7 @@ use crate::view;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Begin,
+    Kind(Kind),
     Delegate(Target),
     /// A verb of the batch box, done to a finding named in the command.
     Verb(FindingVerb, Reference),
@@ -49,7 +51,7 @@ pub(crate) struct Spec {
     parse: fn(&mut Words<'_>) -> Option<Command>,
 }
 
-static SPECS: [Spec; 9] = [
+static SPECS: [Spec; 10] = [
     Spec {
         name: "begin",
         args: "",
@@ -128,6 +130,14 @@ static SPECS: [Spec; 9] = [
         about: "Returns a dismissed observation in the feedback box, by its number, to standing.",
         parse: |words| Some(Command::Treat(Treatment::Restore, words.number()?)),
     },
+    Spec {
+        name: "kind",
+        args: "<code | pr>",
+        about: "Says what kind of review this is before the walk starts: code, when you review \
+                your own code and the batch is what you will fix, or pr, when you review someone \
+                else's change and the batch is feedback for its author.",
+        parse: |words| Some(Command::Kind(Kind::find(words.word()?)?)),
+    },
 ];
 
 // A command is known by its name.
@@ -182,6 +192,7 @@ impl Command {
     ) -> Result<Vec<Effect>, Refusal> {
         match self {
             Self::Begin => review.begin(inner),
+            Self::Kind(kind) => review.choose(inner, kind),
             Self::Delegate(target) => review.delegate(inner, target),
             Self::Verb(verb, finding) => {
                 let entry = Entry::Finding(finding.resolve(inner)?);
@@ -194,7 +205,7 @@ impl Command {
                 let (asked, answer) = place(inner, scope, answer)?;
                 review.answer(inner, asked, answer)
             }
-            Self::Batch => Ok(vec![Effect::Keep(view::document(inner))]),
+            Self::Batch => Ok(vec![Effect::Keep(view::document(inner, review.kind()))]),
             Self::Treat(treatment, number) => {
                 let noted = Noted::find(inner, number)?;
                 let line = Line::Observation(noted.clone());
@@ -535,7 +546,7 @@ mod tests {
             parse("  "),
             Err(
                 "Type a command. The commands are begin, delegate, adopt, reopen, aside, answer, \
-                 batch, dismiss, restore."
+                 batch, dismiss, restore, kind."
                     .into()
             )
         );
@@ -579,7 +590,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "begin", "delegate", "adopt", "reopen", "aside", "answer", "batch", "dismiss",
-                "restore"
+                "restore", "kind"
             ]
         );
         assert_eq!(

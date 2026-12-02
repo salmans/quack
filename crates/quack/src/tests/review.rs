@@ -663,3 +663,29 @@ async fn a_question_is_answered_from_its_row_in_the_batch_pane() {
     assert_eq!(batch[0].label, "1. the Celsius newtype · 1 question");
     assert_eq!(batch[2].detail, ["Answer: yes, BelowZero"]);
 }
+
+#[tokio::test]
+async fn a_kind_given_at_launch_reaches_the_skill_before_anything_else() {
+    let shelf = Shelf::new();
+    let session = shelf.create(&fixture()).await;
+    let bench = Bench::over(
+        session,
+        shelf,
+        mpsc::unbounded_channel(),
+        Agent::scripted(Script::new()),
+        Editor::Unset,
+        (
+            Opening::New(Some("kind pr".into())),
+            &Notes::default(),
+            Found::Off,
+        ),
+    )
+    .await;
+    let screen = bench.rows().join(" ");
+    let screen = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(screen.contains("planning · a PR review"), "{screen}");
+    assert!(
+        screen.contains("This is a PR review: the batch is feedback for the change's author."),
+        "{screen}"
+    );
+}

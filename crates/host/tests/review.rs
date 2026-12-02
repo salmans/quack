@@ -176,7 +176,7 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
         commands,
         [
             "begin", "delegate", "adopt", "reopen", "aside", "answer", "batch", "dismiss",
-            "restore"
+            "restore", "kind"
         ]
     );
     assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);

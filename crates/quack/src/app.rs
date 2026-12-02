@@ -52,7 +52,8 @@ pub(crate) async fn run(args: impl IntoIterator<Item = String>) -> Result<Partin
             let component = Component::locate(review.skill).map_err(Failure::Component)?;
             let store = Store::locate()?;
             let session = store.create(&runtime()?, &component, &review.dir).await?;
-            start(session, standing, Opening::New).await
+            let launched = review.kind.map(|kind| format!("kind {kind}"));
+            start(session, standing, Opening::New(launched)).await
         }
         Invocation::Resume(resume) => {
             let standing = standing(resume.flags).await?;
@@ -119,7 +120,7 @@ async fn start(
         .await
         .map_err(|e| Failure::Agent(id, e))?;
     let conversation = match opening {
-        Opening::New => agent::Session::New(id),
+        Opening::New(_) => agent::Session::New(id),
         Opening::Resumed => agent::Session::Resume(id),
     };
     let launch = terms.launch(&repo, conversation, settings.model.value.clone(), &notes);

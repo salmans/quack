@@ -4,6 +4,7 @@ mod command;
 mod fake;
 mod glue;
 mod inner;
+mod kind;
 mod pick;
 mod refusal;
 mod review;

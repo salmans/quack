@@ -34,7 +34,7 @@ does), the conversation streams in the terminal, and the plan and the batch of f
 Nothing in the reviewed tree changes.
 
 ```
-quack [review] [--skill <component>] [<setting flags>] [<directory>]
+quack [review] [--skill <component>] [--kind <code|pr>] [<setting flags>] [<directory>]
 quack resume [<session id>] [<setting flags>] [--accept-divergence]
 quack list
 quack notes [--global]
@@ -45,6 +45,11 @@ quack check [<session id>] [--accept-divergence]
 - `quack` starts a new session over the directory, the current one by default. The setting flags are
   `--model`, `--follow`, `--theme` and `--highlight` (see [Settings](#settings)); `--model` is passed to
   the agent (`haiku`, `sonnet`, ...).
+- A review is one of two kinds. A code review is of your own code, and its batch is your action items. A PR
+  review is of someone else's change, and its batch is feedback for its author: the agent writes each finding
+  to them, and `/batch` writes `batch.md` as comments grouped by file and line, with what you set aside kept
+  apart. The agent proposes the kind with the plan from how you name the scope; `--kind code` or `--kind pr`
+  says it at launch, and `/kind` changes it until you `/begin`. Either way your word stands over the agent's.
 - `quack resume` reopens a session and its agent conversation: the one named, or the latest over the current
   directory. A session whose log no longer replays as recorded (the skill or the reviewed files changed) is
   refused with an explanation; `--accept-divergence` opens it anyway. The conversation pane comes back as

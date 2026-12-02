@@ -6,6 +6,7 @@ use crate::bindings::quack::walk::walker::{
 };
 use crate::bindings::quack::workspace::files::Span;
 use crate::inner::{Inner, Walk};
+use crate::kind::{Choice, Kind as ReviewKind};
 use crate::pick::{self, Findings, Listing, Opinions, Parts};
 use crate::text::{Closing, Ordinal};
 
@@ -192,13 +193,20 @@ pub(crate) fn whereabouts(spot: &Spot, findings: &[Finding]) -> String {
 
 /// The status line: the stage or the walk's counts, the batch's counts, then what may be clipped
 /// on a narrow terminal: the current part's title and file, which the panes also show.
-pub(crate) fn status(spot: &Spot, findings: &[Finding]) -> String {
+pub(crate) fn status(spot: &Spot, findings: &[Finding], kind: Choice) -> String {
     let tally = Tally::of(findings).brief();
+    // The kind can change only while planning, so only planning shows it.
+    let planning = match kind.said() {
+        Some(kind) => format!("planning · {}", kind.a()),
+        None => "planning".into(),
+    };
     match (&spot.position.stage, &spot.plan, spot.current()) {
-        (Stage::Planning, None, _) => format!("planning · {tally} · waiting for the agent's plan"),
+        (Stage::Planning, None, _) => {
+            format!("{planning} · {tally} · waiting for the agent's plan")
+        }
         (Stage::Planning, Some(plan), _) => {
             format!(
-                "planning · {tally} · a plan of {} awaits the owner",
+                "{planning} · {tally} · a plan of {} awaits the owner",
                 size(plan)
             )
         }
@@ -229,9 +237,9 @@ pub(crate) fn status(spot: &Spot, findings: &[Finding]) -> String {
     }
 }
 
-pub(crate) fn render(inner: &impl Inner) -> View {
+pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
     let spot = Spot::read(inner);
-    let status = status(&spot, &inner.all());
+    let status = status(&spot, &inner.all(), kind);
     let Some(plan) = &spot.plan else {
         let waiting = Pane {
             id: Parts::PANE.into(),
@@ -288,20 +296,37 @@ fn feedback(inner: &impl Inner) -> Pane {
 }
 
 /// The batch as a Markdown document for someone who was not in the session: where the review
-/// stands, the big picture, what it covered and left out, and every finding.
-pub(crate) fn document(inner: &impl Inner) -> Document {
+/// stands, the big picture, what it covered and left out, and every finding, written for whom
+/// the kind of review says the batch is for.
+pub(crate) fn document(inner: &impl Inner, kind: Choice) -> Document {
     let spot = Spot::read(inner);
     let findings = inner.all();
     let mut text = format!("WHERE WE ARE: {}\n", whereabouts(&spot, &findings));
+    if let Some(kind) = kind.said() {
+        text.push_str(&format!("\nThis is {}: {}.\n", kind.a(), kind.batch()));
+    }
     if let Some(plan) = &spot.plan {
         text.push_str(&format!("\n# Synopsis\n\n{}\n", plan.synopsis));
     }
     text.push_str(&coverage(&spot));
-    text.push_str("\n# Review batch\n");
+    match kind.kind() {
+        ReviewKind::Code => text.push_str(&items(&findings)),
+        ReviewKind::Pr => text.push_str(&comments(&findings)),
+    }
+    text.push_str(&untaken(&inner.accounts()));
+    Document {
+        name: "batch.md".into(),
+        text,
+    }
+}
+
+/// Every finding in the order it was recorded, as the owner's action items.
+fn items(findings: &[Finding]) -> String {
+    let mut text = "\n# Review batch\n".to_owned();
     if findings.is_empty() {
         text.push_str("\nThe batch is empty.\n");
     }
-    for finding in &findings {
+    for finding in findings {
         text.push_str(&format!("\n## {}. {}\n\n", finding.number, finding.name));
         text.push_str(&format!("- Status: {}\n", standing(&finding.status)));
         for line in question_lines(finding)
@@ -311,11 +336,62 @@ pub(crate) fn document(inner: &impl Inner) -> Document {
             text.push_str(&format!("- {line}\n"));
         }
     }
-    text.push_str(&untaken(&inner.accounts()));
-    Document {
-        name: "batch.md".into(),
-        text,
+    text
+}
+
+/// The findings not set aside as comments for the change's author, by file and then by line,
+/// each headed by the lines it is about; the set-aside ones follow by name, kept for the owner.
+fn comments(findings: &[Finding]) -> String {
+    let mut text = "\n# Comments for the author\n".to_owned();
+    let mut kept: Vec<&Finding> = findings
+        .iter()
+        .filter(|finding| !matches!(finding.status, Status::SetAside(_)))
+        .collect();
+    let aside: Vec<(&Finding, &String)> = findings
+        .iter()
+        .filter_map(|finding| match &finding.status {
+            Status::SetAside(reason) => Some((finding, reason)),
+            Status::Open | Status::Adopted => None,
+        })
+        .collect();
+    kept.sort_by(|a, b| {
+        (&a.site.path, a.site.first, a.number).cmp(&(&b.site.path, b.site.first, b.number))
+    });
+    if kept.is_empty() {
+        text.push_str("\nThere is no comment for the author.\n");
     }
+    let mut file = None;
+    for finding in kept {
+        let site = &finding.site;
+        if file != Some(&site.path) {
+            text.push_str(&format!("\n## {}\n", site.path));
+            file = Some(&site.path);
+        }
+        text.push_str(&format!(
+            "\n### Lines {}-{}: {}\n\n",
+            site.first, site.last, finding.name
+        ));
+        text.push_str(&format!("- Status: {}\n", standing(&finding.status)));
+        for line in question_lines(finding)
+            .into_iter()
+            .chain(grounds(finding).into_iter().skip(1))
+        {
+            text.push_str(&format!("- {line}\n"));
+        }
+    }
+    if !aside.is_empty() {
+        text.push_str("\n## Set aside\n\n");
+    }
+    for (finding, reason) in aside {
+        text.push_str(&format!(
+            "- {}. {}, {}: {}\n",
+            finding.number,
+            finding.name,
+            place(&finding.site),
+            Closing(reason)
+        ));
+    }
+    text
 }
 
 /// The parts with what became of each file, and what the plan left out.
@@ -755,7 +831,7 @@ mod tests {
     use crate::inner::{Batch, Reads, Walk};
 
     fn status_of(fake: &Fake) -> String {
-        render(fake).status
+        render(fake, Choice::Unsaid).status
     }
 
     fn ids(view: &View) -> Vec<&str> {
@@ -903,7 +979,7 @@ mod tests {
 
     #[test]
     fn without_a_plan_one_prose_pane_says_the_review_waits() {
-        let view = render(&Fake::default());
+        let view = render(&Fake::default(), Choice::Unsaid);
         assert_eq!(
             view.panes,
             [Pane {
@@ -918,22 +994,22 @@ mod tests {
     fn with_a_plan_and_no_piece_the_plan_the_synopsis_the_feedback_once_walking_and_the_batch_show()
     {
         assert_eq!(
-            ids(&render(&Fake::planned(&["a.rs"]))),
+            ids(&render(&Fake::planned(&["a.rs"]), Choice::Unsaid)),
             ["plan", "synopsis", "batch"]
         );
         assert_eq!(
-            ids(&render(&Fake::walking())),
+            ids(&render(&Fake::walking(), Choice::Unsaid)),
             ["plan", "synopsis", "feedback", "batch"]
         );
         assert_eq!(
-            ids(&render(&Fake::finished())),
+            ids(&render(&Fake::finished(), Choice::Unsaid)),
             ["plan", "synopsis", "feedback", "batch"]
         );
     }
 
     #[test]
     fn the_synopsis_is_a_prose_pane_after_the_plan() {
-        let view = render(&Fake::planned(&["a.rs"]));
+        let view = render(&Fake::planned(&["a.rs"]), Choice::Unsaid);
         assert_eq!(
             view.panes[1],
             Pane {
@@ -946,7 +1022,7 @@ mod tests {
 
     #[test]
     fn the_piece_shows_first_in_a_code_pane_with_its_title() {
-        let view = render(&Fake::walking().shown(4, 9));
+        let view = render(&Fake::walking().shown(4, 9), Choice::Unsaid);
         assert_eq!(
             ids(&view),
             ["code", "plan", "synopsis", "feedback", "batch"]
@@ -958,7 +1034,10 @@ mod tests {
 
     #[test]
     fn a_reference_takes_the_code_pane_titled_as_a_reference() {
-        let view = render(&Fake::walking().shown(4, 9).referred("c.rs", 2, 6));
+        let view = render(
+            &Fake::walking().shown(4, 9).referred("c.rs", 2, 6),
+            Choice::Unsaid,
+        );
         assert_eq!(
             ids(&view),
             ["code", "plan", "synopsis", "feedback", "batch"]
@@ -969,7 +1048,7 @@ mod tests {
 
     #[test]
     fn a_reference_before_any_piece_opens_the_code_pane() {
-        let view = render(&Fake::walking().referred("b.rs", 1, 3));
+        let view = render(&Fake::walking().referred("b.rs", 1, 3), Choice::Unsaid);
         assert_eq!(
             ids(&view),
             ["code", "plan", "synopsis", "feedback", "batch"]
@@ -979,14 +1058,17 @@ mod tests {
 
     #[test]
     fn the_next_show_gives_the_code_pane_back_to_the_piece() {
-        let view = render(&Fake::walking().referred("c.rs", 2, 6).shown(4, 9));
+        let view = render(
+            &Fake::walking().referred("c.rs", 2, 6).shown(4, 9),
+            Choice::Unsaid,
+        );
         assert_eq!(view.panes[0].title, "the fold");
         assert_eq!(view.panes[0].body, Body::Code(span("a.rs", 4, 9)));
     }
 
     #[test]
     fn a_reference_after_the_walk_shows_in_the_code_pane() {
-        let view = render(&Fake::finished().referred("a.rs", 1, 3));
+        let view = render(&Fake::finished().referred("a.rs", 1, 3), Choice::Unsaid);
         assert_eq!(
             ids(&view),
             ["code", "plan", "synopsis", "feedback", "batch"]
@@ -1068,7 +1150,7 @@ mod tests {
     #[test]
     fn document_starts_where_we_are_says_what_was_covered_and_gives_each_finding_whole() {
         let fake = full().with(sketch(2, "echo").status(Status::Adopted));
-        let document = document(&fake);
+        let document = document(&fake, Choice::Unsaid);
         assert_eq!(document.name, "batch.md");
         assert_eq!(
             document.text,
@@ -1119,8 +1201,94 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_review_gives_the_author_comments_by_file_and_line_and_keeps_what_was_set_aside_apart() {
+        let fake = Fake::walking()
+            .with(sketch(1, "the probe").site("b.rs", 5, 6))
+            .with(
+                sketch(2, "the late one")
+                    .site("a.rs", 9, 9)
+                    .status(Status::Adopted),
+            )
+            .with(sketch(3, "the early one").question("a trait?", None))
+            .with(sketch(4, "the dropped one").status(Status::SetAside("not this change".into())));
+        let text = document(&fake, Choice::Proposed(ReviewKind::Pr)).text;
+        assert!(
+            text.contains(
+                "\nThis is a PR review: the batch is feedback for the change's author.\n"
+            )
+        );
+        let comments = &text[text.find("# Comments for the author").unwrap()..];
+        let comments = &comments[..comments.find("# Observations").unwrap()];
+        assert_eq!(
+            comments,
+            "# Comments for the author\n\
+             \n\
+             ## a.rs\n\
+             \n\
+             ### Lines 1-2: the early one\n\
+             \n\
+             - Status: open\n\
+             - Question 1: a trait? (unanswered)\n\
+             - Rule: one authority per rule\n\
+             - Design: a newtype\n\
+             \n\
+             ### Lines 9-9: the late one\n\
+             \n\
+             - Status: adopted\n\
+             - Rule: one authority per rule\n\
+             - Design: a newtype\n\
+             \n\
+             ## b.rs\n\
+             \n\
+             ### Lines 5-6: the probe\n\
+             \n\
+             - Status: open\n\
+             - Rule: one authority per rule\n\
+             - Design: a newtype\n\
+             \n\
+             ## Set aside\n\
+             \n\
+             - 4. the dropped one, a.rs:1-2: not this change.\n\
+             \n"
+        );
+        assert!(!text.contains("# Review batch"));
+    }
+
+    #[test]
+    fn a_code_review_named_as_such_keeps_the_batch_as_action_items() {
+        let fake = Fake::walking().with(sketch(1, "a"));
+        let named = document(&fake, Choice::Owner(ReviewKind::Code)).text;
+        let unsaid = document(&fake, Choice::Unsaid).text;
+        assert_eq!(
+            named.replace(
+                "\nThis is a code review: the batch is the owner's action items for their own \
+                 code.\n",
+                ""
+            ),
+            unsaid
+        );
+    }
+
+    #[test]
+    fn planning_names_the_kind_once_someone_said_it() {
+        let fake = Fake::planned(&["a.rs"]);
+        let unsaid = render(&fake, Choice::Unsaid).status;
+        assert!(unsaid.starts_with("planning · ") && !unsaid.contains("review"));
+        assert!(
+            render(&fake, Choice::Owner(ReviewKind::Pr))
+                .status
+                .starts_with("planning · a PR review · ")
+        );
+        assert!(
+            !render(&Fake::walking(), Choice::Owner(ReviewKind::Pr))
+                .status
+                .contains("PR review")
+        );
+    }
+
+    #[test]
     fn document_says_what_became_of_each_file() {
-        let text = document(&in_the_second_part()).text;
+        let text = document(&in_the_second_part(), Choice::Unsaid).text;
         assert!(
             text.contains(
                 "1. the contract: a.rs (walked), b.rs (delegated)\n\
@@ -1132,7 +1300,7 @@ mod tests {
 
     #[test]
     fn document_with_nothing_left_out_says_so() {
-        let text = document(&Fake::planned(&["a.rs"])).text;
+        let text = document(&Fake::planned(&["a.rs"]), Choice::Unsaid).text;
         assert!(
             text.contains("## Left out\n\nNothing was left out.\n"),
             "{text}"
@@ -1141,7 +1309,7 @@ mod tests {
 
     #[test]
     fn document_without_a_plan_says_so() {
-        let text = document(&Fake::default()).text;
+        let text = document(&Fake::default(), Choice::Unsaid).text;
         assert!(
             text.contains("# Coverage\n\nThere is no plan yet.\n"),
             "{text}"
@@ -1151,7 +1319,7 @@ mod tests {
     #[test]
     fn document_of_an_empty_batch_says_so_before_the_observations() {
         assert!(
-            document(&Fake::walking())
+            document(&Fake::walking(), Choice::Unsaid)
                 .text
                 .contains("# Review batch\n\nThe batch is empty.\n\n# Observations\n")
         );
@@ -1231,7 +1399,7 @@ mod tests {
 
     #[test]
     fn the_feedback_pane_says_what_it_is_for_until_the_piece_on_screen_is_read() {
-        let view = render(&Fake::walking().shown(1, 9));
+        let view = render(&Fake::walking().shown(1, 9), Choice::Unsaid);
         assert_eq!(
             view.panes[3],
             Pane {
@@ -1244,12 +1412,12 @@ mod tests {
                 ),
             }
         );
-        let earlier_only = render(&opinions());
+        let earlier_only = render(&opinions(), Choice::Unsaid);
         assert!(matches!(&earlier_only.panes[3].body, Body::Prose(_)));
         let read = Fake::walking()
             .shown(1, 9)
             .read("Fine.", &[(2, 3, Kind::Concern, "It ignores errors.")]);
-        let view = render(&read);
+        let view = render(&read, Choice::Unsaid);
         assert!(matches!(&view.panes[3].body, Body::Items(items) if items.len() == 2));
     }
 
@@ -1287,7 +1455,7 @@ mod tests {
         let fake = opinions();
         fake.dismiss(2, None).unwrap();
         fake.restore(2).unwrap();
-        let text = document(&fake).text;
+        let text = document(&fake, Choice::Unsaid).text;
         assert!(
             text.ends_with(
                 "# Observations\n\
@@ -1304,7 +1472,7 @@ mod tests {
             "{text}"
         );
         fake.confirm(2).unwrap();
-        let text = document(&fake).text;
+        let text = document(&fake, Choice::Unsaid).text;
         assert!(
             text.contains(
                 "- 2, a recommendation on a.rs:5, confirmed by the owner and not yet recorded: \

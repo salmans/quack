@@ -4,6 +4,7 @@ use crate::bindings::quack::walk::walker::{self, Stage};
 use crate::bindings::quack::workspace::files::Failure;
 use crate::bindings::quack::workspace::history;
 use crate::command::{self, Spec};
+use crate::kind;
 use crate::text::{Asked, Closing, Known, Ordinal, Reference};
 use crate::view;
 
@@ -50,6 +51,8 @@ pub(crate) enum Refusal {
     },
     /// The answer command could not tell which question to answer, or with what.
     Unplaced(Unplaced),
+    /// The kind of review was asked to change after the walk started; carries the kind it is.
+    KindFixed(kind::Kind),
 }
 
 /// What kept the answer command from recording an answer.
@@ -147,6 +150,10 @@ impl Refusal {
             ),
             Self::Usage(spec) => format!("Usage: {}. {}", spec.synopsis(), spec.about),
             Self::EmptyRemark => "There is nothing to send: the remark is empty.".into(),
+            Self::KindFixed(kind) => format!(
+                "This is {} and stays one: the kind is settled once the walk starts.",
+                kind.a()
+            ),
             Self::NoPane(pane) => format!("There is no pane \"{pane}\" with items to pick."),
             Self::NoItem { pane, item } => {
                 format!("The {pane} pane has no item \"{item}\".")
@@ -674,6 +681,7 @@ mod tests {
                 known: vec!["begin"],
             },
             Refusal::EmptyRemark,
+            Refusal::KindFixed(kind::Kind::Pr),
             Refusal::NoPane("code".into()),
             Refusal::NoItem {
                 pane: "batch",

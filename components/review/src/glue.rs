@@ -37,7 +37,7 @@ impl Guest for Component {
     }
 
     fn render() -> View {
-        view::render(&Imports)
+        STATE.with_borrow(|r| view::render(&Imports, r.kind()))
     }
 }
 

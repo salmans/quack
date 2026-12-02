@@ -10,14 +10,17 @@ use crate::settings::{Key, Values};
 
 pub(crate) const USAGE: &str = "\
 Usage:
-  quack [review] [--skill <component>] [<setting flags>] [<directory>]
+  quack [review] [--skill <component>] [--kind <code|pr>] [<setting flags>] [<directory>]
   quack resume [<session id>] [<setting flags>] [--accept-divergence]
   quack list
   quack notes [--global]
   quack config
   quack check [<session id>] [--accept-divergence]
 
-review   start a new review of the directory, the current one by default
+review   start a new review of the directory, the current one by default; --kind says what
+         kind of review it is: code, of your own code, whose batch is what you will fix, or pr,
+         of someone else's change, whose batch is feedback for its author (without it, the
+         agent proposes the kind with the plan)
 resume   reopen a session, by default the latest one over the current directory
 list     the sessions over the current directory
 notes    edit your standing review notes for the current directory, kept in .quack/review.md;
@@ -56,6 +59,8 @@ pub(crate) enum Invocation {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Review {
     pub(crate) skill: Option<PathBuf>,
+    /// The kind of review the owner named, given to the skill as its `kind` command.
+    pub(crate) kind: Option<String>,
     /// The settings the flags give.
     pub(crate) flags: Values,
     pub(crate) dir: PathBuf,
@@ -116,6 +121,7 @@ impl Words {
     fn review(&mut self) -> Result<Review, Usage> {
         let mut review = Review {
             skill: None,
+            kind: None,
             flags: Values::default(),
             dir: PathBuf::from("."),
         };
@@ -123,6 +129,7 @@ impl Words {
         while let Some(word) = self.0.pop_front() {
             match word.as_str() {
                 "--skill" => review.skill = Some(self.value(&word)?.into()),
+                "--kind" => review.kind = Some(self.value(&word)?),
                 flag if flag.starts_with('-') => self.setting(flag, &mut review.flags)?,
                 _ if dir.is_some() => return Err(extra(&word)),
                 _ => dir = Some(PathBuf::from(word)),
@@ -239,6 +246,7 @@ mod tests {
     fn a_bare_quack_reviews_the_current_directory() {
         let expected = Invocation::Review(Review {
             skill: None,
+            kind: None,
             flags: Values::default(),
             dir: ".".into(),
         });
@@ -249,6 +257,7 @@ mod tests {
     fn review_takes_a_skill_a_model_and_a_directory_in_any_order() {
         let expected = Invocation::Review(Review {
             skill: Some("r.wasm".into()),
+            kind: Some("pr".into()),
             flags: Values {
                 model: Some(Model::new("haiku")),
                 ..Values::default()
@@ -256,7 +265,7 @@ mod tests {
             dir: "src".into(),
         });
         assert_eq!(
-            parse("review src --model haiku --skill r.wasm"),
+            parse("review src --model haiku --kind pr --skill r.wasm"),
             Ok(expected)
         );
         assert!(

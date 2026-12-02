@@ -3,6 +3,7 @@ use crate::bindings::quack::feedback::reads::Observation;
 use crate::bindings::quack::walk::walker::{Progress, Stage};
 use crate::command::{self, Command};
 use crate::inner::Inner;
+use crate::kind::{Choice, Kind};
 use crate::pick;
 use crate::refusal::{Reader, Refusal};
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
@@ -39,6 +40,8 @@ pub(crate) enum News {
         reason: Option<Text>,
     },
     Restored(Observation),
+    /// The owner said what kind of review this is.
+    Chose(Kind),
 }
 
 impl News {
@@ -81,6 +84,11 @@ impl News {
                 "[tool] The owner restored your observation {} It stands again.",
                 quoted(observation)
             ),
+            Self::Chose(kind) => format!(
+                "[tool] The owner chose {}: {}. Propose the plan with that kind.",
+                kind.a(),
+                kind.batch()
+            ),
         }
     }
 }
@@ -95,18 +103,60 @@ fn quoted(observation: &Observation) -> String {
     )
 }
 
-/// The review's own state: news the agent has not heard yet. The plan, the walk and the
-/// batch live in the inner components.
+/// The review's own state: news the agent has not heard yet and the kind of review. The plan,
+/// the walk and the batch live in the inner components.
 #[derive(Debug, Default)]
 pub(crate) struct Review {
     news: Vec<News>,
+    kind: Choice,
 }
 
 impl Review {
-    /// Takes in a tool's reply and returns the text for the agent.
+    /// Takes in a tool's reply and returns the text for the agent, with what became of the kind
+    /// it proposed.
     pub(crate) fn hear(&mut self, reply: Reply) -> String {
         self.news.extend(reply.news);
-        reply.text
+        let Some(proposed) = reply.kind else {
+            return reply.text;
+        };
+        let kind = match self.kind {
+            Choice::Owner(chosen) => chosen,
+            Choice::Unsaid | Choice::Proposed(_) => {
+                self.kind = Choice::Proposed(proposed);
+                proposed
+            }
+        };
+        let said = match kind == proposed {
+            true => format!("It is {}: {}.", kind.a(), kind.batch()),
+            false => format!(
+                "The owner chose {}, so it stays one: {}.",
+                kind.a(),
+                kind.batch()
+            ),
+        };
+        format!("{}\n{said}", reply.text)
+    }
+
+    pub(crate) fn kind(&self) -> Choice {
+        self.kind
+    }
+
+    /// The owner says what kind of review this is, which they may do until the walk starts.
+    pub(crate) fn choose(
+        &mut self,
+        inner: &impl Inner,
+        kind: Kind,
+    ) -> Result<Vec<Effect>, Refusal> {
+        if !matches!(inner.position().stage, Stage::Planning) {
+            return Err(Refusal::KindFixed(self.kind.kind()));
+        }
+        self.kind = Choice::Owner(kind);
+        self.news.push(News::Chose(kind));
+        Ok(vec![Effect::Notice(format!(
+            "This is {}: {}. The agent hears it with your next message.",
+            kind.a(),
+            kind.batch()
+        ))])
     }
 
     pub(crate) fn act(
@@ -379,7 +429,7 @@ mod tests {
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
         assert_eq!(manifest.tools.len(), 11);
-        assert_eq!(manifest.commands.len(), 9);
+        assert_eq!(manifest.commands.len(), 10);
     }
 
     #[test]
@@ -1003,6 +1053,7 @@ mod tests {
         review.hear(Reply {
             text: String::new(),
             news: Some(News::Reopened("a".into())),
+            kind: None,
         });
         let effects = command(&mut review, &fake, "begin").unwrap();
         let [Effect::Tell(text)] = effects.as_slice() else {
@@ -1017,6 +1068,7 @@ mod tests {
         let text = review.hear(Reply {
             text: "a.rs is walked.".into(),
             news: Some(News::Finished),
+            kind: None,
         });
         assert_eq!(text, "a.rs is walked.");
         assert_eq!(
@@ -1025,12 +1077,92 @@ mod tests {
         );
     }
 
+    use crate::kind::Kind as ReviewKind;
+
+    fn proposed(review: &mut Review, kind: ReviewKind) -> String {
+        review.hear(Reply {
+            text: "The plan awaits.".into(),
+            news: None,
+            kind: Some(kind),
+        })
+    }
+
+    #[test]
+    fn a_review_nobody_named_is_a_code_review() {
+        assert_eq!(Review::default().kind().kind(), ReviewKind::Code);
+    }
+
+    #[test]
+    fn the_agent_proposes_the_kind_and_hears_it_back() {
+        let mut review = Review::default();
+        assert_eq!(
+            proposed(&mut review, ReviewKind::Pr),
+            "The plan awaits.\nIt is a PR review: the batch is feedback for the change's author."
+        );
+        assert_eq!(review.kind(), Choice::Proposed(ReviewKind::Pr));
+        proposed(&mut review, ReviewKind::Code);
+        assert_eq!(review.kind(), Choice::Proposed(ReviewKind::Code));
+    }
+
+    #[test]
+    fn the_owners_kind_stands_over_the_agents_proposal_and_reaches_the_agent() {
+        let fake = Fake::planned(&["a.rs"]);
+        let mut review = Review::default();
+        assert_eq!(
+            command(&mut review, &fake, "kind pr"),
+            Ok(vec![Effect::Notice(
+                "This is a PR review: the batch is feedback for the change's author. The agent \
+                 hears it with your next message."
+                    .into()
+            )])
+        );
+        assert_eq!(
+            proposed(&mut review, ReviewKind::Code),
+            "The plan awaits.\nThe owner chose a PR review, so it stays one: the batch is \
+             feedback for the change's author."
+        );
+        assert_eq!(review.kind(), Choice::Owner(ReviewKind::Pr));
+        assert_eq!(
+            say(&mut review, &fake, "go on"),
+            tell(
+                "[tool] The owner chose a PR review: the batch is feedback for the change's \
+                 author. Propose the plan with that kind.\ngo on"
+            )
+        );
+    }
+
+    #[test]
+    fn the_kind_is_settled_once_the_walk_starts() {
+        let mut review = Review::default();
+        assert_eq!(
+            command(&mut review, &Fake::walking(), "kind pr"),
+            Err(
+                "This is a code review and stays one: the kind is settled once the walk starts."
+                    .into()
+            )
+        );
+        assert_eq!(review.kind(), Choice::Unsaid);
+    }
+
+    #[test]
+    fn kind_takes_code_or_pr() {
+        let fake = Fake::default();
+        assert!(command(&mut Review::default(), &fake, "kind code").is_ok());
+        assert!(
+            command(&mut Review::default(), &fake, "kind mine")
+                .is_err_and(|refusal| refusal.starts_with("Usage: kind <code | pr>."))
+        );
+    }
+
     #[test]
     fn batch_keeps_the_document() {
         let fake = Fake::walking().with(sketch(1, "a"));
         assert_eq!(
             command(&mut Review::default(), &fake, "batch"),
-            Ok(vec![Effect::Keep(crate::view::document(&fake))])
+            Ok(vec![Effect::Keep(crate::view::document(
+                &fake,
+                Choice::Unsaid
+            ))])
         );
     }
 
@@ -1040,7 +1172,7 @@ mod tests {
             command(&mut Review::default(), &Fake::walking(), "go"),
             Err(
                 "There is no command \"go\". The commands are begin, delegate, adopt, reopen, \
-                 aside, answer, batch, dismiss, restore."
+                 aside, answer, batch, dismiss, restore, kind."
                     .into()
             )
         );
@@ -1071,7 +1203,10 @@ mod tests {
         assert_eq!(fake.observation(2).state, State::Confirmed);
         assert_eq!(
             command(&mut review, &fake, "batch"),
-            Ok(vec![Effect::Keep(crate::view::document(&fake))])
+            Ok(vec![Effect::Keep(crate::view::document(
+                &fake,
+                Choice::Unsaid
+            ))])
         );
     }
 
