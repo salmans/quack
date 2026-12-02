@@ -13,6 +13,7 @@ mod layout;
 mod markup;
 mod rearrange;
 mod screen;
+mod select;
 mod source;
 mod style;
 mod wrap;

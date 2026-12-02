@@ -10,6 +10,7 @@ use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
 use crate::keymap::{self, Context, Pending};
 use crate::layout::{self, Placement, Stop};
+use crate::select::Selection;
 use crate::source::Source;
 use crate::style::{Look, SPINNER};
 
@@ -33,6 +34,8 @@ pub struct Screen {
     pub(crate) model: Option<String>,
     /// The spinner's frame, which [`Screen::tick`] advances while the agent works.
     pub(crate) spin: usize,
+    /// The text chosen with the mouse, until the next key or press.
+    pub(crate) selection: Option<Selection>,
 }
 
 /// Where the owner reads the code the view shows.
@@ -65,6 +68,7 @@ impl Screen {
             look: Look::default(),
             model: None,
             spin: 0,
+            selection: None,
         }
     }
 

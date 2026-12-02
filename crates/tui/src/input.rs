@@ -6,11 +6,13 @@ use crate::arrangement::{Arrangement, Change};
 use crate::board::{Board, Code, Items, row};
 use crate::conversation::{Opener, Way};
 use crate::draft::Direction;
+use crate::draw;
 use crate::focus::{Focus, Mark, Verbs};
 use crate::keymap::{self, Found, Op, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::rearrange::Toward;
 use crate::screen::Screen;
+use crate::select::Selection;
 use crate::wrap::wrap;
 
 /// What the owner asked for that the caller must carry out.
@@ -32,6 +34,8 @@ pub enum Intent {
     /// The owner changed the arrangement of the screen; this is the arrangement now, for the
     /// caller to keep and give back with [`Screen::arrange`] next time.
     Arranged(Arrangement),
+    /// Put this text, chosen with the mouse, on the owner's clipboard.
+    Copy(String),
     Interrupt,
     Quit,
 }
@@ -42,6 +46,7 @@ impl Screen {
         if key.kind != KeyEventKind::Press {
             return None;
         }
+        self.selection = None;
         let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
         let before = self.arrangement.clone();
         let intent = match keymap::find(&self.contexts(), pending, key) {
@@ -69,21 +74,33 @@ impl Screen {
         }
     }
 
-    /// Applies the mouse to the screen: a left press focuses the place under it, and the wheel
-    /// focuses that place and scrolls it.
-    pub fn mouse(&mut self, mouse: MouseEvent) {
+    /// Applies the mouse to the screen: a left press focuses the place under it and begins a
+    /// selection in its text, a drag extends the selection, and letting go copies it; the wheel
+    /// focuses the place under it and scrolls it.
+    pub fn mouse(&mut self, mouse: MouseEvent) -> Option<Intent> {
+        let at = Position::new(mouse.column, mouse.row);
         let scroll = match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => None,
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(selection) = &mut self.selection {
+                    selection.extend(at);
+                }
+                return None;
+            }
+            MouseEventKind::Up(MouseButton::Left) => return self.copy(),
             MouseEventKind::ScrollUp => Some(Op::Up),
             MouseEventKind::ScrollDown => Some(Op::Down),
-            _ => return,
+            _ => return None,
         };
+        self.selection = None;
         let Placement::Fits(areas) = layout::place(self.area, self) else {
-            return;
+            return None;
         };
-        let Some(stop) = areas.stop(Position::new(mouse.column, mouse.row)) else {
-            return;
-        };
+        let stop = areas.stop(at)?;
+        if scroll.is_none() {
+            self.selection =
+                draw::text_area(&areas, stop, self).and_then(|area| Selection::begin(area, at));
+        }
         // Focusing the place that has focus would close its mark or its verbs.
         if self.focus.stop(&self.panes) != stop || matches!(self.focus, Focus::List { .. }) {
             self.close();
@@ -93,6 +110,17 @@ impl Screen {
             self.wheel(op);
         }
         self.reveal();
+        None
+    }
+
+    /// The text of the selection a drag made, once the button is let go; a click selects nothing.
+    fn copy(&mut self) -> Option<Intent> {
+        let selection = self.selection.take_if(|selection| selection.is_click());
+        if selection.is_some() {
+            return None;
+        }
+        let text = self.selection.as_ref()?.text(&draw::picture(self));
+        (!text.trim().is_empty()).then_some(Intent::Copy(text))
     }
 
     /// One notch of the wheel in the focused place: code and text scroll by [`WHEEL`] rows, the

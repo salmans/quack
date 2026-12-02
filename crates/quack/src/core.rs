@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, oneshot};
 use tui::{Intent, Look, Reading, Screen, Transcript};
 
 use crate::arrangement::Place;
+use crate::clipboard;
 use crate::closing::Closing;
 use crate::editor::{Edit, Editor};
 use crate::follow::{Errand, Fault, Follow, Found, Kind, Order, Piece, Report, Trouble};
@@ -269,10 +270,10 @@ impl Core {
                 Some(intent) => self.intend(intent).await,
                 None => Flow::Go,
             },
-            Input::Mouse(mouse) => {
-                self.screen.mouse(mouse);
-                Flow::Go
-            }
+            Input::Mouse(mouse) => match self.screen.mouse(mouse) {
+                Some(intent) => self.intend(intent).await,
+                None => Flow::Go,
+            },
             Input::Paste(text) => {
                 self.screen.paste(&text);
                 Flow::Go
@@ -345,6 +346,13 @@ impl Core {
             Intent::Arranged(arrangement) => {
                 if let Err(failure) = self.place.write(&arrangement).await {
                     self.screen.error(&failure);
+                }
+                Flow::Go
+            }
+            Intent::Copy(text) => {
+                if let Err(error) = clipboard::copy(&text) {
+                    self.screen
+                        .error(&format!("The selection could not be copied: {error}."));
                 }
                 Flow::Go
             }

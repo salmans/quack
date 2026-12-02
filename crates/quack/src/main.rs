@@ -3,6 +3,7 @@
 mod app;
 mod arrangement;
 mod check;
+mod clipboard;
 mod closing;
 mod component;
 mod config;

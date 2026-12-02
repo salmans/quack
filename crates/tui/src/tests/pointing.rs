@@ -4,9 +4,9 @@ use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, 
 use ratatui::layout::Rect;
 
 use super::fixture::{ctrl, key, press, screen, top, walk};
-use crate::Screen;
 use crate::focus::{Focus, Mark, Verbs};
 use crate::layout::{self, Placement, Stop};
+use crate::{Intent, Screen};
 
 const NOTES: &str = "Read the walker first, then how the skill renders its view.";
 
@@ -14,17 +14,35 @@ fn noted() -> Screen {
     screen(120, 40, walk().prose("notes", NOTES).build())
 }
 
-fn mouse(screen: &mut Screen, kind: MouseEventKind, column: u16, row: u16) {
+fn mouse(screen: &mut Screen, kind: MouseEventKind, column: u16, row: u16) -> Option<Intent> {
     screen.mouse(MouseEvent {
         kind,
         column,
         row,
         modifiers: KeyModifiers::NONE,
-    });
+    })
 }
 
 fn click(screen: &mut Screen, column: u16, row: u16) {
     mouse(screen, MouseEventKind::Down(MouseButton::Left), column, row);
+}
+
+/// Presses the left button at one cell, drags to another and lets go there.
+fn drag(screen: &mut Screen, from: (u16, u16), to: (u16, u16)) -> Option<Intent> {
+    click(screen, from.0, from.1);
+    mouse(screen, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
+    mouse(screen, MouseEventKind::Up(MouseButton::Left), to.0, to.1)
+}
+
+/// The index of the notes pane, whose text is known, focused so that it is drawn unfolded.
+fn notes(screen: &mut Screen) -> usize {
+    let n = screen
+        .panes
+        .iter()
+        .position(|pane| pane.id.0 == "notes")
+        .expect("the notes pane");
+    screen.reach(Stop::Pane(n));
+    n
 }
 
 /// A cell inside a place's body.
@@ -151,4 +169,55 @@ fn the_wheel_focuses_the_code_under_it_and_scrolls_it() {
     assert_eq!(top(&screen), before + 3);
     mouse(&mut screen, MouseEventKind::ScrollUp, column, row);
     assert_eq!(top(&screen), before);
+}
+
+#[test]
+fn a_drag_in_a_pane_copies_its_text_and_nothing_beside_it() {
+    let mut screen = noted();
+    let n = notes(&mut screen);
+    let body = screen.body(Stop::Pane(n));
+    // Drag from the first cell of the notes to far right of the screen, past the pane's frame.
+    let right = screen.area.width - 1;
+    let copied = drag(&mut screen, (body.x, body.y), (right, body.y));
+    let Some(Intent::Copy(text)) = copied else {
+        panic!("a copy expected, got {copied:?}");
+    };
+    assert!(!text.is_empty() && NOTES.starts_with(&text), "{text:?}");
+}
+
+#[test]
+fn a_selection_stays_marked_until_a_key_and_a_click_copies_nothing() {
+    let mut screen = noted();
+    let n = notes(&mut screen);
+    let body = screen.body(Stop::Pane(n));
+    drag(&mut screen, (body.x, body.y), (body.x + 3, body.y));
+    assert!(screen.selection.is_some());
+    press(&mut screen, &[key(KeyCode::Down)]);
+    assert_eq!(screen.selection, None);
+    assert_eq!(drag(&mut screen, (body.x, body.y), (body.x, body.y)), None);
+    assert_eq!(screen.selection, None);
+}
+
+#[test]
+fn a_drag_in_a_code_pane_leaves_out_the_line_numbers() {
+    let mut screen = noted();
+    let code = screen
+        .panes
+        .iter()
+        .position(|pane| matches!(pane.board, crate::board::Board::Code(_)))
+        .expect("a code pane");
+    let body = screen.body(Stop::Pane(code));
+    let copied = drag(
+        &mut screen,
+        (body.x, body.y),
+        (body.right() - 1, body.y + 1),
+    );
+    let Some(Intent::Copy(text)) = copied else {
+        panic!("a copy expected, got {copied:?}");
+    };
+    let first = text.lines().next().unwrap_or_default();
+    assert!(
+        !first.trim_start().starts_with(|c: char| c.is_ascii_digit()),
+        "{text:?}"
+    );
 }

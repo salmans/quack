@@ -214,6 +214,9 @@ impl Script {
             }
             // The demo keeps the arrangement only for as long as it runs.
             Intent::Arranged(_) => {}
+            Intent::Copy(text) => {
+                screen.notice(&format!("would copy {} characters", text.chars().count()));
+            }
             Intent::Command(name) => match name.as_str() {
                 "next" if self.piece + 1 < PIECES.len() => {
                     self.piece += 1;
@@ -370,7 +373,13 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
                         return Ok(());
                     }
                 }
-                Event::Mouse(mouse) => screen.mouse(mouse),
+                Event::Mouse(mouse) => {
+                    if let Some(intent) = screen.mouse(mouse)
+                        && !script.handle(intent, &mut screen)
+                    {
+                        return Ok(());
+                    }
+                }
                 Event::Resize(width, height) => screen.resize(width, height),
                 _ => {}
             }

@@ -20,6 +20,7 @@ use crate::layout::{
 };
 use crate::markup;
 use crate::screen::{Reading, Screen};
+use crate::select::Selection;
 use crate::source::Source;
 use crate::style::{self, Colour, Role};
 use crate::wrap::{clip, ellipsis, shorten, wrap, wrap_styled};
@@ -41,12 +42,65 @@ pub fn draw(frame: &mut Frame, screen: &Screen) {
             None
         }
     };
+    if let Some(selection) = &screen.selection {
+        highlight(frame.buffer_mut(), selection);
+    }
     if screen.look.colour == Colour::Off {
         style::strip(frame.buffer_mut());
     }
     if let Some(cursor) = cursor {
         frame.set_cursor_position(cursor);
     }
+}
+
+/// The screen as [`draw`] paints it, without the selection, for reading what is drawn.
+pub(crate) fn picture(screen: &Screen) -> Buffer {
+    let mut buf = Buffer::empty(screen.area);
+    if let Placement::Fits(areas) = layout::place(screen.area, screen) {
+        whole(&mut buf, &areas, screen);
+    }
+    buf
+}
+
+/// Marks the selected cells the way a chosen chip is marked.
+fn highlight(buf: &mut Buffer, selection: &Selection) {
+    for (y, first, last) in selection.rows() {
+        let rect = Rect::new(first, y, last.saturating_sub(first) + 1, 1);
+        buf.set_style(rect, Role::Chip.style());
+    }
+}
+
+/// The text of a place, where a selection may begin: inside its frame, and past a code pane's
+/// line numbers. None for the input line, which takes the keys.
+pub(crate) fn text_area(areas: &Areas, stop: Stop, screen: &Screen) -> Option<Rect> {
+    match stop {
+        Stop::Pane(n) => {
+            let (_, rect) = areas.panes.iter().find(|(drawn, _)| *drawn == n)?;
+            let body = layout::body(*rect, areas.chrome);
+            let Board::Code(code) = &screen.panes.get(n)?.board else {
+                return Some(body);
+            };
+            let lines = screen
+                .sources
+                .get(&code.span.path)
+                .map_or(0, |s| s.lines.len());
+            let gutter = u16::try_from(gutter(lines)).unwrap_or(body.width);
+            Some(Rect {
+                x: body.x.saturating_add(gutter),
+                width: body.width.saturating_sub(gutter),
+                ..body
+            })
+        }
+        Stop::Conversation => areas
+            .conversation
+            .map(|area| layout::body(area, areas.chrome)),
+        Stop::Input => None,
+    }
+}
+
+/// The width of a code pane's line numbers and the space around them, for a file of `lines`.
+fn gutter(lines: usize) -> usize {
+    lines.to_string().len().max(3) + 3
 }
 
 /// Draws every part in its area and returns where the terminal cursor goes, if it shows.
@@ -489,7 +543,7 @@ fn code_body(
     };
     let lines = source.lines.len();
     let digits = lines.to_string().len().max(3);
-    let gutter = digits + 3;
+    let gutter = gutter(lines);
     let text_width = usize::from(area.width).saturating_sub(gutter);
     let top = code.window(lines, usize::from(area.height));
     let within = |span: &host::Span, r: usize| (row(span.first)..=row(span.last)).contains(&r);

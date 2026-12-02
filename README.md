@@ -202,6 +202,7 @@ line starts with the focused pane's name and lists the keys that work there.
 | `Tab`, `S-Tab`, `C-x o` | moves between the panes, the conversation and the input line |
 | `C-x` and a pane's key | jumps to that pane; each title bar shows its key, as `[b] Batch` |
 | click, wheel | focuses the pane, the conversation or the input line under the pointer; the wheel also scrolls it |
+| drag | selects text in the pane or the conversation it starts in, without frames or line numbers, and copies it to the clipboard when you let go (OSC 52, and `pbcopy` on macOS); the selection stays marked until the next key or press |
 | `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
 | `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, ...), applies it; focus stays on the pane, and a verb that drafts a command (`answer`) puts you in the input line |
 | `C-SPC` in code, move, `RET` | marks lines and attaches them to your next remark (`C-x SPC` marks too) |
