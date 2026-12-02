@@ -124,13 +124,13 @@ FFFFFFF.SSSqqqqqq..SSSqqqqqqqqqq..SSSqqqqqqqqq..SSSqqqqqqqqqSSSqqqqq..SSSqqqqqqq
 0  BOLD | DIM
 1  fg=syntax
 2  BOLD | REVERSED
-3  fg=Magenta bg=256:236 BOLD
+3  fg=Sky bg=256:236 BOLD
 4  bg=256:236 BOLD
 5  bg=256:236
 6  fg=syntax bg=256:236
-A  Accent: fg=Magenta BOLD
+A  Accent: fg=Sky BOLD
 C  Chip: REVERSED
-F  Focus: fg=Magenta BOLD | REVERSED
+F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD
 g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC

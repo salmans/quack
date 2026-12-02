@@ -122,8 +122,8 @@ FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..SSSqqqqqqqqqq..SSSqqqqq
 
 .  Text: 
 0  BOLD | DIM
-A  Accent: fg=Magenta BOLD
-F  Focus: fg=Magenta BOLD | REVERSED
+A  Accent: fg=Sky BOLD
+F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD
 h  Hushed: DIM | ITALIC
 q  Quiet: DIM

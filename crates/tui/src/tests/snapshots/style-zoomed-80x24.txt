@@ -50,9 +50,9 @@ FFFFFF.SSSqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqqqq...........SSSqqqqq..SSSqqqqq
 
 .  Text: 
 0  BOLD | REVERSED
-A  Accent: fg=Magenta BOLD
+A  Accent: fg=Sky BOLD
 C  Chip: REVERSED
-F  Focus: fg=Magenta BOLD | REVERSED
+F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD
 g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC

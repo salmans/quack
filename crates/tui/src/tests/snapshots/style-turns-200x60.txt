@@ -123,15 +123,15 @@ FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..SSSqqqqqqqqqq..SSSqqqqq
 .  Text: 
 0  BOLD | DIM
 1  fg=syntax
-2  fg=Magenta bg=256:236 BOLD
+2  fg=Sky bg=256:236 BOLD
 3  bg=256:236 BOLD
 4  bg=256:236
 5  fg=syntax bg=256:236
-A  Accent: fg=Magenta BOLD
-F  Focus: fg=Magenta BOLD | REVERSED
+A  Accent: fg=Sky BOLD
+F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD
 g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC
-l  Literal: fg=Magenta
+l  Literal: fg=Sky
 q  Quiet: DIM
 w  Warning: fg=Yellow BOLD

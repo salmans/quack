@@ -136,6 +136,7 @@ fn describe((fg, bg, modifier): (Color, Color, Modifier)) -> String {
     let mut parts = Vec::new();
     match fg {
         Color::Reset => {}
+        crate::style::SKY => parts.push("fg=Sky".to_string()),
         Color::Indexed(_) | Color::Rgb(..) => parts.push("fg=syntax".to_string()),
         other => parts.push(format!("fg={}", colour(other))),
     }
@@ -250,7 +251,9 @@ fn legible(name: &str, screen: &Screen) {
             assert!(!FADING.contains(&cell.fg), "{at}: fading foreground");
             assert!(!FADING.contains(&cell.bg), "{at}: fading background");
             let in_code = code.iter().any(|r| r.contains((x, y).into()));
-            let fixed = |c: Color| matches!(c, Color::Indexed(_) | Color::Rgb(..));
+            let fixed = |c: Color| {
+                c != crate::style::SKY && matches!(c, Color::Indexed(_) | Color::Rgb(..))
+            };
             assert!(
                 in_code || !(fixed(cell.fg) || fixed(cell.bg)),
                 "{at}: a colour outside the terminal's palette"

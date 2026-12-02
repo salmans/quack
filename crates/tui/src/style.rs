@@ -1,9 +1,9 @@
 //! The look of the screen. Every style the screen draws is a [`Role`] defined here, and every glyph
 //! is one of the constants below; nothing else names a colour or an attribute.
 //!
-//! Colour. Everything but the code pane's syntax uses the terminal's own palette, its default
-//! foreground and background and the ANSI colours, so it follows the owner's theme. A role is at
-//! most one ANSI colour, plus attributes that carry its meaning when the colour is not seen:
+//! Colour. Everything but the code pane's syntax and [`SKY`] uses the terminal's own palette, its
+//! default foreground and background and the ANSI colours, so it follows the owner's theme. A role
+//! is at most one colour, plus attributes that carry its meaning when the colour is not seen:
 //!
 //! | role        | colour  | attributes     | used for                                                       |
 //! |-------------|---------|----------------|----------------------------------------------------------------|
@@ -11,20 +11,20 @@
 //! | `Strong`    | default | bold           | the status's first part, pane titles, keys, headers, the owner's remarks |
 //! | `Quiet`     | default | dim            | what is secondary: tool lines, details, labels, rules, hint words, notes, a waiting remark's bar, the strip of hidden panes, a capped detail's note |
 //! | `Hushed`    | default | dim, italic    | what is pending or a placeholder: queued remarks, the empty input, folded counts |
-//! | `Accent`    | magenta | bold           | the prompt, the bar down the owner's remark, the spinner, the selected item's marker, signs of more, the span's bar, a hidden pane's mark of change, the pane list's box and name |
-//! | `Literal`   | magenta | none           | inline code in the agent's text                                |
+//! | `Accent`    | sky     | bold           | the prompt, the bar down the owner's remark, the spinner, the selected item's marker, signs of more, the span's bar, a hidden pane's mark of change, the pane list's box and name |
+//! | `Literal`   | sky     | none           | inline code in the agent's text                                |
 //! | `Good`      | green   | bold           | the settled marker                                             |
 //! | `Warning`   | yellow  | bold           | the pending marker and the notice marker                       |
 //! | `Bad`       | red     | none           | an error, its marker and its text                              |
 //! | `Chip`      | default | reversed       | the selected item of a focused pane, a verb, the attached lines, the pane list's selected row |
-//! | `Focus`     | magenta | reversed, bold | the focused pane's title bar, its name on the hint line, the chosen verb |
+//! | `Focus`     | sky     | reversed, bold | the focused pane's title bar, its name on the hint line, the chosen verb |
 //!
-//! Legibility. Magenta and red read on dark and on light backgrounds in the common themes, so they
-//! alone colour running text. Green and yellow fade on light backgrounds, so they colour only a
+//! Legibility. Sky, a fixed deep sky blue, reads on dark and on light backgrounds alike, and red
+//! does in the common themes, so they alone colour running text. Green and yellow fade on light backgrounds, so they colour only a
 //! single marker glyph, which also differs from the others by its shape. Blue (dark on black), cyan
 //! (pale on white), black, white and the greys are never used, and no role sets the default
 //! colours explicitly, so text is never drawn in the background's colour. Reversed roles swap the
-//! terminal's own pair, which always contrast; `Focus` puts the theme's background on magenta.
+//! terminal's own pair, which always contrast; `Focus` puts the theme's background on sky.
 //! With `NO_COLOR` every colour is dropped after drawing and the attributes stay, so focus,
 //! selection and chips still read as reversed strips and every marker keeps its shape.
 //!
@@ -58,6 +58,9 @@ use std::env;
 use host::Tone;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
+
+/// The accent colour: deep sky blue, #00afff, the one fixed colour outside the code pane.
+pub(crate) const SKY: Color = Color::Indexed(39);
 
 /// What a piece of the screen is, which decides how it is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,15 +101,13 @@ impl Role {
             Role::Strong => Style::new().add_modifier(bold),
             Role::Quiet => Style::new().add_modifier(Modifier::DIM),
             Role::Hushed => Style::new().add_modifier(Modifier::DIM | Modifier::ITALIC),
-            Role::Accent => Style::new().fg(Color::Magenta).add_modifier(bold),
-            Role::Literal => Style::new().fg(Color::Magenta),
+            Role::Accent => Style::new().fg(SKY).add_modifier(bold),
+            Role::Literal => Style::new().fg(SKY),
             Role::Good => Style::new().fg(Color::Green).add_modifier(bold),
             Role::Warning => Style::new().fg(Color::Yellow).add_modifier(bold),
             Role::Bad => Style::new().fg(Color::Red),
             Role::Chip => Style::new().add_modifier(Modifier::REVERSED),
-            Role::Focus => Style::new()
-                .fg(Color::Magenta)
-                .add_modifier(Modifier::REVERSED | bold),
+            Role::Focus => Style::new().fg(SKY).add_modifier(Modifier::REVERSED | bold),
         }
     }
 }

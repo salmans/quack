@@ -49,12 +49,12 @@ AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..............SSSqqqqqqqqqqqqqSSSqqqqq..SSSqqqqq
 
 .  Text: 
-A  Accent: fg=Magenta BOLD
-F  Focus: fg=Magenta BOLD | REVERSED
+A  Accent: fg=Sky BOLD
+F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD
 b  Bad: fg=Red
 g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC
-l  Literal: fg=Magenta
+l  Literal: fg=Sky
 q  Quiet: DIM
 w  Warning: fg=Yellow BOLD
