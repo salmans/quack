@@ -271,14 +271,14 @@ pub(crate) fn render(inner: &impl Inner) -> View {
     View { status, panes }
 }
 
-/// The feedback pane, or what it is for while it has no read in it.
+/// The feedback pane, or what it is for while the piece on screen has no read.
 fn feedback(inner: &impl Inner) -> Pane {
     let pane = pick::pane::<Opinions>(inner);
     match &pane.body {
         Body::Items(items) if items.is_empty() => Pane {
             body: Body::Prose(
-                "The agent's read of each piece shows here: what it makes of the piece, and its \
-                 observations, which you may batch, dismiss or open."
+                "The agent's read of the piece on screen shows here: what it makes of the piece, \
+                 and its observations, which you may batch, dismiss or open."
                     .into(),
             ),
             ..pane
@@ -1230,7 +1230,7 @@ mod tests {
     }
 
     #[test]
-    fn the_feedback_pane_says_what_it_is_for_until_a_read_is_given() {
+    fn the_feedback_pane_says_what_it_is_for_until_the_piece_on_screen_is_read() {
         let view = render(&Fake::walking().shown(1, 9));
         assert_eq!(
             view.panes[3],
@@ -1238,14 +1238,19 @@ mod tests {
                 id: "feedback".into(),
                 title: "Feedback".into(),
                 body: Body::Prose(
-                    "The agent's read of each piece shows here: what it makes of the piece, and \
-                     its observations, which you may batch, dismiss or open."
+                    "The agent's read of the piece on screen shows here: what it makes of the \
+                     piece, and its observations, which you may batch, dismiss or open."
                         .into()
                 ),
             }
         );
-        let view = render(&opinions());
-        assert!(matches!(&view.panes[3].body, Body::Items(items) if items.len() == 6));
+        let earlier_only = render(&opinions());
+        assert!(matches!(&earlier_only.panes[3].body, Body::Prose(_)));
+        let read = Fake::walking()
+            .shown(1, 9)
+            .read("Fine.", &[(2, 3, Kind::Concern, "It ignores errors.")]);
+        let view = render(&read);
+        assert!(matches!(&view.panes[3].body, Body::Items(items) if items.len() == 2));
     }
 
     #[test]

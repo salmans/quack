@@ -473,26 +473,31 @@ impl Listing for Opinions {
     type Subject = Line;
     type Verb = Handling;
 
+    // Only the read of the piece on screen; earlier reads stay reachable by number in a command.
     fn subjects(inner: &impl Inner) -> Vec<Line> {
-        let mut noted = Noted::every(inner);
+        let Some(here) = inner.position().piece else {
+            return Vec::new();
+        };
+        let Some((piece, read)) = inner
+            .accounts()
+            .into_iter()
+            .find(|account| account.piece.span == here.span)
+            .and_then(|account| account.read.map(|read| (account.piece, read)))
+        else {
+            return Vec::new();
+        };
+        let mut noted: Vec<Noted> = Noted::every(inner)
+            .into_iter()
+            .filter(|n| n.piece().span == piece.span)
+            .collect();
         noted.sort_by_key(|n| {
             let dismissed = matches!(n.observation().state, State::Dismissed(_));
             (dismissed, n.number())
         });
-        let mut rows = Vec::new();
-        for account in inner.accounts().into_iter().rev() {
-            let Some(read) = account.read else { continue };
-            let span = account.piece.span.clone();
-            rows.push(Line::Read(account.piece, read));
-            rows.extend(
-                noted
-                    .iter()
-                    .filter(|n| n.piece().span == span)
-                    .cloned()
-                    .map(Line::Observation),
-            );
-        }
-        rows
+        let rows = [Line::Read(piece, read)];
+        rows.into_iter()
+            .chain(noted.into_iter().map(Line::Observation))
+            .collect()
     }
 
     // An observation is its number alone; a read's id has words in it, so the two never meet.
@@ -1144,15 +1149,23 @@ mod tests {
         fake
     }
 
+    /// The opinions with the fold shown again, so its read is the one on screen.
+    fn revisited() -> Fake {
+        opinions().titled(1, 9, "the fold")
+    }
+
+    /// Each row of the feedback pane as its id, label, depth, tone and verbs.
+    fn feedback_rows(fake: &Fake) -> Vec<(String, String, u8, Tone, Vec<String>)> {
+        items(pane::<Opinions>(fake))
+            .into_iter()
+            .map(|item| (item.id, item.label, item.depth, item.tone, item.verbs))
+            .collect()
+    }
+
     #[test]
-    fn feedback_rows_are_each_read_newest_first_over_its_observations_dismissed_last() {
-        let rows: Vec<(String, String, u8, Tone, Vec<String>)> =
-            items(pane::<Opinions>(&opinions()))
-                .into_iter()
-                .map(|item| (item.id, item.label, item.depth, item.tone, item.verbs))
-                .collect();
+    fn feedback_rows_are_the_read_of_the_piece_on_screen_over_its_observations() {
         assert_eq!(
-            rows,
+            feedback_rows(&opinions()),
             [
                 row("read a.rs:10-12", "the end", 0, Tone::Plain, &[]),
                 row(
@@ -1169,6 +1182,15 @@ mod tests {
                     Tone::Settled,
                     &["open"]
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn showing_an_earlier_piece_again_brings_back_its_read_with_the_dismissed_last() {
+        assert_eq!(
+            feedback_rows(&revisited()),
+            [
                 row("read a.rs:1-9", "the fold", 0, Tone::Plain, &[]),
                 row(
                     "2",
@@ -1196,8 +1218,17 @@ mod tests {
     }
 
     #[test]
+    fn a_new_piece_before_its_read_leaves_the_earlier_reads_off_the_pane() {
+        let fake = Fake::walking()
+            .shown(1, 9)
+            .read("Fine.", &[(2, 3, Kind::Concern, "It ignores errors.")])
+            .titled(10, 12, "the end");
+        assert!(items(pane::<Opinions>(&fake)).is_empty());
+    }
+
+    #[test]
     fn a_confirmed_recommendation_waits_and_offers_only_dismiss_and_open() {
-        let fake = opinions();
+        let fake = revisited();
         fake.confirm(2).unwrap();
         let rendered = items(pane::<Opinions>(&fake));
         let confirmed = rendered.iter().find(|item| item.id == "2").unwrap();
@@ -1212,7 +1243,7 @@ mod tests {
     #[test]
     fn a_read_row_gives_the_overall_and_the_place_and_an_observation_its_sentence_lines_and_state()
     {
-        let rendered = items(pane::<Opinions>(&opinions()));
+        let rendered = items(pane::<Opinions>(&revisited()));
         let detail = |id: &str| {
             rendered
                 .iter()
@@ -1242,7 +1273,9 @@ mod tests {
             ]
         );
         assert_eq!(detail("3")[2], "Dismissed: we wrap at 100.");
-        assert_eq!(detail("5")[2], "Recorded as finding 1.");
+        let end = items(pane::<Opinions>(&opinions()));
+        let recorded = end.iter().find(|item| item.id == "5").unwrap();
+        assert_eq!(recorded.detail[2], "Recorded as finding 1.");
     }
 
     #[test]
@@ -1253,7 +1286,7 @@ mod tests {
 
     #[test]
     fn batch_on_a_recommendation_confirms_it_and_tells_the_agent_at_once() {
-        let fake = opinions();
+        let fake = revisited();
         let mut review = Review::default();
         review
             .act(
@@ -1302,7 +1335,7 @@ mod tests {
 
     #[test]
     fn restore_by_pick_stands_the_observation_again_and_says_so_with_the_next_tell() {
-        let fake = opinions();
+        let fake = revisited();
         let mut review = Review::default();
         pick(&mut review, &fake, "feedback", "1", "restore").unwrap();
         assert_eq!(fake.observation(1).state, State::Standing);
@@ -1325,7 +1358,13 @@ mod tests {
     #[test]
     fn open_on_an_observation_opens_the_editor_at_its_lines() {
         assert_eq!(
-            pick(&mut Review::default(), &opinions(), "feedback", "1", "open"),
+            pick(
+                &mut Review::default(),
+                &revisited(),
+                "feedback",
+                "1",
+                "open"
+            ),
             Ok(vec![Effect::Edit(span("a.rs", 2, 3))])
         );
     }
@@ -1335,7 +1374,7 @@ mod tests {
         assert_eq!(
             pick(
                 &mut Review::default(),
-                &opinions(),
+                &revisited(),
                 "feedback",
                 "read a.rs:1-9",
                 "open"

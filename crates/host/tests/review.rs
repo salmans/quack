@@ -1268,8 +1268,8 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
     assert_eq!(
         view.panes[3].body,
         Body::Prose(
-            "The agent's read of each piece shows here: what it makes of the piece, and its \
-             observations, which you may batch, dismiss or open."
+            "The agent's read of the piece on screen shows here: what it makes of the piece, and \
+             its observations, which you may batch, dismiss or open."
                 .into()
         )
     );
@@ -1416,7 +1416,13 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
         "{summary}"
     );
 
+    // The pane holds only the read of the piece on screen, and an earlier read survives reopening.
+    let view = skill.render().await?;
+    assert!(matches!(&view.panes[3].body, Body::Prose(_)));
     let mut skill = skill.reopen().await?;
+    skill
+        .call("show", &piece("lib.rs", 1, 8, "the Celsius newtype"))
+        .await??;
     assert_eq!(items(&skill.render().await?, "feedback"), feedback);
     Ok(())
 }
