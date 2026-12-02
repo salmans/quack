@@ -104,8 +104,8 @@ impl Walker {
         self.walking()?.show(piece)
     }
 
-    pub(crate) fn skip(&mut self, span: Span) -> Result<(), Refusal> {
-        self.walking()?.skip(&span)
+    pub(crate) fn skip(&mut self, span: Span, hint: Option<String>) -> Result<(), Refusal> {
+        self.walking()?.skip(&span, hint)
     }
 
     /// Takes a reference before its file is measured, in a stage that allows one.
@@ -372,9 +372,9 @@ impl Walking {
         Ok(())
     }
 
-    fn skip(&mut self, span: &Span) -> Result<(), Refusal> {
+    fn skip(&mut self, span: &Span, hint: Option<String>) -> Result<(), Refusal> {
         let site = self.part.current.site(span)?;
-        self.part.current.skip(site);
+        self.part.current.skip(site, hint);
         Ok(())
     }
 
@@ -620,6 +620,7 @@ mod tests {
             progress: Progress::Pending,
             shown: 0,
             skipped: 0,
+            skims: Vec::new(),
         }
     }
 
@@ -1018,7 +1019,7 @@ mod tests {
     #[test]
     fn skip_is_refused_while_planning() {
         assert_eq!(
-            planned().skip(span("a.rs", 1, 3)),
+            planned().skip(span("a.rs", 1, 3), None),
             Err(Refusal::WrongStage(Stage::Planning))
         );
     }
@@ -1026,15 +1027,38 @@ mod tests {
     #[test]
     fn skip_counts_its_lines_as_skipped() {
         let mut walker = walking();
-        walker.skip(span("a.rs", 1, 5)).unwrap();
+        walker.skip(span("a.rs", 1, 5), None).unwrap();
         assert_eq!(coverage(&walker, 0), (0, 5));
+    }
+
+    #[test]
+    fn skip_keeps_each_skim_with_its_hint_in_order_and_a_blank_hint_as_none() {
+        let mut walker = walking();
+        walker
+            .skip(span("a.rs", 1, 5), Some("The imports.".into()))
+            .unwrap();
+        walker.skip(span("a.rs", 6, 9), Some("  ".into())).unwrap();
+        walker.skip(span("a.rs", 10, 12), None).unwrap();
+        let skim = |first, last, hint: Option<&str>| contract::Skim {
+            first,
+            last,
+            hint: hint.map(Into::into),
+        };
+        assert_eq!(
+            sections(&walker)[0].skims,
+            [
+                skim(1, 5, Some("The imports.")),
+                skim(6, 9, None),
+                skim(10, 12, None)
+            ]
+        );
     }
 
     #[test]
     fn skip_keeps_the_current_piece() {
         let mut walker = walking();
         walker.show(piece("a.rs", 1, 3)).unwrap();
-        walker.skip(span("a.rs", 4, 9)).unwrap();
+        walker.skip(span("a.rs", 4, 9), None).unwrap();
         let position = walker.position();
         assert_eq!(position.piece, Some(piece("a.rs", 1, 3)));
         assert_eq!(position.pieces, 1);
@@ -1043,14 +1067,14 @@ mod tests {
     #[test]
     fn skip_has_no_length_limit() {
         let mut walker = walking();
-        walker.skip(span("a.rs", 1, 100)).unwrap();
+        walker.skip(span("a.rs", 1, 100), None).unwrap();
         assert_eq!(coverage(&walker, 0), (0, 100));
     }
 
     #[test]
     fn skip_outside_the_current_section_is_off_section() {
         assert_eq!(
-            walking().skip(span("c.rs", 1, 3)),
+            walking().skip(span("c.rs", 1, 3), None),
             Err(Refusal::OffSection("a.rs".into()))
         );
     }
@@ -1058,7 +1082,7 @@ mod tests {
     #[test]
     fn skip_outside_the_file_is_out_of_range() {
         assert_eq!(
-            walking().skip(span("a.rs", 0, 3)),
+            walking().skip(span("a.rs", 0, 3), None),
             Err(Refusal::OutOfRange(100))
         );
     }
@@ -1074,15 +1098,15 @@ mod tests {
     #[test]
     fn lines_skipped_twice_count_once() {
         let mut walker = walking();
-        walker.skip(span("a.rs", 1, 10)).unwrap();
-        walker.skip(span("a.rs", 1, 10)).unwrap();
+        walker.skip(span("a.rs", 1, 10), None).unwrap();
+        walker.skip(span("a.rs", 1, 10), None).unwrap();
         assert_eq!(coverage(&walker, 0), (0, 10));
     }
 
     #[test]
     fn a_line_shown_after_a_skip_counts_as_shown() {
         let mut walker = walking();
-        walker.skip(span("a.rs", 1, 10)).unwrap();
+        walker.skip(span("a.rs", 1, 10), None).unwrap();
         walker.show(piece("a.rs", 8, 12)).unwrap();
         assert_eq!(coverage(&walker, 0), (5, 7));
     }
@@ -1091,7 +1115,7 @@ mod tests {
     fn a_line_skipped_after_a_show_counts_as_shown() {
         let mut walker = walking();
         walker.show(piece("a.rs", 8, 12)).unwrap();
-        walker.skip(span("a.rs", 1, 100)).unwrap();
+        walker.skip(span("a.rs", 1, 100), None).unwrap();
         assert_eq!(coverage(&walker, 0), (5, 95));
     }
 
@@ -1113,7 +1137,7 @@ mod tests {
     #[test]
     fn advance_after_only_a_skip_is_allowed() {
         let mut walker = walking();
-        walker.skip(span("a.rs", 1, 3)).unwrap();
+        walker.skip(span("a.rs", 1, 3), None).unwrap();
         assert_eq!(walker.advance(), Ok(()));
     }
 
@@ -1186,7 +1210,7 @@ mod tests {
     fn coverage_survives_moving_on() {
         let mut walker = walking();
         walker.show(piece("a.rs", 1, 3)).unwrap();
-        walker.skip(span("a.rs", 4, 10)).unwrap();
+        walker.skip(span("a.rs", 4, 10), None).unwrap();
         walker.advance().unwrap();
         assert_eq!(coverage(&walker, 0), (3, 7));
     }
@@ -1287,7 +1311,7 @@ mod tests {
     fn skip_keeps_the_reference() {
         let mut walker = walking();
         refer(&mut walker, &tree(), reference("b.rs", 1, 3)).unwrap();
-        walker.skip(span("a.rs", 1, 10)).unwrap();
+        walker.skip(span("a.rs", 1, 10), None).unwrap();
         assert_eq!(screen(&walker), on_screen("b.rs", 1, 3));
     }
 

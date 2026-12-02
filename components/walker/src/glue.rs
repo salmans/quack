@@ -40,8 +40,8 @@ impl Guest for Component {
         STATE.with_borrow_mut(|w| w.show(piece))
     }
 
-    fn skip(span: Span) -> Result<(), Refusal> {
-        STATE.with_borrow_mut(|w| w.skip(span))
+    fn skip(span: Span, hint: Option<String>) -> Result<(), Refusal> {
+        STATE.with_borrow_mut(|w| w.skip(span, hint))
     }
 
     async fn refer(reference: Reference) -> Result<(), Refusal> {

@@ -1,7 +1,8 @@
 use crate::bindings::exports::quack::skill::session::{Body, Effect, Item, Pane, Pick, Tone};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{self, Kind, State};
-use crate::bindings::quack::walk::walker::{Omission, Part, Progress, Section};
+use crate::bindings::quack::walk::walker::{Omission, Part, Progress, Section, Skim};
+use crate::bindings::quack::workspace::files::Span;
 use crate::command;
 use crate::inner::Inner;
 use crate::refusal::Refusal;
@@ -29,7 +30,6 @@ pub(crate) trait Listing {
         Self::subjects(inner)
     }
     fn id(subject: &Self::Subject) -> String;
-
     fn label(subject: &Self::Subject) -> String;
     fn detail(subject: &Self::Subject) -> Vec<String>;
     fn tone(subject: &Self::Subject) -> Tone;
@@ -142,23 +142,40 @@ pub(crate) enum Row {
     Part(Ordinal, Part),
     /// A section with its place across the plan.
     Section(Ordinal, Section),
+    /// Lines the agent skipped in a section, with the section's place and path.
+    Skimmed(Ordinal, String, Skim),
     /// The heading over what is left out, with how many things are.
     LeftOut(usize),
     /// One thing left out, with its place in the list.
     Omitted(Ordinal, Omission),
 }
 
-/// What the owner may do to a row, with the part or section it is done to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the owner may do to a row, with the part, section or skipped lines it is done to.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PlanVerb {
     Delegate(Target),
+    /// Opens skipped lines in the owner's editor.
+    Open(Span),
+    /// Asks the agent to walk the owner through skipped lines, given with the agent's hint.
+    Ask(Span, Option<String>),
 }
 
 impl Verb for PlanVerb {
     fn name(&self) -> &'static str {
         match self {
             Self::Delegate(_) => "delegate",
+            Self::Open(_) => "open",
+            Self::Ask(..) => "ask",
         }
+    }
+}
+
+/// The lines of a skim in its section's file.
+fn skimmed(path: &str, skim: &Skim) -> Span {
+    Span {
+        path: path.to_owned(),
+        first: skim.first,
+        last: skim.last,
     }
 }
 
@@ -182,6 +199,12 @@ impl Listing for Parts {
             rows.push(Row::Part(ordinal, part.clone()));
             for (ordinal, section) in sections {
                 rows.push(Row::Section(ordinal, section.clone()));
+                rows.extend(
+                    section
+                        .skims
+                        .iter()
+                        .map(|skim| Row::Skimmed(ordinal, section.path.clone(), skim.clone())),
+                );
             }
         }
         if !plan.left_out.is_empty() {
@@ -198,6 +221,9 @@ impl Listing for Parts {
         match row {
             Row::Part(ordinal, _) => format!("part {ordinal}"),
             Row::Section(ordinal, _) => ordinal.to_string(),
+            Row::Skimmed(ordinal, _, skim) => {
+                format!("{ordinal} skipped {}-{}", skim.first, skim.last)
+            }
             Row::LeftOut(_) => "left out".into(),
             Row::Omitted(ordinal, _) => format!("left out {ordinal}"),
         }
@@ -207,6 +233,10 @@ impl Listing for Parts {
         match row {
             Row::Part(ordinal, part) => format!("{ordinal}. {}", part.title),
             Row::Section(_, section) => section.path.clone(),
+            Row::Skimmed(_, _, skim) => match &skim.hint {
+                Some(hint) => hint.clone(),
+                None => format!("Lines {} to {}, skipped.", skim.first, skim.last),
+            },
             Row::LeftOut(_) => "Left out".into(),
             Row::Omitted(_, omission) => omission.what.clone(),
         }
@@ -216,6 +246,10 @@ impl Listing for Parts {
         match row {
             Row::Part(_, part) => vec![part.about.clone(), view::done(part)],
             Row::Section(_, section) => view::section_lines(section),
+            Row::Skimmed(_, path, skim) => vec![format!(
+                "Lines {} to {} of {path}, skipped without a walk-through.",
+                skim.first, skim.last
+            )],
             Row::LeftOut(things) => vec![format!(
                 "{} in scope that the walk will not visit.",
                 view::count(*things, "thing", "things")
@@ -242,7 +276,7 @@ impl Listing for Parts {
                 Progress::Walked => Tone::Settled,
                 Progress::Delegated => Tone::Muted,
             },
-            Row::LeftOut(_) | Row::Omitted(..) => Tone::Muted,
+            Row::Skimmed(..) | Row::LeftOut(_) | Row::Omitted(..) => Tone::Muted,
         }
     }
 
@@ -250,6 +284,7 @@ impl Listing for Parts {
         match row {
             Row::Part(..) | Row::LeftOut(_) => 0,
             Row::Section(..) | Row::Omitted(..) => 1,
+            Row::Skimmed(..) => 2,
         }
     }
 
@@ -263,6 +298,13 @@ impl Listing for Parts {
             Row::Section(ordinal, section) if open(section) => {
                 vec![PlanVerb::Delegate(Target::Section(*ordinal))]
             }
+            Row::Skimmed(_, path, skim) => {
+                let span = skimmed(path, skim);
+                vec![
+                    PlanVerb::Open(span.clone()),
+                    PlanVerb::Ask(span, skim.hint.clone()),
+                ]
+            }
             Row::Part(..) | Row::Section(..) | Row::LeftOut(_) | Row::Omitted(..) => Vec::new(),
         }
     }
@@ -275,6 +317,18 @@ impl Listing for Parts {
     ) -> Result<Vec<Effect>, Refusal> {
         match verb {
             PlanVerb::Delegate(target) => review.delegate(inner, target),
+            PlanVerb::Open(span) => Ok(vec![Effect::Edit(span)]),
+            PlanVerb::Ask(span, hint) => {
+                let place = format!("lines {} to {} of {}", span.first, span.last, span.path);
+                let text = match hint {
+                    Some(hint) => format!(
+                        "Walk me through {place}. You skipped them with this hint: {}",
+                        Closing(&hint)
+                    ),
+                    None => format!("Walk me through {place}, which you skipped."),
+                };
+                Ok(vec![Effect::Tell(text)])
+            }
         }
     }
 }
@@ -688,6 +742,74 @@ mod tests {
             .into_iter()
             .map(|item| (item.id, item.label, item.depth, item.tone, item.verbs))
             .collect()
+    }
+
+    /// Walking a.rs with lines 40 to 90 skipped with a hint and 91 to 95 without one.
+    fn skimmed() -> Fake {
+        let fake = Fake::walking();
+        fake.skip(span("a.rs", 40, 90), Some("The forwarding impls.".into()))
+            .unwrap();
+        fake.skip(span("a.rs", 91, 95), None).unwrap();
+        fake
+    }
+
+    #[test]
+    fn skipped_lines_are_rows_under_their_section_offering_open_and_ask() {
+        let all = rows(&skimmed());
+        let at = all.iter().position(|row| row.0 == "1").unwrap();
+        assert_eq!(
+            all[at + 1..at + 3],
+            [
+                row(
+                    "1 skipped 40-90",
+                    "The forwarding impls.",
+                    2,
+                    Tone::Muted,
+                    &["open", "ask"]
+                ),
+                row(
+                    "1 skipped 91-95",
+                    "Lines 91 to 95, skipped.",
+                    2,
+                    Tone::Muted,
+                    &["open", "ask"]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn open_on_skipped_lines_opens_the_editor_at_them() {
+        assert_eq!(
+            pick(
+                &mut Review::default(),
+                &skimmed(),
+                "plan",
+                "1 skipped 40-90",
+                "open"
+            ),
+            Ok(vec![Effect::Edit(span("a.rs", 40, 90))])
+        );
+    }
+
+    #[test]
+    fn ask_on_skipped_lines_asks_the_agent_for_them_with_its_hint() {
+        let fake = skimmed();
+        let mut review = Review::default();
+        assert_eq!(
+            pick(&mut review, &fake, "plan", "1 skipped 40-90", "ask"),
+            Ok(vec![Effect::Tell(
+                "Walk me through lines 40 to 90 of a.rs. You skipped them with this hint: The \
+                 forwarding impls."
+                    .into()
+            )])
+        );
+        assert_eq!(
+            pick(&mut review, &fake, "plan", "1 skipped 91-95", "ask"),
+            Ok(vec![Effect::Tell(
+                "Walk me through lines 91 to 95 of a.rs, which you skipped.".into()
+            )])
+        );
     }
 
     fn row(

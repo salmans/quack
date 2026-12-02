@@ -372,7 +372,11 @@ async fn a_whole_short_session() -> Outcome {
     );
     assert_eq!(ids(&view), ["plan", "synopsis", "feedback", "batch"]);
     let tones: Vec<Tone> = items(&view, "plan").into_iter().map(|i| i.tone).collect();
-    assert_eq!(tones, [Tone::Settled, Tone::Settled, Tone::Settled]);
+    // The part, its first file, the lines skipped in it and the second file.
+    assert_eq!(
+        tones,
+        [Tone::Settled, Tone::Settled, Tone::Muted, Tone::Settled]
+    );
 
     assert_eq!(
         skill.act(said("thanks")).await?,
@@ -516,6 +520,7 @@ async fn two_parts_walked_across_and_one_delegated() -> Outcome {
         [
             Tone::Settled,
             Tone::Settled,
+            Tone::Muted,
             Tone::Muted,
             Tone::Muted,
             Tone::Muted,
@@ -1509,6 +1514,7 @@ async fn a_session_recorded_without_reads_replays_to_the_same_walk_and_batch() -
         [
             ("1. the temperatures".to_owned(), Tone::Plain),
             ("lib.rs".to_owned(), Tone::Settled),
+            ("Lines 15 to 24, skipped.".to_owned(), Tone::Muted),
             ("table.rs".to_owned(), Tone::Pending),
         ]
     );

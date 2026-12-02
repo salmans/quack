@@ -56,8 +56,8 @@ impl Walk for Imports {
         walker::show(&piece)
     }
 
-    fn skip(&self, span: Span) -> Result<(), walker::Refusal> {
-        walker::skip(&span)
+    fn skip(&self, span: Span, hint: Option<String>) -> Result<(), walker::Refusal> {
+        walker::skip(&span, hint.as_deref())
     }
 
     async fn refer(&self, reference: walker::Reference) -> Result<(), walker::Refusal> {

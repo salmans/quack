@@ -9,7 +9,7 @@ pub(crate) trait Walk {
     async fn propose(&self, outline: Outline) -> Result<Plan, walker::Refusal>;
     fn begin(&self) -> Result<(), walker::Refusal>;
     fn show(&self, piece: Piece) -> Result<(), walker::Refusal>;
-    fn skip(&self, span: Span) -> Result<(), walker::Refusal>;
+    fn skip(&self, span: Span, hint: Option<String>) -> Result<(), walker::Refusal>;
     async fn refer(&self, reference: walker::Reference) -> Result<(), walker::Refusal>;
     fn advance(&self) -> Result<(), walker::Refusal>;
     fn delegate(&self, section: u32) -> Result<(), walker::Refusal>;

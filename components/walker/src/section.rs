@@ -22,6 +22,8 @@ pub(crate) struct Section {
     fate: Fate,
     shown: Lines,
     skipped: Lines,
+    /// Each skip with its hint, in the order it was made.
+    skims: Vec<(Site, Option<String>)>,
 }
 
 impl Section {
@@ -33,6 +35,7 @@ impl Section {
             fate: Fate::Pending,
             shown: Lines::default(),
             skipped: Lines::default(),
+            skims: Vec::new(),
         }
     }
 
@@ -55,8 +58,10 @@ impl Section {
         self.shown.add(site);
     }
 
-    pub(crate) fn skip(&mut self, site: Site) {
+    pub(crate) fn skip(&mut self, site: Site, hint: Option<String>) {
         self.skipped.add(site);
+        let hint = hint.filter(|hint| !hint.trim().is_empty());
+        self.skims.push((site, hint));
     }
 
     /// Marks the section walked, once something in it has been shown or skipped.
@@ -80,6 +85,18 @@ impl Section {
             },
             shown: self.shown.count(),
             skipped: self.skipped.count() - self.skipped.overlap(&self.shown),
+            skims: self
+                .skims
+                .iter()
+                .map(|(site, hint)| {
+                    let span = site.span(&self.path);
+                    contract::Skim {
+                        first: span.first,
+                        last: span.last,
+                        hint: hint.clone(),
+                    }
+                })
+                .collect(),
         }
     }
 }

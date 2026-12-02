@@ -43,6 +43,14 @@ interface walker {
     delegated,
   }
 
+  /// Lines skipped without a walk-through, with the one line the agent gave about them.
+  record skim {
+    first: u32,
+    last: u32,
+    /// What the lines hold, for the owner to ask about; none for a skip made without one.
+    hint: option<string>,
+  }
+
   record section {
     path: string,
     lines: u32,
@@ -50,8 +58,10 @@ interface walker {
     progress: progress,
     /// Lines put in front of the owner as pieces.
     shown: u32,
-    /// Lines named as plumbing and skipped.
+    /// Lines skipped without a walk-through.
     skipped: u32,
+    /// Each skip of this section, in the order it was made.
+    skims: list<skim>,
   }
 
   /// A part of the plan with its sections, in walking order.
@@ -167,7 +177,8 @@ interface walker {
   /// Puts a reference in front of the owner, replacing an earlier one; it changes nothing in the
   /// walk. While walking or finished.
   refer: async func(reference: reference) -> result<_, refusal>;
-  skip: func(span: span) -> result<_, refusal>;
+  /// Covers lines of the current section without showing them, with what they hold.
+  skip: func(span: span, hint: option<string>) -> result<_, refusal>;
   /// Closes the current section as walked and makes the next pending one current.
   advance: func() -> result<_, refusal>;
   /// Marks a pending or current section, by its index across the plan, as delegated.

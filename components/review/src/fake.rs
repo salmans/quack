@@ -385,6 +385,7 @@ impl Walk for Fake {
                     progress: Progress::Pending,
                     shown: 0,
                     skipped: 0,
+                    skims: Vec::new(),
                 });
             }
             parts.push(Part {
@@ -459,11 +460,17 @@ impl Walk for Fake {
         Ok(())
     }
 
-    fn skip(&self, span: Span) -> Result<(), walker::Refusal> {
+    fn skip(&self, span: Span, hint: Option<String>) -> Result<(), walker::Refusal> {
         let length = self.site(&span)?;
         let mut walk = self.walk.borrow_mut();
         let index = walk.current.unwrap();
-        walk.section(index).unwrap().skipped += length;
+        let section = walk.section(index).unwrap();
+        section.skipped += length;
+        section.skims.push(walker::Skim {
+            first: span.first,
+            last: span.last,
+            hint,
+        });
         Ok(())
     }
 

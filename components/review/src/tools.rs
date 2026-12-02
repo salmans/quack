@@ -404,14 +404,19 @@ impl Tool for Refer {
     }
 }
 
-/// Names lines of the current section's file as plumbing: forwarding code, boilerplate,
-/// anything with nothing to decide. They count as covered without being shown. Say one line
-/// about them to the owner.
+/// Covers lines of the current section's file without showing them: plumbing, boilerplate, or
+/// code that is sound and does the obvious thing, with nothing to decide. They count as covered.
+/// Give a hint, and say that one line to the owner.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Skip {
     path: Path,
     first: First,
     last: Last,
+    /// One plain sentence saying what the lines hold and why they need no walk-through, such as
+    /// "The forwarding impls for Display and Debug, nothing to decide there." The owner sees it
+    /// under the file in the plan box and may ask you for the lines.
+    #[serde(default)]
+    hint: Option<Text>,
 }
 
 impl Tool for Skip {
@@ -419,11 +424,19 @@ impl Tool for Skip {
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         let span = span(self.path, self.first, self.last);
-        let text = format!(
-            "Lines {} to {} of {} are skipped as plumbing.",
-            span.first, span.last, span.path
-        );
-        inner.skip(span)?;
+        // A skip without a hint keeps the reply it had before hints, so older sessions replay.
+        let text = match &self.hint {
+            Some(_) => format!(
+                "Lines {} to {} of {} are skipped. The owner sees your hint under {} in the plan \
+                 box and may ask you for them.",
+                span.first, span.last, span.path, span.path
+            ),
+            None => format!(
+                "Lines {} to {} of {} are skipped as plumbing.",
+                span.first, span.last, span.path
+            ),
+        };
+        inner.skip(span, self.hint.map(|hint| hint.to_string()))?;
         Ok(text.into())
     }
 }
@@ -1398,6 +1411,36 @@ mod tests {
             agent(&Fake::walking(), "skip", args),
             Ok("Lines 40 to 90 of a.rs are skipped as plumbing.".into())
         );
+    }
+
+    #[test]
+    fn skip_with_a_hint_keeps_it_for_the_owner_and_says_where_it_shows() {
+        let fake = Fake::walking();
+        let args = json!({
+            "path": "a.rs",
+            "first": 40,
+            "last": 90,
+            "hint": "The forwarding impls, nothing to decide there."
+        });
+        assert_eq!(
+            agent(&fake, "skip", args),
+            Ok(
+                "Lines 40 to 90 of a.rs are skipped. The owner sees your hint under a.rs in the \
+                 plan box and may ask you for them."
+                    .into()
+            )
+        );
+        let plan = fake.plan().unwrap();
+        assert_eq!(
+            plan.parts[0].sections[0].skims[0].hint.as_deref(),
+            Some("The forwarding impls, nothing to decide there.")
+        );
+    }
+
+    #[test]
+    fn skip_with_a_blank_hint_is_malformed() {
+        let args = json!({"path": "a.rs", "first": 40, "last": 90, "hint": " "});
+        assert!(agent(&Fake::walking(), "skip", args).is_err());
     }
 
     #[test]
