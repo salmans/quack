@@ -381,11 +381,13 @@ fn the_status_line_names_the_model_and_the_following_editor() {
 
 #[test]
 fn a_header_meters_what_it_heads() {
-    let shown = render(&screen(
+    let mut screen = screen(
         80,
         24,
         view("plan").items("plan", super::fixture::plan(7)).build(),
-    ));
+    );
+    screen.arrange("pane \"plan\" column main".parse().unwrap());
+    let shown = render(&screen);
     assert!(shown.contains("━━━━ 4/4"), "{shown}");
     assert!(shown.contains("━─── 2/5"), "{shown}");
 }

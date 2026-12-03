@@ -4,7 +4,7 @@ use host::{Command, Manifest, Remark, Span, View};
 use ratatui::layout::Rect;
 
 use crate::arrangement::{Arrangement, Zoom};
-use crate::board::{Board, Shown};
+use crate::board::{Board, PaneId, Shown};
 use crate::conversation::{Agent, Conversation, Entry, Opener, Rows, Transcript};
 use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
@@ -29,6 +29,8 @@ pub struct Screen {
     /// The owner's wishes about where the panes go, which the caller keeps.
     pub(crate) arrangement: Arrangement,
     pub(crate) zoom: Zoom,
+    /// The panes that are zoomed on while they have focus.
+    pub(crate) zooming: Vec<PaneId>,
     pub(crate) look: Look,
     /// The model the agent runs, once it has said.
     pub(crate) model: Option<String>,
@@ -65,6 +67,7 @@ impl Screen {
             reading: Reading::Pane,
             arrangement: Arrangement::default(),
             zoom: Zoom::Off,
+            zooming: Vec::new(),
             look: Look::default(),
             model: None,
             spin: 0,
@@ -75,6 +78,12 @@ impl Screen {
     /// How the screen is coloured. Files loaded after it are highlighted in its theme.
     pub fn look(&mut self, look: Look) {
         self.look = look;
+    }
+
+    /// The panes, by id, that are zoomed on for as long as they have focus.
+    pub fn zooming(&mut self, panes: &[String]) {
+        self.zooming = panes.iter().cloned().map(PaneId).collect();
+        self.settle();
     }
 
     /// The model the agent runs, as the agent names it.
@@ -108,10 +117,12 @@ impl Screen {
         self.settle();
     }
 
-    /// After the panes, the arrangement or the zoom changed: a zoom on a place no longer there
-    /// ends, focus leaves what is not drawn, and what is drawn counts as seen.
+    /// After the panes, the arrangement, the zoom or the focus changed: a zoom on a place no
+    /// longer there ends, a declined zoom is forgotten once focus has left its pane, focus leaves
+    /// what is not drawn, and what is drawn counts as seen.
     pub(crate) fn settle(&mut self) {
-        if self.zoom != Zoom::Off && layout::zoomed(self).is_none() {
+        if matches!(self.zoom, Zoom::Pane(_) | Zoom::Conversation) && layout::zoomed(self).is_none()
+        {
             self.zoom = Zoom::Off;
         }
         let stops = layout::stops(self);
@@ -126,6 +137,11 @@ impl Screen {
                     *focus = Focus::Input;
                 }
             }
+        }
+        if let Zoom::Declined(id) = &self.zoom
+            && self.focus.resting().pane() != Some(id)
+        {
+            self.zoom = Zoom::Off;
         }
         if let Placement::Fits(areas) = layout::place(self.area, self) {
             for (n, _) in areas.panes {
@@ -269,6 +285,7 @@ impl Screen {
     /// Focus returns to the input line, which is home: where the owner's typing always goes.
     pub(crate) fn home(&mut self) {
         self.focus = Focus::Input;
+        self.settle();
     }
 
     /// Keeps the input's cursor row in view.
@@ -279,14 +296,15 @@ impl Screen {
     }
 
     /// Each place focus can rest with its jump key after `C-x`: the conversation, the input line,
-    /// then the view's panes in order.
+    /// then the view's panes in order. A pane's key comes from its id, which does not change,
+    /// so the key stays whatever the pane's title becomes.
     pub(crate) fn jumps(&self) -> Vec<(Stop, char)> {
         let stops = [Stop::Conversation, Stop::Input]
             .into_iter()
             .chain((0..self.panes.len()).map(Stop::Pane));
         let names = [CONVERSATION, INPUT]
             .into_iter()
-            .chain(self.panes.iter().map(|p| p.title.as_str()));
+            .chain(self.panes.iter().map(|p| p.id.0.as_str()));
         stops
             .zip(keymap::jumps(names))
             .filter_map(|(stop, key)| key.map(|key| (stop, key)))

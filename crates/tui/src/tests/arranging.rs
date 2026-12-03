@@ -649,3 +649,72 @@ fn damage_names_its_line() {
         assert_eq!(damage.to_string(), said, "{text:?}");
     }
 }
+
+#[test]
+fn a_pane_keeps_its_column_and_its_key_when_other_panes_go_and_titles_change() {
+    let mut screen = four(80, 24);
+    let places = |screen: &Screen| {
+        ["plan", "batch", "notes"].map(|id| {
+            let n = screen.panes.iter().position(|p| p.id.0 == id).unwrap();
+            (layout::column(screen, n), screen.jump_key(Stop::Pane(n)))
+        })
+    };
+    let before = places(&screen);
+    let mut changed = view(batch());
+    changed.panes.remove(CODE);
+    changed.panes[0].title = "Batch of the plan".into();
+    screen.show(changed);
+    assert_eq!(places(&screen), before);
+    assert!(
+        areas(&screen).main.is_empty(),
+        "no pane took the code's place"
+    );
+}
+
+#[test]
+fn a_zooming_pane_is_zoomed_on_while_it_has_focus_and_tab_still_reaches_the_others() {
+    let mut screen = four(80, 24);
+    screen.zooming(&["batch".into()]);
+    assert_eq!(layout::zoomed(&screen), None);
+    chord(&mut screen, char('b'));
+    assert_eq!(layout::zoomed(&screen), Some(Stop::Pane(BATCH)));
+    assert_eq!(areas(&screen).panes.len(), 1);
+    assert_eq!(screen.arrangement, Arrangement::default());
+    press(&mut screen, &[key(KeyCode::Tab)]);
+    assert_eq!(screen.focus.stop(&screen.panes), Stop::Pane(NOTE));
+    assert_eq!(layout::zoomed(&screen), None);
+    press(&mut screen, &[key(KeyCode::BackTab)]);
+    assert_eq!(layout::zoomed(&screen), Some(Stop::Pane(BATCH)));
+    chord(&mut screen, char('l'));
+    assert_eq!(screen.focus.stop(&screen.panes), Stop::Pane(PLAN));
+    assert_eq!(layout::zoomed(&screen), None);
+}
+
+#[test]
+fn a_zoom_that_follows_focus_stays_ended_until_focus_leaves_its_pane() {
+    let mut screen = four(80, 24);
+    screen.zooming(&["batch".into()]);
+    chord(&mut screen, char('b'));
+    assert!(chord(&mut screen, char('1')).is_empty());
+    assert_eq!(layout::zoomed(&screen), None);
+    assert_eq!(screen.focus.stop(&screen.panes), Stop::Pane(BATCH));
+    press(&mut screen, &[ctrl('n')]);
+    assert_eq!(layout::zoomed(&screen), None);
+    chord(&mut screen, char('1'));
+    assert_eq!(screen.zoom, Zoom::Pane(screen.panes[BATCH].id.clone()));
+    chord(&mut screen, char('0'));
+    assert_eq!(layout::zoomed(&screen), None, "C-x 0 ends the owner's zoom");
+    assert_eq!(screen.arrangement, Arrangement::default());
+    press(&mut screen, &[ctrl('g')]);
+    assert_eq!(screen.zoom, Zoom::Off);
+    chord(&mut screen, char('b'));
+    assert_eq!(layout::zoomed(&screen), Some(Stop::Pane(BATCH)));
+    chord(&mut screen, char('0'));
+    assert_eq!(
+        screen.arrangement.visibility(&screen.panes[BATCH].id),
+        Visibility::Hidden,
+        "C-x 0 hides a pane whose zoom follows focus"
+    );
+    assert_eq!(screen.focus, Focus::Input);
+    assert_eq!(screen.zoom, Zoom::Off);
+}

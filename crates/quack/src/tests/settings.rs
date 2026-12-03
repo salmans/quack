@@ -32,7 +32,7 @@ async fn quack_config_makes_the_commented_file_opens_it_and_says_where_it_is() {
     );
     let text = std::fs::read_to_string(&seen).unwrap();
     assert_eq!(text, config::template());
-    for key in ["model", "follow", "theme", "highlight"] {
+    for key in ["model", "follow", "theme", "highlight", "zoom"] {
         assert!(text.contains(&format!("# {key} = \"")), "{text}");
     }
 }
@@ -49,7 +49,7 @@ async fn a_mistake_in_the_config_file_stops_quack_with_one_sentence() {
         failure.to_string(),
         format!(
             "The config file {} has a mistake on line 2. There is no setting named \"folow\"; \
-             the settings are model, follow, theme and highlight.",
+             the settings are model, follow, theme, highlight and zoom.",
             path.display()
         )
     );

@@ -67,6 +67,7 @@ impl Screen {
                 None
             }
         };
+        self.settle();
         self.reveal();
         match intent {
             None if self.arrangement != before => Some(Intent::Arranged(self.arrangement.clone())),
@@ -103,8 +104,13 @@ impl Screen {
         }
         // Focusing the place that has focus would close its mark or its verbs.
         if self.focus.stop(&self.panes) != stop || matches!(self.focus, Focus::List { .. }) {
+            let zoom = layout::zoomed(self);
             self.close();
             self.reach(stop);
+            // A press that zooms moves the text from under the pointer, so it selects nothing.
+            if layout::zoomed(self) != zoom {
+                self.selection = None;
+            }
         }
         if let Some(op) = scroll {
             self.wheel(op);
@@ -223,6 +229,7 @@ impl Screen {
         let at = stops.iter().position(|s| *s == here).unwrap_or(0);
         let next = (at + stops.len()).saturating_add_signed(delta) % stops.len();
         self.focus = Focus::on(stops[next], &self.panes);
+        self.settle();
     }
 
     /// Closes what is open in the focused pane: a mark, a verb list, or the input's attached

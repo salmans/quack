@@ -16,6 +16,7 @@ use crate::editor::{Edit, Editor};
 use crate::follow::{Errand, Fault, Follow, Found, Kind, Order, Piece, Report, Trouble};
 use crate::gist::gist;
 use crate::notes::Notes;
+use crate::settings::Zooms;
 use crate::store::{self, Refusal};
 use crate::talk::{Heard, Talk};
 
@@ -175,6 +176,13 @@ pub(crate) fn serve(inbox: mpsc::UnboundedSender<Input>) -> impl Handler {
     }
 }
 
+/// How the screen starts: the terminal's size, its colours, and the panes that zoom with focus.
+pub(crate) struct Canvas {
+    pub(crate) size: (u16, u16),
+    pub(crate) look: Look,
+    pub(crate) zooms: Zooms,
+}
+
 impl Core {
     pub(crate) fn new(
         session: Session,
@@ -182,11 +190,12 @@ impl Core {
         talk: Talk,
         editor: Editor,
         place: Place,
-        (width, height): (u16, u16),
-        look: Look,
+        canvas: Canvas,
     ) -> Self {
+        let (width, height) = canvas.size;
         let mut screen = Screen::new(manifest, width, height);
-        screen.look(look);
+        screen.look(canvas.look);
+        screen.zooming(canvas.zooms.panes());
         Self {
             session,
             screen,

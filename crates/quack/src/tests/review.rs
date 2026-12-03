@@ -279,7 +279,11 @@ async fn two_blocks_of_text_are_two_paragraphs() {
     let mut bench = Bench::new(script, Editor::Unset).await;
     bench.line("go").await;
     bench.settle().await;
-    let rows = bench.rows();
+    let rows: Vec<String> = bench
+        .rows()
+        .iter()
+        .map(|row| row.split('│').next().unwrap_or_default().trim().to_owned())
+        .collect();
     let first = rows
         .iter()
         .position(|row| row == "The first block.")
@@ -575,7 +579,13 @@ async fn outside_reasons_end_their_sentences_once() {
     let mut bench = Bench::new(script, Editor::Unset).await;
     bench.line("go").await;
     bench.settle().await;
-    let screen = bench.text();
+    // The conversation's column, its wrapped rows joined.
+    let screen = bench
+        .rows()
+        .iter()
+        .map(|row| row.split('│').next().unwrap_or_default().trim())
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
         screen.contains("The agent's turn failed: the model is overloaded."),
         "{screen}"
@@ -637,8 +647,10 @@ async fn a_question_is_answered_from_its_row_in_the_batch_pane() {
     bench.keys(&[KeyCode::Down, KeyCode::Down]).await;
     let screen = bench.text();
     assert!(screen.contains("? 1. the Celsius newtype · 2"), "{screen}");
-    assert!(screen.contains("▸  ? Name the error"), "{screen}");
-    assert!(screen.contains("│     BelowZero?"), "{screen}");
+    assert!(
+        screen.contains("▸  ? Name the error BelowZero?"),
+        "the batch fills the screen while it has focus: {screen}"
+    );
     bench.keys(&[KeyCode::Enter, KeyCode::Enter]).await;
     let rows = bench.rows();
     assert!(

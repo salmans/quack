@@ -221,3 +221,20 @@ fn a_drag_in_a_code_pane_leaves_out_the_line_numbers() {
         "{text:?}"
     );
 }
+
+#[test]
+fn a_click_on_a_zooming_pane_zooms_on_it_and_one_elsewhere_ends_the_zoom() {
+    let mut screen = noted();
+    let notes = notes(&mut screen);
+    let id = screen.panes[notes].id.0.clone();
+    press(&mut screen, &[key(KeyCode::Esc)]);
+    screen.zooming(&[id]);
+    let (column, row) = head(&screen, Stop::Pane(notes));
+    click(&mut screen, column, row);
+    assert_eq!(layout::zoomed(&screen), Some(Stop::Pane(notes)));
+    assert!(screen.selection.is_none());
+    let (column, row) = head(&screen, Stop::Conversation);
+    click(&mut screen, column, row);
+    assert_eq!(screen.focus, Focus::Conversation);
+    assert_eq!(layout::zoomed(&screen), None);
+}

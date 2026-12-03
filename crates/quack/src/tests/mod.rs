@@ -128,8 +128,11 @@ impl Bench {
             talk,
             editor,
             place,
-            (WIDTH, HEIGHT),
-            look,
+            crate::core::Canvas {
+                size: (WIDTH, HEIGHT),
+                look,
+                zooms: crate::settings::Zooms::default(),
+            },
         );
         assert!(matches!(core.open(opening, notes, found).await, Flow::Go));
         Bench {

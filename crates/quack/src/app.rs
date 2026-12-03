@@ -11,7 +11,7 @@ use crate::check;
 use crate::closing::Closing;
 use crate::component::{self, Component};
 use crate::config;
-use crate::core::{self, Core, Input, Opening, Parting};
+use crate::core::{self, Canvas, Core, Input, Opening, Parting};
 use crate::editor::Editor;
 use crate::failure::Failure;
 use crate::follow;
@@ -155,8 +155,11 @@ async fn start(
         talk,
         Editor::from_env(),
         place,
-        size,
-        look,
+        Canvas {
+            size,
+            look,
+            zooms: settings.zoom.value,
+        },
     );
     let ended = shell::run(&mut core, &mut inputs, opening, &notes, found).await;
     let session = core.close().await;

@@ -84,7 +84,10 @@ pub(crate) enum Change {
 /// line until the zoom ends. A zoom is not part of the arrangement and is never saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Zoom {
+    /// No zoom of the owner's: a zooming pane is zoomed on while it has focus.
     Off,
+    /// The owner ended the zoom on this zooming pane, which lasts until focus leaves it.
+    Declined(PaneId),
     Pane(PaneId),
     Conversation,
 }

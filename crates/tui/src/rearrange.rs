@@ -68,13 +68,14 @@ impl Screen {
         self.settle();
         if layout::stops(self).contains(&stop) {
             self.focus = Focus::on(stop, &self.panes);
+            self.settle();
         }
     }
 
-    /// Hides the target, or ends the zoom while one is on.
+    /// Hides the target, or ends the zoom while one the owner made is on.
     pub(crate) fn hide(&mut self) {
-        if self.zoom != Zoom::Off {
-            self.zoom = Zoom::Off;
+        if matches!(self.zoom, Zoom::Pane(_) | Zoom::Conversation) {
+            self.zoom = self.ended();
             self.settle();
             return;
         }
@@ -92,13 +93,22 @@ impl Screen {
 
     /// Zooms on the target, or ends the zoom while one is on.
     pub(crate) fn zoom(&mut self) {
-        self.zoom = match (&self.zoom, self.target()) {
-            (Zoom::Off, Some(Stop::Pane(n))) => Zoom::Pane(self.panes[n].id.clone()),
-            (Zoom::Off, Some(Stop::Conversation)) => Zoom::Conversation,
-            (Zoom::Off, Some(Stop::Input) | None) => Zoom::Off,
-            (Zoom::Pane(_) | Zoom::Conversation, _) => Zoom::Off,
+        self.zoom = match (layout::zoomed(self), self.target()) {
+            (Some(_), _) => self.ended(),
+            (None, Some(Stop::Pane(n))) => Zoom::Pane(self.panes[n].id.clone()),
+            (None, Some(Stop::Conversation)) => Zoom::Conversation,
+            (None, Some(Stop::Input) | None) => self.zoom.clone(),
         };
         self.settle();
+    }
+
+    /// The zoom once the one in force has ended: off, or declined where the focused pane would
+    /// be zoomed on again at once.
+    fn ended(&self) -> Zoom {
+        match self.focus.resting().pane() {
+            Some(id) if self.zooming.contains(id) => Zoom::Declined(id.clone()),
+            _ => Zoom::Off,
+        }
     }
 
     /// Moves the target pane past its neighbour in its column: in the list, the next row; outside
@@ -257,7 +267,7 @@ impl Screen {
 
     /// Changes the arrangement, which ends a zoom first.
     fn arranged(&mut self, change: impl FnOnce(&mut Arrangement)) {
-        self.zoom = Zoom::Off;
+        self.zoom = self.ended();
         change(&mut self.arrangement);
         self.settle();
     }

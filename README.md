@@ -77,18 +77,18 @@ quack check [<session id>] [--accept-divergence]
 
 ### Settings
 
-Four settings stand from session to session: `model`, `follow`, `theme` and `highlight`. Each is
-taken from the first of these that gives it, most specific first:
+Five settings stand from session to session: `model`, `follow`, `theme`, `highlight` and `zoom`.
+Each is taken from the first of these that gives it, most specific first:
 
-1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`;
+1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
-   whenever a flag gives them (the theme and the highlight belong to your terminal and your editor,
-   not to the session, so they are not remembered);
-3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT` (one set
-   to nothing counts as unset);
+   whenever a flag gives them (the theme, the highlight and the zoom belong to your terminal and
+   your editor, not to the session, so they are not remembered);
+3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
+   `QUACK_ZOOM` (one set to nothing counts as unset);
 4. the config file, `$XDG_CONFIG_HOME/quack/config.toml` (by default `~/.config/quack/config.toml`);
 5. quack's default: the agent's own model, Emacs when its server answers, the theme `COLORFGBG`
-   suggests, and a highlight derived from your Emacs theme.
+   suggests, a highlight derived from your Emacs theme, and a zoom on the feedback and the batch.
 
 Every place spells a value the same way. `quack config` opens the file in `$VISUAL` or `$EDITOR`,
 making it first when it is missing, with every setting commented out under a line saying what it
@@ -109,9 +109,12 @@ does and the values it takes, and prints its path when the editor exits:
 
 # The highlight over the piece in Emacs and the code pane: a colour as #rrggbb or a colour name, or face:<emacs face> to inherit that face.
 # highlight = "#2a3340"
+
+# The panes that fill the screen for as long as they have focus: pane ids separated by commas, as the review's code, plan, synopsis, feedback and batch, or none.
+# zoom = "feedback, batch"
 ```
 
-The file is the flat subset of TOML those four need: one `key = "value"` per line (double quotes
+The file is the flat subset of TOML those five need: one `key = "value"` per line (double quotes
 with TOML's escapes, or single quotes taken as they are), `#` comments and blank lines. A mistake
 in it stops quack at start with one sentence naming the file, the line and what is wrong, an
 unknown key included; a missing file is no mistake. A variable holding a value quack cannot use
@@ -217,10 +220,11 @@ line starts with the focused pane's name and lists the keys that work there.
 | `C-x C-c` | quits |
 
 The jump keys follow one rule: the conversation takes `c` and the input line `i`, then each pane in
-the view's order takes the first letter of its title that is still free, skipping the letters other
-`C-x` chords use (`a`, `o`, `p`; the keys that arrange the screen take no letter); a title with no free letter takes the first free letter of the
-alphabet. So `Plan` is `l`, `Batch` is `b`, and of two panes `Batch` and `Backlog` the second gets
-`k`. The code pane's title is the piece's, so its key can change from piece to piece.
+the view's order takes the first letter of its id that is still free, skipping the letters other
+`C-x` chords use (`a`, `o`, `p`; the keys that arrange the screen take no letter); an id with no free
+letter takes the first free letter of the alphabet. A pane's id never changes, so its key does not
+either, whatever its title becomes: the review's code pane is `d`, its plan `l`, its synopsis `s`,
+its feedback `f` and its batch `b`.
 
 All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table):
 
@@ -255,12 +259,15 @@ than the pane, its remark stays pinned as the pane's first rows (up to a quarter
 three, clipped with `…`) while the reply scrolls beneath, whether you follow the latest or scroll:
 the remark pinned is always that of the turn whose row is first under it.
 
-A prose pane in the side column is folded to its title row until it has focus, so the plan and the
-batch keep their room; a long item detail shows `↓` and `↑` in the pane's last column while more of it
+A pane stays in its column whatever the other panes do: the code is in the main column and every
+other pane in the side column, unless you move one, and while there is no code to show the
+conversation takes the main column. A prose pane in the side column is folded to its title row
+until it has focus, so the plan and the batch keep their room, and is unfolded while there is no
+code pane; a long item detail shows `↓` and `↑` in the pane's last column while more of it
 is below or above. When the selected item heads others, as a finding heads its questions, its detail
 takes at most four rows, fewer in a short pane, ending in a quiet note such as `… 6 more rows`, so
 the rows under it stay in sight; `C-v` and `M-v` page through the rest. A label too long for its row
-ends in `…`, and a header's meter gives way before its label does.
+wraps under itself, and a header's meter gives way before its label does.
 
 ### Arranging the screen
 
@@ -275,6 +282,11 @@ out as described above.
   `*` that a prose or code pane's text changed. `C-x` and its key shows it again.
 - `C-x 1` zooms: only the focused pane, with the conversation under it, or only the conversation.
   `C-x 1` again or `C-x 0` ends the zoom; a zoom is never saved.
+- The panes the `zoom` setting names, by default the feedback and the batch, zoom by themselves for
+  as long as they have focus, by a key or a click, and the screen is as it was once focus leaves.
+  `Tab` and the jump keys still reach every pane from there. `C-x 1` ends such a zoom until focus
+  leaves the pane, and `C-x 0` hides the pane as usual. Set `zoom = "none"` to turn this off (see
+  [Settings](#settings)).
 - `C-x C-b` lists every pane in the order the screen shows them, with its column and whether it is
   shown, hidden, folded, zoomed, in the editor or out of room. In the list, `C-n` and `C-p` select,
   `C-t` shows or hides, `M-p` and `M-n` move the pane up or down its column, `←` and `→` move it to

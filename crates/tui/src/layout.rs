@@ -25,11 +25,11 @@
 //! - Until the conversation has its first turn, a view with no code or items pane is the opening:
 //!   its panes are not drawn, and the opening fills the room above the conversation, centred, with
 //!   the mark only where that room has 10 rows or more. The arrangement does not apply to it.
-//! - Each pane has a column. Code panes go in the main column; with no code pane, prose panes do,
-//!   and with neither, items panes do; every other pane goes in the side column. The owner's
-//!   arrangement may put a pane in the other column. In a column, the panes the owner ranked come
-//!   first in the order of their ranks, and the others follow in the view's order. Wishes about a
-//!   pane the view does not have are kept and do nothing.
+//! - Each pane has a column, which no other pane decides, so a pane stays where it is as the
+//!   others come and go: code panes go in the main column and every other pane in the side column.
+//!   The owner's arrangement may put a pane in the other column. In a column, the panes the owner
+//!   ranked come first in the order of their ranks, and the others follow in the view's order.
+//!   Wishes about a pane the view does not have are kept and do nothing.
 //! - The side column is 30% of the width, between 28 and 56 columns. When the owner has set its
 //!   width, it is that share of the width instead, at least 24 columns and leaving the main column
 //!   at least 32.
@@ -46,8 +46,8 @@
 //! - In the main column the panes share the height evenly. In the side column an items pane wants
 //!   as many rows as its items' wrapped labels plus the longest wrapped detail and a verb row, so
 //!   moving the selection never resizes it. A prose pane there wants only its title bar, which is the pane
-//!   folded, unless it has focus, when it wants its whole wrapped text; a code pane there wants the
-//!   whole column. When the panes want more than the column holds, each gets at most an even share
+//!   folded, unless it has focus or the view has no code pane, when it wants its whole wrapped
+//!   text; a code pane there wants the whole column. When the panes want more than the column holds, each gets at most an even share
 //!   of what the panes wanting less leave, so a long plan scrolls instead of pushing the batch off
 //!   screen.
 //! - A pane the owner gave a share of its column's height takes that share, in steps of 10% from
@@ -69,6 +69,10 @@
 //!   it: `C-x 1` again or `C-x 0` ends it and the arrangement is as it was; going to another place
 //!   by its jump key or from the pane list ends it, and any change to the arrangement ends it
 //!   first. While it is on, the strip says "zoomed" and names every pane it hides.
+//! - A pane the caller named as zooming is zoomed on for as long as it has focus and the owner
+//!   has made no zoom of their own. Such a zoom hides no place from Tab or the jump keys, and it
+//!   ends when focus leaves the pane; when the owner ends it with `C-x 1`, it stays off until
+//!   focus leaves. `C-x 0` there hides the pane as it does without a zoom.
 //! - The pane list is a box over the panes, centred, at most 64 columns wide: a row for every pane
 //!   of the view and for the conversation, in the screen's order, then a rule and the list's keys
 //!   wrapped to its width. When it is taller than the room above the input line, it takes that
@@ -94,7 +98,7 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::{Column, Said, Share, Visibility, Width, Zoom};
-use crate::board::{Board, Items, Shown};
+use crate::board::{Board, Items, PaneId};
 use crate::focus::Focus;
 use crate::keymap::{self, Context, Hint, Pending};
 use crate::screen::{Reading, Screen};
@@ -291,13 +295,17 @@ fn fit(area: Rect, screen: &Screen, plan: &Plan, strip: bool) -> (Areas, Vec<usi
     };
 
     let focused = screen.focus.resting().pane();
+    let coded = screen
+        .panes
+        .iter()
+        .any(|p| matches!(p.board, Board::Code(_)));
     let slot = |n: usize, area: Rect| {
         let shown = &screen.panes[n];
         let wishes = screen.arrangement.pane(&shown.id);
         let focused = focused == Some(&shown.id);
         Slot {
             n,
-            want: want(&shown.board, area.width, focused, chrome),
+            want: want(&shown.board, area.width, focused || !coded, chrome),
             share: wishes.map_or(Said::Nothing, |w| w.share),
             focused,
         }
@@ -415,10 +423,15 @@ fn heights(slots: &[Slot], room: u16, least: u16, column: Column) -> Vec<Constra
 
 /// What is drawn before sizes are decided.
 fn plan(screen: &Screen) -> Plan {
+    sketch(screen, zoomed(screen))
+}
+
+/// What is drawn with the screen zoomed on `zoom`, or on nothing.
+fn sketch(screen: &Screen, zoom: Option<Stop>) -> Plan {
     let Columns { main, side } = order(screen);
     let drawn = |n: &usize| !follows(screen, *n);
     let every: Vec<usize> = main.iter().chain(&side).copied().filter(drawn).collect();
-    match zoomed(screen) {
+    match zoom {
         Some(Stop::Pane(zoom)) => Plan {
             main: vec![zoom],
             side: Vec::new(),
@@ -467,19 +480,12 @@ pub(crate) fn order(screen: &Screen) -> Columns {
     if screen.opening() {
         return columns;
     }
-    let kind = |shown: &Shown| match shown.board {
-        Board::Code(_) => 0,
-        Board::Prose(_) => 1,
-        Board::Items(_) => 2,
-    };
-    let panes = &screen.panes;
-    let lead = panes.iter().map(kind).min().unwrap_or(0);
     let mut ranked = Vec::new();
-    for (n, shown) in panes.iter().enumerate() {
+    for (n, shown) in screen.panes.iter().enumerate() {
         let wishes = screen.arrangement.pane(&shown.id);
-        let usual = match kind(shown) == lead {
-            true => Column::Main,
-            false => Column::Side,
+        let usual = match shown.board {
+            Board::Code(_) => Column::Main,
+            Board::Prose(_) | Board::Items(_) => Column::Side,
         };
         let column = wishes.map_or(Said::Nothing, |w| w.column).or(usual);
         let rank = match wishes.map_or(Said::Nothing, |w| w.rank) {
@@ -511,15 +517,24 @@ pub(crate) fn zoomed(screen: &Screen) -> Option<Stop> {
     if screen.opening() {
         return None;
     }
-    match &screen.zoom {
-        Zoom::Off => None,
-        Zoom::Conversation => Some(Stop::Conversation),
-        Zoom::Pane(id) => screen
+    let pane = |id: &PaneId| {
+        screen
             .panes
             .iter()
             .position(|p| p.id == *id)
             .filter(|n| !follows(screen, *n))
-            .map(Stop::Pane),
+            .map(Stop::Pane)
+    };
+    let focused = screen
+        .focus
+        .resting()
+        .pane()
+        .filter(|id| screen.zooming.contains(id));
+    match &screen.zoom {
+        Zoom::Off => focused.and_then(pane),
+        Zoom::Declined(declined) => focused.filter(|id| *id != declined).and_then(pane),
+        Zoom::Conversation => Some(Stop::Conversation),
+        Zoom::Pane(id) => pane(id),
     }
 }
 
@@ -695,8 +710,14 @@ pub(crate) fn cap(height: usize, own: usize, heads: usize) -> usize {
 
 /// Places in Tab order: the shown panes of the main column, then of the side column, then the
 /// conversation while it is drawn and the input line.
+/// A zoom the owner made leaves out what it hides; a zoom that follows focus leaves out nothing,
+/// as it ends when focus moves.
 pub(crate) fn stops(screen: &Screen) -> Vec<Stop> {
-    let plan = plan(screen);
+    let zoom = match screen.zoom {
+        Zoom::Pane(_) | Zoom::Conversation => zoomed(screen),
+        Zoom::Off | Zoom::Declined(_) => None,
+    };
+    let plan = sketch(screen, zoom);
     plan.main
         .into_iter()
         .chain(plan.side)
@@ -782,12 +803,13 @@ fn stack(indices: &[usize], area: Rect, mut constraints: Vec<Constraint>) -> Vec
     indices.iter().copied().zip(areas.iter().copied()).collect()
 }
 
-/// The rows a pane in the side column wants, frame included.
-fn want(board: &Board, width: u16, focused: bool, chrome: Chrome) -> u16 {
+/// The rows a pane in the side column wants, frame included; a prose pane that is not `open` is
+/// folded.
+fn want(board: &Board, width: u16, open: bool, chrome: Chrome) -> u16 {
     let width = text(width.saturating_sub(chrome.sides()));
     let rows = match board {
         Board::Items(items) => height(items, width),
-        Board::Prose(prose) if focused => wrap(&prose.text, width.saturating_sub(1)).len(),
+        Board::Prose(prose) if open => wrap(&prose.text, width.saturating_sub(1)).len(),
         Board::Code(_) => usize::MAX,
         Board::Prose(_) => 0,
     };
