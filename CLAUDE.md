@@ -11,7 +11,7 @@ is uniform plumbing that could run any skill. `README.md` says how to run it.
 
 ```sh
 just gate                      # fmt, clippy -D warnings, components, all tests, wasm validation, capability check
-just components                # build batch, walker, feedback, review; wrap; compose into target/quack/review.wasm
+just components                # build batch, walker, feedback, github, review; wrap; compose into target/quack/review.wasm
 just test                      # components and the probe skill, then cargo test --workspace
 cargo test -p walker           # one crate (component logic is tested natively)
 cargo test -p host --test session a_trap    # tests whose name matches
@@ -27,13 +27,16 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
 
 - `wit/` is the contract. `wit/deps/skill/skill.wit` is what any skill is to the host: a manifest (prompt,
   tools, commands), `call` for the agent's tool calls, `act` for the owner's actions, `render` for the view
-  (panes as data), and effects. `wit/deps/workspace/` is what the host gives a skill: `files` and `history`
-  (read-only git). `batch`, `walk` and `feedback` are the review skill's three inner interfaces.
+  (panes as data), and effects. `wit/deps/workspace/` is what the host gives a skill: `files`, `history`
+  (read-only git) and `forge` (a GET of the forge's API through the owner's `gh`, and a change's commit
+  fetched and checked out under `.quack/changes/`). `batch`, `walk`, `feedback` and `change` (a pull request
+  opened for review) are the review skill's four inner interfaces.
 - `components/` are built for `wasm32-unknown-unknown`, wrapped with `wasm-tools component new`, and composed
   with `wac plug`. They import no `wasi:*`; `just capabilities` asserts each one's exact imports and exports.
   `batch` stores findings, `walker` holds the plan and what has been seen, `feedback` keeps the agent's read of
-  each piece shown and what the owner made of each observation (a recommendation reaches the batch only once the
-  owner confirms it), `review` is the skill: it maps tools, commands and verbs onto the other three and renders
+  each piece shown, what reviewers wrote on the forge, and what the owner made of each observation (a recommendation reaches the batch only once the
+  owner confirms it), `github` knows GitHub (a pull request's reference, its API paths and answers, the ref
+  its head is kept under) and is the only component that imports `forge`, `review` is the skill: it maps tools, commands and verbs onto the other four and renders
   the view. Each has `bindings.rs` (the only declaration of
   contract types), logic modules that take imports as traits, and a thin `glue.rs`.
 - `crates/host` runs a skill with wasmtime. A `Session` is an event log: every `call` and `act` is written

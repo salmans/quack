@@ -2,11 +2,12 @@ use std::cell::RefCell;
 
 use crate::bindings::exports::quack::skill::session::{Action, Effect, Guest, Manifest, View};
 use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
+use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position};
 use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
-use crate::inner::{Batch, History, Reads, Walk};
+use crate::inner::{Batch, History, Pulls, Reads, Walk};
 use crate::refusal::Reader;
 use crate::review::{self, Review};
 use crate::{tools, view};
@@ -114,6 +115,10 @@ impl Batch for Imports {
         findings::reopen(number)
     }
 
+    fn remove(&self, number: Number) -> Result<(), findings::Refusal> {
+        findings::remove(number)
+    }
+
     fn all(&self) -> Vec<Finding> {
         findings::all()
     }
@@ -153,6 +158,14 @@ impl Reads for Imports {
         reads::fulfil(number, finding)
     }
 
+    fn hear(&self, comments: Vec<reads::Comment>) -> Vec<Observation> {
+        reads::hear(&comments)
+    }
+
+    fn heard(&self) -> Vec<Observation> {
+        reads::heard()
+    }
+
     fn accounts(&self) -> Vec<Account> {
         reads::accounts()
     }
@@ -161,5 +174,15 @@ impl Reads for Imports {
 impl History for Imports {
     async fn git(&self, args: Vec<String>) -> Result<String, history::Refusal> {
         history::git(args).await
+    }
+}
+
+impl Pulls for Imports {
+    async fn open(&self, reference: String) -> Result<Pull, pulls::Refusal> {
+        pulls::open(reference).await
+    }
+
+    fn opened(&self) -> Option<Pull> {
+        pulls::opened()
     }
 }

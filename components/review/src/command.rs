@@ -21,6 +21,8 @@ pub(crate) enum Command {
     /// An answer, when one was typed, to the question the owner named or the only one that fits.
     Answer(Scope, Option<Text>),
     Batch,
+    /// Closes the review and erases the session.
+    End,
     /// A verb of the feedback box, done to the observation with this number.
     Treat(Treatment, reads::Number),
 }
@@ -51,7 +53,7 @@ pub(crate) struct Spec {
     parse: fn(&mut Words<'_>) -> Option<Command>,
 }
 
-static SPECS: [Spec; 10] = [
+static SPECS: [Spec; 12] = [
     Spec {
         name: "begin",
         args: "",
@@ -86,6 +88,13 @@ static SPECS: [Spec; 10] = [
         about: "Returns an adopted or set-aside finding to open; a finding is its number or its \
                 name in double quotes.",
         parse: |words| Some(Command::Verb(FindingVerb::Reopen, words.finding()?)),
+    },
+    Spec {
+        name: FindingVerb::Remove.word(),
+        args: "<finding>",
+        about: "Takes a finding out of the batch for good, where setting it aside would keep \
+                it; a finding is its number or its name in double quotes.",
+        parse: |words| Some(Command::Verb(FindingVerb::Remove, words.finding()?)),
     },
     Spec {
         name: "aside",
@@ -137,6 +146,15 @@ static SPECS: [Spec; 10] = [
                 your own code and the batch is what you will fix, or pr, when you review someone \
                 else's change and the batch is feedback for its author.",
         parse: |words| Some(Command::Kind(Kind::find(words.word()?)?)),
+    },
+    Spec {
+        name: "end",
+        args: "",
+        about: "Closes quack and erases this session for good: its log, the batch and every \
+                other document it kept, the agent's transcript and every pull request checked \
+                out for review. Keep what you want of the batch first; plain quitting saves \
+                the session instead.",
+        parse: |_| Some(Command::End),
     },
 ];
 
@@ -206,6 +224,7 @@ impl Command {
                 review.answer(inner, asked, answer)
             }
             Self::Batch => Ok(vec![Effect::Keep(view::document(inner, review.kind()))]),
+            Self::End => Ok(vec![Effect::End]),
             Self::Treat(treatment, number) => {
                 let noted = Noted::find(inner, number)?;
                 let line = Line::Observation(noted.clone());
@@ -534,7 +553,7 @@ mod tests {
             )
         );
         assert!(
-            specs()[5]
+            specs()[6]
                 .description
                 .ends_with("Usage: answer [<finding> [<question>]] <answer...>.")
         );
@@ -545,8 +564,8 @@ mod tests {
         assert_eq!(
             parse("  "),
             Err(
-                "Type a command. The commands are begin, delegate, adopt, reopen, aside, answer, \
-                 batch, dismiss, restore, kind."
+                "Type a command. The commands are begin, delegate, adopt, reopen, remove, aside, answer, \
+                 batch, dismiss, restore, kind, end."
                     .into()
             )
         );
@@ -589,8 +608,8 @@ mod tests {
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
             [
-                "begin", "delegate", "adopt", "reopen", "aside", "answer", "batch", "dismiss",
-                "restore", "kind"
+                "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
+                "dismiss", "restore", "kind", "end"
             ]
         );
         assert_eq!(
@@ -602,6 +621,8 @@ mod tests {
 
     #[test]
     fn batch_alone_keeps_the_document_and_with_a_number_confirms_an_observation() {
+        assert_eq!(parse("end"), Ok(Command::End));
+        assert_eq!(parse("end now"), usage("end"));
         assert_eq!(parse("batch"), Ok(Command::Batch));
         assert_eq!(parse(" batch  "), Ok(Command::Batch));
         assert_eq!(parse("batch 3"), Ok(Command::Treat(Treatment::Batch, 3)));

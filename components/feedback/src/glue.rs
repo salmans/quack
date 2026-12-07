@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use crate::bindings::exports::quack::feedback::reads::{
-    Account, Draft, Guest, Number, Observation, Piece, Read, Refusal,
+    Account, Comment, Draft, Guest, Number, Observation, Piece, Read, Refusal,
 };
 use crate::ledger::Ledger;
 use crate::valid::{Text, Valid};
@@ -45,8 +45,16 @@ impl Guest for Component {
         STATE.with_borrow_mut(|l| l.fulfil(number, finding))
     }
 
+    fn hear(comments: Vec<Comment>) -> Vec<Observation> {
+        STATE.with_borrow_mut(|l| l.hear(comments))
+    }
+
     fn accounts() -> Vec<Account> {
         STATE.with_borrow(|l| l.accounts())
+    }
+
+    fn heard() -> Vec<Observation> {
+        STATE.with_borrow(Ledger::heard)
     }
 }
 

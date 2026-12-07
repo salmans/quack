@@ -223,7 +223,31 @@ impl Noted {
                     observation,
                 })
             })
+            .chain(reads.heard().into_iter().map(Self::heard))
             .collect()
+    }
+
+    /// A reviewer's comment, whose piece is its own lines.
+    fn heard(observation: Observation) -> Self {
+        let title = match &observation.author {
+            reads::Author::Reviewer(name) => format!("{name}'s comment"),
+            reads::Author::Agent => "the agent's comment".into(),
+        };
+        Self {
+            piece: reads::Piece {
+                span: observation.site.clone(),
+                title,
+            },
+            observation,
+        }
+    }
+
+    /// The reviewer who wrote it, when it is not the agent's.
+    pub(crate) fn reviewer(&self) -> Option<&str> {
+        match &self.observation.author {
+            reads::Author::Reviewer(name) => Some(name),
+            reads::Author::Agent => None,
+        }
     }
 
     pub(crate) fn find(reads: &impl Reads, number: reads::Number) -> Result<Self, Refusal> {

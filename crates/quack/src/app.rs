@@ -11,7 +11,7 @@ use crate::check;
 use crate::closing::Closing;
 use crate::component::{self, Component};
 use crate::config;
-use crate::core::{self, Canvas, Core, Input, Opening, Parting};
+use crate::core::{self, Canvas, Core, End, Input, Opening, Parting};
 use crate::editor::Editor;
 use crate::failure::Failure;
 use crate::follow;
@@ -164,7 +164,13 @@ async fn start(
     let ended = shell::run(&mut core, &mut inputs, opening, &notes, found).await;
     let session = core.close().await;
     let end = ended.map_err(Failure::Terminal)?;
-    Ok(end.parting(session.id(), session.dir()))
+    let parting = end.parting(session.id(), session.dir());
+    if let End::Erase = end {
+        let agents = id.forget(&repo);
+        session.erase().await.map_err(Failure::Host)?;
+        agents.map_err(|error| Failure::Forget(id, error))?;
+    }
+    Ok(parting)
 }
 
 /// Opens the notes of this scope in the owner's editor, making them first when they are missing,

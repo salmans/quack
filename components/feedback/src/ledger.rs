@@ -1,14 +1,17 @@
 use crate::bindings::exports::quack::feedback::reads::{
-    self as contract, Account, Number, Piece, Refusal,
+    self as contract, Account, Author, Comment, Kind, Number, Piece, Refusal,
 };
 use crate::bindings::quack::workspace::files::Span;
 use crate::stand::{Stand, Unsuited};
 use crate::valid::{Lines, Point, Text, Valid};
 
-/// Every piece shown, in the order first shown, with the agent's read of each once given.
+/// Every piece shown, in the order first shown, with the agent's read of each once given, and
+/// what reviewers wrote on the forge.
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     accounts: Vec<Entry>,
+    /// Reviewers' comments, in number order.
+    heard: Vec<Heard>,
     /// The last observation number given out.
     issued: Number,
 }
@@ -24,6 +27,14 @@ struct Read {
     overall: Text,
     /// In number order.
     observations: Vec<Observation>,
+}
+
+/// A reviewer's comment on lines of a file.
+#[derive(Debug)]
+struct Heard {
+    path: String,
+    reviewer: Text,
+    seen: Observation,
 }
 
 #[derive(Debug)]
@@ -83,9 +94,9 @@ impl Ledger {
     }
 
     pub(crate) fn awaiting(&mut self, number: Number) -> Result<contract::Observation, Refusal> {
-        let (path, seen) = self.find(number)?;
-        let report = seen.report(path);
-        match seen.stand.awaiting() {
+        let (told, stand) = self.find(number)?;
+        let report = told.report(stand);
+        match stand.awaiting() {
             Ok(()) => Ok(report),
             Err(Unsuited) => Err(Refusal::Unconfirmed(report)),
         }
@@ -93,6 +104,42 @@ impl Ledger {
 
     pub(crate) fn fulfil(&mut self, number: Number, finding: u32) -> Result<(), Refusal> {
         self.change(number, |stand| stand.fulfil(finding), Refusal::Unconfirmed)
+    }
+
+    pub(crate) fn hear(&mut self, comments: Vec<Comment>) -> Vec<contract::Observation> {
+        for comment in comments {
+            let (Some(reviewer), Some(text), Some(lines)) = (
+                Text::new(&comment.reviewer),
+                Text::new(&comment.text),
+                Lines::named(comment.site.first, comment.site.last),
+            ) else {
+                continue;
+            };
+            let held = self.heard.iter().any(|heard| {
+                heard.path == comment.site.path
+                    && heard.reviewer == reviewer
+                    && heard.seen.lines == lines
+                    && heard.seen.text == text
+            });
+            if !held {
+                self.issued += 1;
+                self.heard.push(Heard {
+                    path: comment.site.path,
+                    reviewer,
+                    seen: Observation {
+                        number: self.issued,
+                        lines,
+                        text,
+                        stand: Stand::new(Kind::Recommendation),
+                    },
+                });
+            }
+        }
+        self.heard()
+    }
+
+    pub(crate) fn heard(&self) -> Vec<contract::Observation> {
+        self.heard.iter().map(Heard::report).collect()
     }
 
     pub(crate) fn accounts(&self) -> Vec<Account> {
@@ -127,16 +174,36 @@ impl Ledger {
         }
     }
 
-    fn find(&mut self, number: Number) -> Result<(&str, &mut Observation), Refusal> {
-        self.accounts
-            .iter_mut()
-            .find_map(|entry| {
-                let path = entry.piece.span.path.as_str();
-                let read = entry.read.as_mut()?;
-                let seen = read.observations.iter_mut().find(|o| o.number == number)?;
-                Some((path, seen))
-            })
-            .ok_or(Refusal::Unknown(number))
+    /// The observation with this number, the agent's or a reviewer's, and how to report it.
+    fn find(&mut self, number: Number) -> Result<(Told<'_>, &mut Stand), Refusal> {
+        let Self {
+            accounts, heard, ..
+        } = self;
+        let read = accounts.iter_mut().find_map(|entry| {
+            let path = entry.piece.span.path.as_str();
+            let read = entry.read.as_mut()?;
+            let seen = read.observations.iter_mut().find(|o| o.number == number)?;
+            Some((path, Author::Agent, seen))
+        });
+        let found = match read {
+            Some(found) => Some(found),
+            None => heard
+                .iter_mut()
+                .find(|heard| heard.seen.number == number)
+                .map(|heard| {
+                    let reviewer = Author::Reviewer(heard.reviewer.as_str().to_owned());
+                    (heard.path.as_str(), reviewer, &mut heard.seen)
+                }),
+        };
+        let (path, author, seen) = found.ok_or(Refusal::Unknown(number))?;
+        let told = Told {
+            path,
+            author,
+            number: seen.number,
+            lines: seen.lines,
+            text: &seen.text,
+        };
+        Ok((told, &mut seen.stand))
     }
 
     /// Changes the observation's stand, or refuses with the observation as it stands.
@@ -146,9 +213,44 @@ impl Ledger {
         change: impl FnOnce(&mut Stand) -> Result<(), Unsuited>,
         refuse: fn(contract::Observation) -> Refusal,
     ) -> Result<(), Refusal> {
-        let (path, seen) = self.find(number)?;
-        let before = seen.report(path);
-        change(&mut seen.stand).map_err(|Unsuited| refuse(before))
+        let (told, stand) = self.find(number)?;
+        let before = told.report(stand);
+        change(stand).map_err(|Unsuited| refuse(before))
+    }
+}
+
+/// What an observation says and whose it is, apart from where it stands.
+struct Told<'a> {
+    path: &'a str,
+    author: Author,
+    number: Number,
+    lines: Lines,
+    text: &'a Text,
+}
+
+impl Told<'_> {
+    fn report(&self, stand: &Stand) -> contract::Observation {
+        contract::Observation {
+            number: self.number,
+            site: Span {
+                path: self.path.to_owned(),
+                first: self.lines.first(),
+                last: self.lines.last(),
+            },
+            kind: stand.kind(),
+            text: self.text.as_str().to_owned(),
+            state: stand.state(),
+            author: self.author.clone(),
+        }
+    }
+}
+
+impl Heard {
+    fn report(&self) -> contract::Observation {
+        let reviewer = Author::Reviewer(self.reviewer.as_str().to_owned());
+        self.seen
+            .told(&self.path, reviewer)
+            .report(&self.seen.stand)
     }
 }
 
@@ -178,18 +280,19 @@ impl Observation {
             && self.text == *point.text()
     }
 
-    fn report(&self, path: &str) -> contract::Observation {
-        contract::Observation {
+    fn told<'a>(&'a self, path: &'a str, author: Author) -> Told<'a> {
+        Told {
+            path,
+            author,
             number: self.number,
-            site: Span {
-                path: path.to_owned(),
-                first: self.lines.first(),
-                last: self.lines.last(),
-            },
-            kind: self.stand.kind(),
-            text: self.text.as_str().to_owned(),
-            state: self.stand.state(),
+            lines: self.lines,
+            text: &self.text,
         }
+    }
+
+    /// The agent's observation on the file at `path`, as the contract gives it.
+    fn report(&self, path: &str) -> contract::Observation {
+        self.told(path, Author::Agent).report(&self.stand)
     }
 }
 
@@ -289,6 +392,7 @@ mod tests {
                 kind: Kind::Recommendation,
                 text: "Return a Result.".into(),
                 state: State::Standing,
+                author: Author::Agent,
             }
         );
         let next = ledger.give(
@@ -445,5 +549,84 @@ mod tests {
                 lines: 100
             }))
         );
+    }
+
+    fn comment(reviewer: &str, first: u32, last: u32, text: &str) -> Comment {
+        Comment {
+            reviewer: reviewer.into(),
+            site: Span {
+                path: "a.rs".into(),
+                first,
+                last,
+            },
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_reviewers_comment_is_numbered_with_the_observations_and_goes_the_way_of_a_recommendation()
+    {
+        let mut ledger = read();
+        let heard = ledger.hear(vec![
+            comment("ada", 4, 6, " Why a loop? "),
+            comment("ada", 0, 2, "On no line."),
+            comment(" ", 1, 1, "Unsigned."),
+            comment("bob", 1, 1, "  "),
+        ]);
+        assert_eq!(
+            heard,
+            [contract::Observation {
+                number: 3,
+                site: Span {
+                    path: "a.rs".into(),
+                    first: 4,
+                    last: 6
+                },
+                kind: Kind::Recommendation,
+                text: "Why a loop?".into(),
+                state: State::Standing,
+                author: Author::Reviewer("ada".into()),
+            }]
+        );
+        ledger.confirm(3).unwrap();
+        assert_eq!(ledger.awaiting(3).unwrap().state, State::Confirmed);
+        ledger.fulfil(3, 1).unwrap();
+        assert_eq!(ledger.heard()[0].state, State::Recorded(1));
+        assert_eq!(
+            ledger.accounts()[0]
+                .read
+                .as_ref()
+                .unwrap()
+                .observations
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_comment_heard_again_keeps_its_number_and_state_and_a_new_one_takes_the_next() {
+        let mut ledger = Ledger::default();
+        ledger.hear(vec![comment("ada", 4, 6, "Why a loop?")]);
+        ledger.dismiss(1, None).unwrap();
+        let heard = ledger.hear(vec![
+            comment("ada", 4, 6, "Why a loop?"),
+            comment("bob", 4, 6, "Why a loop?"),
+        ]);
+        let stands: Vec<_> = heard.iter().map(|o| (o.number, o.state.clone())).collect();
+        assert_eq!(stands, [(1, State::Dismissed(None)), (2, State::Standing)]);
+        ledger.restore(1).unwrap();
+        assert_eq!(ledger.heard()[0].state, State::Standing);
+    }
+
+    #[test]
+    fn a_read_given_after_the_comments_leaves_them_as_they_were() {
+        let mut ledger = Ledger::default();
+        ledger.hear(vec![comment("ada", 4, 6, "Why a loop?")]);
+        let given = ledger.give(
+            piece(1, 9, "the fold"),
+            valid("Fine.", &[(5, 5, Kind::Nit, "A long line.")]),
+        );
+        assert_eq!(given.observations[0].number, 2);
+        assert_eq!(ledger.heard().len(), 1);
     }
 }

@@ -1,4 +1,5 @@
 use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
+use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position};
 use crate::bindings::quack::workspace::files::Span;
@@ -27,6 +28,7 @@ pub(crate) trait Batch {
     fn adopt(&self, number: Number) -> Result<(), findings::Refusal>;
     fn set_aside(&self, number: Number, reason: &str) -> Result<(), findings::Refusal>;
     fn reopen(&self, number: Number) -> Result<(), findings::Refusal>;
+    fn remove(&self, number: Number) -> Result<(), findings::Refusal>;
     fn all(&self) -> Vec<Finding>;
 }
 
@@ -44,7 +46,9 @@ pub(crate) trait Reads {
     fn restore(&self, number: reads::Number) -> Result<(), reads::Refusal>;
     fn awaiting(&self, number: reads::Number) -> Result<Observation, reads::Refusal>;
     fn fulfil(&self, number: reads::Number, finding: Number) -> Result<(), reads::Refusal>;
+    fn hear(&self, comments: Vec<reads::Comment>) -> Vec<Observation>;
     fn accounts(&self) -> Vec<Account>;
+    fn heard(&self) -> Vec<Observation>;
 }
 
 /// The repository's history as the review reaches it.
@@ -52,7 +56,13 @@ pub(crate) trait History {
     async fn git(&self, args: Vec<String>) -> Result<String, history::Refusal>;
 }
 
-/// The three inner components, and the history.
-pub(crate) trait Inner: Walk + Batch + Reads + History {}
+/// The pull requests of the forge as the review reaches them.
+pub(crate) trait Pulls {
+    async fn open(&self, reference: String) -> Result<Pull, pulls::Refusal>;
+    fn opened(&self) -> Option<Pull>;
+}
 
-impl<T: Walk + Batch + Reads + History> Inner for T {}
+/// The four inner components, and the history.
+pub(crate) trait Inner: Walk + Batch + Reads + History + Pulls {}
+
+impl<T: Walk + Batch + Reads + History + Pulls> Inner for T {}

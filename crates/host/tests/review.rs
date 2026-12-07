@@ -163,7 +163,8 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
             "amend_finding",
             "check_premise",
             "where_we_are",
-            "git"
+            "git",
+            "open_pull_request"
         ]
     );
     for tool in &manifest.tools {
@@ -175,8 +176,8 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
     assert_eq!(
         commands,
         [
-            "begin", "delegate", "adopt", "reopen", "aside", "answer", "batch", "dismiss",
-            "restore", "kind"
+            "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
+            "dismiss", "restore", "kind", "end"
         ]
     );
     assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
@@ -252,8 +253,7 @@ async fn a_whole_short_session() -> Outcome {
         skill.call("feedback", SOUND).await?,
         Ok(
             "The feedback box now shows your read of \"the Celsius newtype\": the overall \
-             sentence and no observations. Say in one short sentence that your read is in the \
-             feedback box, and do not repeat it."
+             sentence and no observations. Now write the walk-through of the piece to the owner as your message: what it is, why it is shaped so and how it reads, in four to eight plain sentences. The owner has not had it yet. After it, say in one short sentence that your read is in the feedback box, without repeating the read."
                 .into()
         )
     );
@@ -311,7 +311,7 @@ async fn a_whole_short_session() -> Outcome {
     let batch = items(&skill.render().await?, "batch");
     assert_eq!(batch[0].label, "1. the Celsius newtype");
     assert_eq!(batch[0].tone, Tone::Pending);
-    assert_eq!(batch[0].verbs, ["adopt", "open"]);
+    assert_eq!(batch[0].verbs, ["adopt", "open", "remove"]);
 
     assert_eq!(
         skill.act(pick("batch", "1", "adopt")).await?,
@@ -324,7 +324,7 @@ async fn a_whole_short_session() -> Outcome {
     );
     let batch = items(&view, "batch");
     assert_eq!(batch[0].tone, Tone::Settled);
-    assert_eq!(batch[0].verbs, ["reopen", "open"]);
+    assert_eq!(batch[0].verbs, ["reopen", "open", "remove"]);
 
     assert_eq!(
         skill.act(said("go on")).await?,
@@ -836,10 +836,10 @@ async fn adopt_by_command_behaves_as_the_pick() -> Outcome {
         view.status,
         "part 1/1 · file 1/2 · no piece yet · batch: 1 adopted · the temperatures · lib.rs"
     );
-    assert_eq!(items(&view, "batch")[0].verbs, ["reopen", "open"]);
+    assert_eq!(items(&view, "batch")[0].verbs, ["reopen", "open", "remove"]);
     assert_eq!(
         skill.act(command("adopt 1")).await?,
-        Err("That item does not offer \"adopt\" now; it offers reopen, open.".into())
+        Err("That item does not offer \"adopt\" now; it offers reopen, open, remove.".into())
     );
     skill.act(command("reopen 1")).await??;
     assert_eq!(
@@ -896,7 +896,7 @@ async fn a_question_is_answered_from_its_row() -> Outcome {
                 "1. the Celsius newtype · 2 questions".into(),
                 0,
                 Tone::Pending,
-                vec!["adopt".into(), "open".into()]
+                vec!["adopt".into(), "open".into(), "remove".into()]
             ),
             (
                 "1 question 1".into(),
@@ -1285,8 +1285,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
             "The feedback box now shows your read of \"the Celsius newtype\": the overall \
              sentence, observation 1 (a concern) and observation 2 (a recommendation). The owner \
              confirms or dismisses each recommendation there, and you will be told when they \
-             confirm one. Say in one short sentence that your read is in the feedback box, and \
-             do not repeat it."
+             confirm one. Now write the walk-through of the piece to the owner as your message: what it is, why it is shaped so and how it reads, in four to eight plain sentences. The owner has not had it yet. After it, say in one short sentence that your read is in the feedback box, without repeating the read."
                 .into()
         )
     );
@@ -1542,5 +1541,59 @@ async fn a_session_recorded_without_reads_replays_to_the_same_walk_and_batch() -
     for pane in ["plan", "batch"] {
         assert_eq!(items(&again, pane), items(&view, pane), "{pane}");
     }
+    Ok(())
+}
+
+/// Opens a real pull request of a small public repository: GitHub is asked through `gh`, the
+/// head is fetched and checked out, and a reopened session replays it without either.
+#[tokio::test]
+#[ignore = "reaches GitHub with gh and git"]
+async fn a_pull_request_is_opened_from_github_and_replays_without_it() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let cloned = Command::new("git")
+        .current_dir(dir.path())
+        .args(["clone", "--quiet", "--depth", "1"])
+        .args(["https://github.com/octocat/Hello-World.git", "clone"])
+        .status()?;
+    assert!(cloned.success());
+    let clone = dir.path().join("clone");
+    let mut review = Review::over(&clone).await?;
+    let reply = review
+        .call("open_pull_request", r##"{"reference": "#1"}"##)
+        .await?
+        .map_err(|refusal| format!("refused: {refusal}"))?;
+    println!("{reply}");
+    assert!(reply.starts_with("Pull request #1 by "), "{reply}");
+    assert!(
+        reply.contains("Its code is checked out in .quack/changes/pull-1."),
+        "{reply}"
+    );
+    assert!(clone.join(".quack/changes/pull-1/README").exists());
+    let status = Command::new("git")
+        .current_dir(&clone)
+        .args(["status", "--porcelain"])
+        .output()?;
+    assert_eq!(String::from_utf8_lossy(&status.stdout), "");
+    let lines = review
+        .call(
+            "git",
+            r#"{"args": ["ls-tree", "--name-only", "FETCH_HEAD"]}"#,
+        )
+        .await?;
+    assert!(lines.is_ok(), "{lines:?}");
+    let log = review.log()?;
+    assert!(
+        log.contains(r#""get""#) && log.contains(r#""checkout""#),
+        "{log}"
+    );
+
+    // With the checkout gone, a reopened session still knows the pull request from its log.
+    fs::remove_dir_all(clone.join(".quack"))?;
+    let mut review = review.reopen().await?;
+    let summary = review.call("where_we_are", "{}").await?.unwrap_or_default();
+    assert!(
+        summary.contains("The pull request under review:\nPull request #1 by "),
+        "{summary}"
+    );
     Ok(())
 }

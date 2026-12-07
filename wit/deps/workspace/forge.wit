@@ -1,0 +1,39 @@
+package quack:workspace@0.1.0;
+
+/// The forge the repository is hosted on, reached with the owner's own sign-in: what it says of
+/// a change, and that change's code brought beside the workspace's.
+interface forge {
+  /// Why the forge was not reached, or did not answer.
+  variant failure {
+    /// The workspace is not inside a git repository.
+    not-a-repository,
+    /// No program that reaches the forge is installed; carries the program's name.
+    no-client(string),
+    /// The request is not one the host makes; the sentence says why.
+    not-allowed(string),
+    /// The forge, or the program that reaches it, failed, with its message.
+    failed(string),
+    /// It took longer than this many seconds and was stopped.
+    too-slow(u32),
+  }
+
+  /// A commit of a repository on the forge, to be had as files.
+  record source {
+    /// The repository's clone URL.
+    repository: string,
+    /// The refs to fetch from it, which bring the commit and what it is compared with.
+    refs: list<string>,
+    /// The commit to check out, as its full hash.
+    commit: string,
+    /// What the checkout is called: lowercase letters, digits and dashes.
+    name: string,
+  }
+
+  /// What the forge's API answers to a GET of this path, which starts with `repos/`.
+  get: async func(path: string) -> result<string, failure>;
+  /// Fetches the source's refs into the workspace's repository and checks its commit out in a
+  /// directory of its own, which git ignores. Returns that directory, relative to the workspace
+  /// root, where `files` reads it as it reads any code. A source checked out before is brought
+  /// to the commit.
+  checkout: async func(source: source) -> result<string, failure>;
+}

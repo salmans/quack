@@ -6,6 +6,8 @@ use crate::text::{Text, Valid};
 #[derive(Debug, Default)]
 pub(crate) struct Batch {
     findings: Vec<Finding>,
+    /// The last number given, which a removed finding keeps from being given again.
+    given: Number,
 }
 
 impl Batch {
@@ -14,9 +16,9 @@ impl Batch {
         if let Some(holder) = self.holder(&draft.name) {
             return Err(Refusal::NameTaken(holder));
         }
-        let number = self.findings.last().map_or(1, |last| last.number + 1);
-        self.findings.push(Finding::new(number, draft));
-        Ok(number)
+        self.given += 1;
+        self.findings.push(Finding::new(self.given, draft));
+        Ok(self.given)
     }
 
     pub(crate) fn amend(&mut self, number: Number, draft: Valid) -> Result<(), Refusal> {
@@ -70,6 +72,12 @@ impl Batch {
 
     pub(crate) fn reopen(&mut self, number: Number) -> Result<(), Refusal> {
         self.find(number)?.status = Status::Open;
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, number: Number) -> Result<(), Refusal> {
+        self.find(number)?;
+        self.findings.retain(|finding| finding.number != number);
         Ok(())
     }
 
@@ -513,5 +521,17 @@ mod tests {
         assert_eq!(batch.adopt(2), unknown);
         assert_eq!(batch.set_aside(2, text("no")), unknown);
         assert_eq!(batch.reopen(2), unknown);
+        assert_eq!(batch.remove(2), unknown);
+    }
+
+    #[test]
+    fn a_removed_finding_is_gone_and_frees_its_name_but_not_its_number() {
+        let mut batch = one(draft("a").valid());
+        batch.add(draft("b").valid()).unwrap();
+        batch.remove(2).unwrap();
+        let numbers: Vec<_> = batch.all().iter().map(|f| f.number).collect();
+        assert_eq!(numbers, [1]);
+        assert_eq!(batch.add(draft("b").valid()), Ok(3));
+        assert_eq!(batch.remove(2), Err(Refusal::Unknown(2)));
     }
 }

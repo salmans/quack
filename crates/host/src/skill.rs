@@ -5,7 +5,7 @@ use wasmtime::{Config, Engine, Store};
 
 use crate::bindings;
 use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, View};
-use crate::bindings::quack::workspace::{files, history};
+use crate::bindings::quack::workspace::{files, forge, history};
 use crate::error::Error;
 use crate::read::{Imports, Reads};
 
@@ -22,6 +22,7 @@ impl Runtime {
         let mut linker = Linker::new(&engine);
         files::add_to_linker::<_, Imports>(&mut linker, |reads| reads).map_err(Error::setup)?;
         history::add_to_linker::<_, Imports>(&mut linker, |reads| reads).map_err(Error::setup)?;
+        forge::add_to_linker::<_, Imports>(&mut linker, |reads| reads).map_err(Error::setup)?;
         Ok(Self { engine, linker })
     }
 

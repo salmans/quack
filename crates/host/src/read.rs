@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use wasmtime::component::{Accessor, HasData};
 
 use crate::bindings::quack::workspace::files::{self, Failure, Span};
+use crate::bindings::quack::workspace::forge::{self, Source};
 use crate::bindings::quack::workspace::history::{self, Refusal};
 use crate::files::{LineCount, Lines, Workspace};
+use crate::forge::{Checkout, Get};
 use crate::history::Git;
 use crate::log;
 use crate::session::{Difference, Divergence};
@@ -44,6 +46,8 @@ pub(crate) enum Read {
     #[serde(rename = "read")]
     Lines(Answered<Lines>),
     Git(Answered<Git>),
+    Get(Answered<Get>),
+    Checkout(Answered<Checkout>),
 }
 
 impl Read {
@@ -53,6 +57,8 @@ impl Read {
             Self::LineCount(answered) => shown(&answered.question),
             Self::Lines(answered) => shown(&answered.question),
             Self::Git(answered) => shown(&answered.question),
+            Self::Get(answered) => shown(&answered.question),
+            Self::Checkout(answered) => shown(&answered.question),
         }
     }
 }
@@ -261,5 +267,23 @@ impl history::HostWithStore<Reads> for Imports {
         args: Vec<String>,
     ) -> wasmtime::Result<Result<String, Refusal>> {
         ask(accessor, Git { args }).await
+    }
+}
+
+impl forge::Host for Reads {}
+
+impl forge::HostWithStore<Reads> for Imports {
+    async fn get(
+        accessor: &Accessor<Reads, Self>,
+        path: String,
+    ) -> wasmtime::Result<Result<String, forge::Failure>> {
+        ask(accessor, Get { path }).await
+    }
+
+    async fn checkout(
+        accessor: &Accessor<Reads, Self>,
+        source: Source,
+    ) -> wasmtime::Result<Result<String, forge::Failure>> {
+        ask(accessor, Checkout { source }).await
     }
 }

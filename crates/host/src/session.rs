@@ -5,6 +5,7 @@ use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, 
 use crate::error::Error;
 use crate::event::{self, Act, Call, Done, Entry, Event, Outcome};
 use crate::files::Workspace;
+use crate::forge;
 use crate::log::{self, Header, Log, Recorded};
 use crate::read::{Recorder, Script};
 use crate::skill::{Program, Runtime, Skill};
@@ -141,6 +142,25 @@ impl Session {
     /// The directory holding the session's header and log, where files beside them belong.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Ends the session for good: removes every change checked out in its workspace, then its
+    /// own directory with its log and everything kept in it.
+    pub async fn erase(self) -> Result<(), Error> {
+        let Self {
+            dir,
+            workspace,
+            log,
+            ..
+        } = self;
+        drop(log);
+        let changes = workspace.root().join(".quack").join("changes");
+        forge::clear(workspace.root())
+            .await
+            .map_err(|error| Error::io(&changes, error))?;
+        tokio::fs::remove_dir_all(&dir)
+            .await
+            .map_err(|error| Error::io(&dir, error))
     }
 
     /// The code under review, for showing it.

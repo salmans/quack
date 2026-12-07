@@ -348,6 +348,8 @@ pub(crate) enum FindingVerb {
     Adopt,
     Reopen,
     Open,
+    /// Takes the finding out of the batch for good.
+    Remove,
 }
 
 impl FindingVerb {
@@ -357,6 +359,7 @@ impl FindingVerb {
             Self::Adopt => "adopt",
             Self::Reopen => "reopen",
             Self::Open => "open",
+            Self::Remove => "remove",
         }
     }
 }
@@ -452,9 +455,9 @@ impl Listing for Findings {
         match entry {
             Entry::Finding(known) => {
                 let verbs = match known.finding().status {
-                    Status::Open => [FindingVerb::Adopt, FindingVerb::Open],
+                    Status::Open => [FindingVerb::Adopt, FindingVerb::Open, FindingVerb::Remove],
                     Status::Adopted | Status::SetAside(_) => {
-                        [FindingVerb::Reopen, FindingVerb::Open]
+                        [FindingVerb::Reopen, FindingVerb::Open, FindingVerb::Remove]
                     }
                 };
                 verbs
@@ -475,6 +478,7 @@ impl Listing for Findings {
         match verb {
             BatchVerb::Finding(FindingVerb::Adopt, known) => review.adopt(inner, known),
             BatchVerb::Finding(FindingVerb::Reopen, known) => review.reopen(inner, known),
+            BatchVerb::Finding(FindingVerb::Remove, known) => review.remove(inner, known),
             BatchVerb::Finding(FindingVerb::Open, known) => {
                 Ok(vec![Effect::Edit(known.finding().site.clone())])
             }
@@ -491,6 +495,8 @@ pub(crate) struct Opinions;
 pub(crate) enum Line {
     /// A piece with the agent's read of it.
     Read(reads::Piece, reads::Read),
+    /// The heading over what reviewers wrote on the forge, which sets it apart from the read.
+    Reviewers,
     Observation(Noted),
 }
 
@@ -544,11 +550,13 @@ impl Listing for Opinions {
             rows.extend(
                 noted
                     .iter()
-                    .filter(|n| n.piece().span == span)
+                    .filter(|n| n.reviewer().is_none() && n.piece().span == span)
                     .cloned()
                     .map(Line::Observation),
             );
         }
+        let heard = noted.into_iter().filter(|n| n.reviewer().is_some());
+        rows.extend(headed(heard.collect()));
         rows
     }
 
@@ -557,32 +565,36 @@ impl Listing for Opinions {
         let Some(here) = inner.position().piece else {
             return Vec::new();
         };
-        let Some((piece, read)) = inner
+        let every = Noted::every(inner);
+        // What reviewers wrote on the lines on screen shows with the piece, read or not.
+        let heard = every
+            .iter()
+            .filter(|n| n.reviewer().is_some() && overlap(&n.observation().site, &here.span))
+            .cloned()
+            .collect();
+        let read = inner
             .accounts()
             .into_iter()
             .find(|account| account.piece.span == here.span)
-            .and_then(|account| account.read.map(|read| (account.piece, read)))
-        else {
-            return Vec::new();
-        };
-        let mut noted: Vec<Noted> = Noted::every(inner)
-            .into_iter()
-            .filter(|n| n.piece().span == piece.span)
-            .collect();
-        noted.sort_by_key(|n| {
-            let dismissed = matches!(n.observation().state, State::Dismissed(_));
-            (dismissed, n.number())
-        });
-        let rows = [Line::Read(piece, read)];
-        rows.into_iter()
-            .chain(noted.into_iter().map(Line::Observation))
-            .collect()
+            .and_then(|account| account.read.map(|read| (account.piece, read)));
+        let mut rows = Vec::new();
+        if let Some((piece, read)) = read {
+            let noted = every
+                .into_iter()
+                .filter(|n| n.reviewer().is_none() && n.piece().span == piece.span)
+                .collect();
+            rows.push(Line::Read(piece, read));
+            rows.extend(settled_last(noted).into_iter().map(Line::Observation));
+        }
+        rows.extend(headed(heard));
+        rows
     }
 
     // An observation is its number alone; a read's id has words in it, so the two never meet.
     fn id(line: &Line) -> String {
         match line {
             Line::Read(piece, _) => format!("read {}", view::place(&piece.span)),
+            Line::Reviewers => "reviewers".into(),
             Line::Observation(noted) => noted.number().to_string(),
         }
     }
@@ -590,6 +602,7 @@ impl Listing for Opinions {
     fn label(line: &Line) -> String {
         match line {
             Line::Read(piece, _) => piece.title.clone(),
+            Line::Reviewers => "Reviewers on the forge".into(),
             Line::Observation(noted) => {
                 let observation = noted.observation();
                 let state = match &observation.state {
@@ -598,12 +611,12 @@ impl Listing for Opinions {
                     State::Recorded(finding) => format!(", finding {finding}"),
                     State::Dismissed(_) => ", dismissed".into(),
                 };
-                format!(
-                    "{}. {}{state}: {}",
-                    observation.number,
-                    view::kind(observation.kind),
-                    observation.text
-                )
+                // A reviewer's comment goes by its writer's name and its first line.
+                let (whose, text) = match noted.reviewer() {
+                    Some(name) => (name, observation.text.lines().next().unwrap_or_default()),
+                    None => (view::kind(observation.kind), observation.text.as_str()),
+                };
+                format!("{}. {whose}{state}: {text}", observation.number)
             }
         }
     }
@@ -611,6 +624,11 @@ impl Listing for Opinions {
     fn detail(line: &Line) -> Vec<String> {
         match line {
             Line::Read(piece, read) => vec![read.overall.clone(), view::place(&piece.span)],
+            Line::Reviewers => vec![
+                "What reviewers wrote on these lines. Batch one to make it a finding, or dismiss \
+                 it."
+                .into(),
+            ],
             Line::Observation(noted) => {
                 let observation = noted.observation();
                 let site = &observation.site;
@@ -627,7 +645,8 @@ impl Listing for Opinions {
                     State::Dismissed(None) => "Dismissed, with no reason given.".into(),
                     State::Dismissed(Some(reason)) => format!("Dismissed: {}", Closing(reason)),
                 };
-                vec![observation.text.clone(), lines, state]
+                let said = observation.text.lines().map(String::from);
+                said.chain([lines, state]).collect()
             }
         }
     }
@@ -638,6 +657,10 @@ impl Listing for Opinions {
             return Tone::Plain;
         };
         let observation = noted.observation();
+        // A reviewer's comment waits for nobody until the owner sends it to the batch.
+        if noted.reviewer().is_some() && observation.state == State::Standing {
+            return Tone::Plain;
+        }
         match (&observation.kind, &observation.state) {
             (Kind::Recommendation, State::Standing) | (_, State::Confirmed) => Tone::Pending,
             (_, State::Standing) => Tone::Plain,
@@ -648,7 +671,7 @@ impl Listing for Opinions {
 
     fn depth(line: &Line) -> u8 {
         match line {
-            Line::Read(..) => 0,
+            Line::Read(..) | Line::Reviewers => 0,
             Line::Observation(_) => 1,
         }
     }
@@ -687,6 +710,29 @@ impl Listing for Opinions {
             Treatment::Open => Ok(vec![Effect::Edit(noted.observation().site.clone())]),
         }
     }
+}
+
+/// Observations with the dismissed ones after the others, each group in number order.
+fn settled_last(mut noted: Vec<Noted>) -> Vec<Noted> {
+    noted.sort_by_key(|n| {
+        let dismissed = matches!(n.observation().state, State::Dismissed(_));
+        (dismissed, n.number())
+    });
+    noted
+}
+
+/// Reviewers' comments under their heading, or nothing when there are none.
+fn headed(heard: Vec<Noted>) -> Vec<Line> {
+    let heading = (!heard.is_empty()).then_some(Line::Reviewers);
+    heading
+        .into_iter()
+        .chain(settled_last(heard).into_iter().map(Line::Observation))
+        .collect()
+}
+
+/// Whether two spans share a line of the same file.
+fn overlap(one: &Span, other: &Span) -> bool {
+    one.path == other.path && one.first <= other.last && other.first <= one.last
 }
 
 #[cfg(test)]
@@ -923,19 +969,19 @@ mod tests {
                     "1. open one".into(),
                     Tone::Pending,
                     0,
-                    verbs(&["adopt", "open"])
+                    verbs(&["adopt", "open", "remove"])
                 ),
                 (
                     "2. adopted one".into(),
                     Tone::Settled,
                     0,
-                    verbs(&["reopen", "open"])
+                    verbs(&["reopen", "open", "remove"])
                 ),
                 (
                     "3. set one".into(),
                     Tone::Muted,
                     0,
-                    verbs(&["reopen", "open"])
+                    verbs(&["reopen", "open", "remove"])
                 ),
             ]
         );
@@ -975,7 +1021,7 @@ mod tests {
                     0,
                     Tone::Pending,
                     &grounds,
-                    &["adopt", "open"]
+                    &["adopt", "open", "remove"]
                 ),
                 row(
                     "2",
@@ -983,7 +1029,7 @@ mod tests {
                     0,
                     Tone::Pending,
                     &grounds,
-                    &["adopt", "open"]
+                    &["adopt", "open", "remove"]
                 ),
                 row(
                     "2 question 1",
@@ -1067,7 +1113,8 @@ mod tests {
     #[test]
     fn every_offered_verb_is_accepted_and_no_other() {
         let all = [
-            "delegate", "adopt", "reopen", "open", "answer", "batch", "dismiss", "restore",
+            "delegate", "adopt", "reopen", "open", "remove", "answer", "batch", "dismiss",
+            "restore",
         ];
         for fake in [mixed, Fake::walking, asking, opinions] {
             for (pane, rendered) in [
@@ -1134,6 +1181,17 @@ mod tests {
         let fake = mixed();
         pick(&mut Review::default(), &fake, "batch", "3", "reopen").unwrap();
         assert_eq!(fake.finding(3).status, Status::Open);
+    }
+
+    #[test]
+    fn remove_by_pick_takes_the_finding_out_of_the_batch() {
+        let fake = mixed();
+        pick(&mut Review::default(), &fake, "batch", "2", "remove").unwrap();
+        let labels: Vec<_> = items(pane::<Findings>(&fake))
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert_eq!(labels, ["1. open one", "3. set one"]);
     }
 
     #[test]
@@ -1249,7 +1307,7 @@ mod tests {
     fn verb_the_item_does_not_offer_is_refused_with_what_it_offers() {
         assert_eq!(
             pick(&mut Review::default(), &mixed(), "batch", "2", "adopt"),
-            Err("That item does not offer \"adopt\" now; it offers reopen, open.".into())
+            Err("That item does not offer \"adopt\" now; it offers reopen, open, remove.".into())
         );
         assert_eq!(
             pick(&mut Review::default(), &mixed(), "plan", "1", "delegate"),
@@ -1486,6 +1544,77 @@ mod tests {
             Ok(vec![Effect::Tell(
                 "[tool] The owner dismissed your observation 4, a strength: \"Clear names.\" Take \
                  it as guidance for the rest of the review.\nnext"
+                    .into()
+            )])
+        );
+    }
+
+    fn heard(fake: &Fake) {
+        fake.hear(vec![
+            reads::Comment {
+                reviewer: "bob".into(),
+                site: span("a.rs", 4, 6),
+                text: "Why a loop?\nada replied: It reads better.".into(),
+            },
+            reads::Comment {
+                reviewer: "cy".into(),
+                site: span("a.rs", 30, 30),
+                text: "Elsewhere.".into(),
+            },
+        ]);
+    }
+
+    #[test]
+    fn a_reviewers_comment_on_the_lines_on_screen_shows_under_its_own_heading_by_name() {
+        let fake = revisited();
+        heard(&fake);
+        let rows = feedback_rows(&fake);
+        assert_eq!(
+            rows[4..],
+            [
+                row("reviewers", "Reviewers on the forge", 0, Tone::Plain, &[]),
+                row(
+                    "6",
+                    "6. bob: Why a loop?",
+                    1,
+                    Tone::Plain,
+                    &["batch", "dismiss", "open"]
+                ),
+            ]
+        );
+        let unread = Fake::walking().shown(1, 9);
+        heard(&unread);
+        assert_eq!(feedback_rows(&unread).len(), 2);
+        assert!(feedback_rows(&unread.titled(10, 12, "the end")).is_empty());
+    }
+
+    #[test]
+    fn a_reviewers_comment_goes_to_the_batch_and_is_dismissed_like_an_observation() {
+        let fake = revisited();
+        heard(&fake);
+        let mut review = Review::default();
+        assert_eq!(
+            pick(&mut review, &fake, "feedback", "6", "batch"),
+            Ok(vec![Effect::Tell(
+                "[tool] The owner confirmed comment 6 by the reviewer bob, \"Why a loop? / ada \
+                 replied: It reads better.\", for the batch. Check it against the code, design \
+                 the change in full and record it with record_finding, naming observation 6."
+                    .into()
+            )])
+        );
+        assert_eq!(fake.observation(6).state, State::Confirmed);
+        pick(&mut review, &fake, "feedback", "6", "dismiss").unwrap();
+        assert_eq!(
+            review.act(
+                &fake,
+                Action::Said(Remark {
+                    text: "next".into(),
+                    about: None,
+                })
+            ),
+            Ok(vec![Effect::Tell(
+                "[tool] The owner dismissed comment 6 by the reviewer bob: \"Why a loop? / ada \
+                 replied: It reads better.\" Take it as guidance for the rest of the review.\nnext"
                     .into()
             )])
         );

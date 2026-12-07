@@ -1,0 +1,82 @@
+package quack:change@0.1.0;
+
+/// A change proposed on a forge, opened for review: what the forge says of it, and its code
+/// checked out in the workspace.
+interface pulls {
+  use quack:workspace/forge@0.1.0.{failure};
+
+  /// A file the change touches.
+  record touched {
+    /// Relative to the repository's root.
+    path: string,
+    /// What became of it, in the forge's word: added, modified, removed, renamed.
+    status: string,
+    additions: u32,
+    deletions: u32,
+  }
+
+  /// What a reviewer wrote on lines of a file as the change's head has it, with the replies
+  /// under it.
+  record comment {
+    reviewer: string,
+    /// Relative to the repository's root.
+    path: string,
+    first: u32,
+    last: u32,
+    text: string,
+  }
+
+  /// What someone wrote of the change that is on no line of its head: in the conversation, as
+  /// a review's verdict, or on lines the change has since rewritten.
+  record note {
+    writer: string,
+    /// Where it was written, as a clause: "in the conversation".
+    place: string,
+    text: string,
+  }
+
+  record pull {
+    number: u32,
+    title: string,
+    /// What its author wrote of it; empty when nothing.
+    description: string,
+    author: string,
+    url: string,
+    /// Open, closed or merged, and whether a draft, in the forge's words.
+    state: string,
+    /// The branch it is to merge into, and that branch's commit.
+    base: string,
+    base-commit: string,
+    /// The commit under review.
+    head-commit: string,
+    /// Where its code is checked out, relative to the workspace root.
+    directory: string,
+    files: list<touched>,
+    /// How many files it touches, which may be more than `files` lists.
+    touches: u32,
+    comments: list<comment>,
+    notes: list<note>,
+    /// Whether the forge holds more comments or notes than were read.
+    more: bool,
+  }
+
+  variant refusal {
+    /// The reference is not a pull request's number or address.
+    unreadable(string),
+    forge(failure),
+    /// The forge's answer was not what a pull request is; the sentence says what was wrong.
+    unexpected(string),
+  }
+
+  /// Opens the pull request a reference names: its number, with or without `#`; its repository
+  /// and number, as `owner/name#12`; or its address on the forge.
+  open: async func(reference: string) -> result<pull, refusal>;
+  /// The pull request last opened, if one was.
+  opened: func() -> option<pull>;
+}
+
+/// GitHub's pull requests.
+world github {
+  import quack:workspace/forge@0.1.0;
+  export pulls;
+}

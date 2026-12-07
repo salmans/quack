@@ -1,5 +1,5 @@
 use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, Remark};
-use crate::bindings::quack::feedback::reads::Observation;
+use crate::bindings::quack::feedback::reads::{Author, Observation};
 use crate::bindings::quack::walk::walker::{Progress, Stage};
 use crate::command::{self, Command};
 use crate::inner::Inner;
@@ -25,6 +25,7 @@ pub(crate) fn manifest() -> Manifest {
 pub(crate) enum News {
     Adopted(String),
     Reopened(String),
+    Removed(String),
     SetAside {
         name: String,
         reason: Text,
@@ -49,6 +50,10 @@ impl News {
         match self {
             Self::Adopted(name) => format!("[tool] The owner adopted \"{name}\"."),
             Self::Reopened(name) => format!("[tool] The owner reopened \"{name}\"."),
+            Self::Removed(name) => format!(
+                "[tool] The owner removed \"{name}\" from the batch. It is no longer a finding; \
+                 do not record it again unless the owner asks."
+            ),
             Self::SetAside { name, reason } => {
                 format!(
                     "[tool] The owner set \"{name}\" aside: {}",
@@ -75,14 +80,14 @@ impl News {
                     None => String::new(),
                 };
                 format!(
-                    "[tool] The owner dismissed your observation {}{reason} Take it as guidance \
+                    "[tool] The owner dismissed {}{reason} Take it as guidance \
                      for the rest of the review.",
-                    quoted(observation)
+                    whose(observation)
                 )
             }
             Self::Restored(observation) => format!(
-                "[tool] The owner restored your observation {} It stands again.",
-                quoted(observation)
+                "[tool] The owner restored {} It stands again.",
+                whose(observation)
             ),
             Self::Chose(kind) => format!(
                 "[tool] The owner chose {}: {}. Propose the plan with that kind.",
@@ -93,14 +98,22 @@ impl News {
     }
 }
 
-/// An observation as a line of news names it: `4, a concern: "It ignores errors."`.
-fn quoted(observation: &Observation) -> String {
-    format!(
-        "{}, {}: {}",
-        observation.number,
-        view::a(observation.kind),
-        Closing(&format!("\"{}\"", observation.text))
-    )
+/// An observation as a line of news names it: `your observation 4, a concern: "It ignores
+/// errors."`, or `comment 4 by the reviewer ada: "Why a loop?"`.
+fn whose(observation: &Observation) -> String {
+    match &observation.author {
+        Author::Agent => format!(
+            "your observation {}, {}: {}",
+            observation.number,
+            view::a(observation.kind),
+            Closing(&format!("\"{}\"", observation.text))
+        ),
+        Author::Reviewer(name) => format!(
+            "comment {} by the reviewer {name}: {}",
+            observation.number,
+            Closing(&format!("\"{}\"", view::flat(&observation.text)))
+        ),
+    }
 }
 
 /// The review's own state: news the agent has not heard yet and the kind of review. The plan,
@@ -237,6 +250,16 @@ impl Review {
         Ok(Vec::new())
     }
 
+    pub(crate) fn remove(
+        &mut self,
+        inner: &impl Inner,
+        known: Known,
+    ) -> Result<Vec<Effect>, Refusal> {
+        inner.remove(known.number())?;
+        self.news.push(News::Removed(known.name().into()));
+        Ok(Vec::new())
+    }
+
     pub(crate) fn set_aside(
         &mut self,
         inner: &impl Inner,
@@ -275,11 +298,20 @@ impl Review {
     ) -> Result<Vec<Effect>, Refusal> {
         let number = noted.number();
         inner.confirm(number)?;
-        Ok(vec![self.tell(format!(
-            "[tool] The owner confirmed your recommendation {number}, \"{}\", for the batch. \
-             Design it in full and record it with record_finding, naming observation {number}.",
-            noted.observation().text
-        ))])
+        let text = &noted.observation().text;
+        Ok(vec![self.tell(match noted.reviewer() {
+            None => format!(
+                "[tool] The owner confirmed your recommendation {number}, \"{text}\", for the \
+                 batch. Design it in full and record it with record_finding, naming observation \
+                 {number}."
+            ),
+            Some(name) => format!(
+                "[tool] The owner confirmed comment {number} by the reviewer {name}, \"{}\", \
+                 for the batch. Check it against the code, design the change in full and record \
+                 it with record_finding, naming observation {number}.",
+                view::flat(text)
+            ),
+        })])
     }
 
     pub(crate) fn dismiss(
@@ -428,8 +460,8 @@ mod tests {
         assert_eq!(manifest.name, "review");
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
-        assert_eq!(manifest.tools.len(), 11);
-        assert_eq!(manifest.commands.len(), 10);
+        assert_eq!(manifest.tools.len(), 12);
+        assert_eq!(manifest.commands.len(), 12);
     }
 
     #[test]
@@ -771,7 +803,7 @@ mod tests {
         let fake = Fake::walking().with(sketch(1, "a").status(Status::Adopted));
         assert_eq!(
             command(&mut Review::default(), &fake, "adopt 1"),
-            Err("That item does not offer \"adopt\" now; it offers reopen, open.".into())
+            Err("That item does not offer \"adopt\" now; it offers reopen, open, remove.".into())
         );
     }
 
@@ -784,6 +816,25 @@ mod tests {
         assert_eq!(
             say(&mut review, &fake, "next"),
             tell("[tool] The owner reopened \"a\".\nnext")
+        );
+    }
+
+    #[test]
+    fn remove_by_command_takes_the_finding_out_and_tells_the_agent_not_to_record_it_again() {
+        let fake = Fake::walking().with(sketch(1, "a")).with(sketch(2, "b"));
+        let mut review = Review::default();
+        command(&mut review, &fake, "remove 1").unwrap();
+        let numbers: Vec<_> = crate::inner::Batch::all(&fake)
+            .iter()
+            .map(|f| f.number)
+            .collect();
+        assert_eq!(numbers, [2]);
+        assert_eq!(
+            say(&mut review, &fake, "next"),
+            tell(
+                "[tool] The owner removed \"a\" from the batch. It is no longer a finding; do \
+                 not record it again unless the owner asks.\nnext"
+            )
         );
     }
 
@@ -1172,7 +1223,7 @@ mod tests {
             command(&mut Review::default(), &Fake::walking(), "go"),
             Err(
                 "There is no command \"go\". The commands are begin, delegate, adopt, reopen, \
-                 aside, answer, batch, dismiss, restore, kind."
+                 remove, aside, answer, batch, dismiss, restore, kind, end."
                     .into()
             )
         );

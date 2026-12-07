@@ -1,7 +1,9 @@
 use crate::bindings::quack::batch::findings;
+use crate::bindings::quack::change::pulls;
 use crate::bindings::quack::feedback::reads::{self, Kind, Observation, State};
 use crate::bindings::quack::walk::walker::{self, Stage};
 use crate::bindings::quack::workspace::files::Failure;
+use crate::bindings::quack::workspace::forge;
 use crate::bindings::quack::workspace::history;
 use crate::command::{self, Spec};
 use crate::kind;
@@ -15,6 +17,7 @@ pub(crate) enum Refusal {
     Batch(findings::Refusal),
     Feedback(reads::Refusal),
     History(history::Refusal),
+    Pull(pulls::Refusal),
     UnknownTool {
         name: String,
         known: Vec<&'static str>,
@@ -104,6 +107,12 @@ impl From<history::Refusal> for Refusal {
     }
 }
 
+impl From<pulls::Refusal> for Refusal {
+    fn from(refusal: pulls::Refusal) -> Self {
+        Self::Pull(refusal)
+    }
+}
+
 impl Refusal {
     pub(crate) fn explain(self, reader: Reader) -> String {
         match self {
@@ -111,6 +120,7 @@ impl Refusal {
             Self::Batch(refusal) => batch(refusal, reader),
             Self::Feedback(refusal) => feedback(refusal, reader),
             Self::History(refusal) => git(refusal),
+            Self::Pull(refusal) => pull(refusal),
             Self::UnknownTool { name, known } => format!(
                 "There is no review tool named \"{name}\". The review tools are {}.",
                 known.join(", ")
@@ -389,6 +399,46 @@ fn git(refusal: history::Refusal) -> String {
         R::TooSlow(seconds) => format!(
             "The git command ran longer than {seconds} seconds and was stopped. Narrow it: name \
              a path, give a smaller range, or limit the count with -n."
+        ),
+    }
+}
+
+fn pull(refusal: pulls::Refusal) -> String {
+    use forge::Failure as F;
+    use pulls::Refusal as R;
+    match refusal {
+        R::Unreadable(reference) => format!(
+            "\"{reference}\" does not name a pull request. Give its number, as 12 or #12, its \
+             repository and number, as owner/name#12, or its address on GitHub; when the owner \
+             did not say which pull request, ask them."
+        ),
+        R::Unexpected(what) => format!(
+            "{} Say so to the owner; the pull request was not opened.",
+            Closing(&what)
+        ),
+        R::Forge(F::NotARepository) => "The workspace is not in a git repository, so a pull \
+                                        request's code cannot be brought into it. Say so to the \
+                                        owner: a pull request is reviewed from a clone of its \
+                                        repository."
+            .into(),
+        R::Forge(F::NoClient(program)) => format!(
+            "The program {program}, which reaches GitHub with the owner's sign-in, is not \
+             installed where the review runs. Say so to the owner: they install GitHub's \
+             command-line client and sign in with gh auth login."
+        ),
+        R::Forge(F::NotAllowed(why)) => format!(
+            "The host refused to open the pull request: {} Say so to the owner.",
+            Closing(&why)
+        ),
+        R::Forge(F::Failed(message)) => format!(
+            "The pull request could not be opened; GitHub or git said: {} When it says the pull \
+             request was not found, check its number and repository with the owner; when it \
+             speaks of signing in, the owner runs gh auth login.",
+            Closing(&message)
+        ),
+        R::Forge(F::TooSlow(seconds)) => format!(
+            "Opening the pull request took longer than {seconds} seconds and was stopped. Try \
+             once more, and say so to the owner if it is stopped again."
         ),
     }
 }
@@ -702,6 +752,7 @@ mod tests {
             kind,
             text: "It ignores errors.".into(),
             state,
+            author: reads::Author::Agent,
         };
         let every_state = [
             State::Standing,
@@ -753,6 +804,7 @@ mod tests {
             kind: Kind::Recommendation,
             text: "Return a Result.".into(),
             state,
+            author: reads::Author::Agent,
         }
     }
 

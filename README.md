@@ -33,6 +33,25 @@ The agent walks you through the code; your editor shows each piece it shows (or,
 does), the conversation streams in the terminal, and the plan and the batch of findings stay on screen.
 Nothing in the reviewed tree changes.
 
+To review a pull request on GitHub, start quack in a clone of its repository and name it to the agent: "review
+PR 42", `owner/name#42`, or its address. The agent opens it: quack reads what GitHub says of it through your
+own `gh` (GitHub's command-line client, signed in with `gh auth login`; quack holds no token), fetches its
+head and its base branch with git, and checks the head out in `.quack/changes/pull-42`, a directory git
+ignores. Your own checkout, branch and index are not touched; the fetch adds commits to the repository's
+store and the checkout is a git worktree, which `git worktree remove .quack/changes/pull-42` takes away.
+The review then walks that directory, so its paths start with it. Naming the pull request again later brings
+its latest commit.
+
+What reviewers already wrote on the pull request comes with it. A comment on lines the change still has shows
+in the feedback pane when the walk reaches those lines, under the heading "Reviewers on the forge" and its
+writer's name, with its replies; `batch` sends it to the batch as a finding the agent designs, `dismiss` and
+`restore` work as they do for the agent's observations. The conversation, review verdicts and comments on
+lines since rewritten go to the agent only.
+
+`/end` closes quack and erases the session instead of saving it: its log, the batch and every other document
+it kept, the agent's transcript, and every checkout under `.quack/changes`. Commits already fetched stay in
+the repository's store until git collects them.
+
 ```
 quack [review] [--skill <component>] [--kind <code|pr>] [<setting flags>] [<directory>]
 quack resume [<session id>] [<setting flags>] [--accept-divergence]
@@ -212,7 +231,7 @@ line starts with the focused pane's name and lists the keys that work there.
 | click, wheel | focuses the pane, the conversation or the input line under the pointer; the wheel also scrolls it |
 | drag | selects text in the pane or the conversation it starts in, without frames or line numbers, and copies it to the clipboard when you let go (OSC 52, and `pbcopy` on macOS); the selection stays marked until the next key or press |
 | `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
-| `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, ...), applies it; focus stays on the pane, and a verb that drafts a command (`answer`) puts you in the input line |
+| `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, `remove`, ...), applies it; focus stays on the pane, and a verb that drafts a command (`answer`) puts you in the input line |
 | `C-SPC` in code, move, `RET` | marks lines and attaches them to your next remark (`C-x SPC` marks too) |
 | `C-x C-f` in code | opens the line in `$VISUAL` or `$EDITOR` |
 | `C-c` | interrupts the agent's turn |
@@ -348,7 +367,7 @@ cargo test -p quack live -- --ignored --nocapture
 | recipe | does |
 |---|---|
 | `just install` | `components`, then installs `quack` with `cargo install` and copies the skill to `$XDG_DATA_HOME/quack/review.wasm` |
-| `just components` | builds `batch`, `walker`, `review`, wraps them as components, composes them into `target/quack/review.wasm`, validates |
+| `just components` | builds `batch`, `walker`, `feedback`, `github`, `review`, wraps them as components, composes them into `target/quack/review.wasm`, validates |
 | `just probe` | builds the test-only skill `crates/host/tests/probe` into `target/quack/fixtures/probe.wasm` |
 | `just test` | `components` and `probe`, then `cargo test --workspace` |
 | `just validate` | `wasm-tools validate` on the four wasm files |
@@ -361,8 +380,10 @@ Each crate under `components/` is compiled for `wasm32-unknown-unknown` as a cor
 `wit-bindgen` type information, then wrapped with `wasm-tools component new`. That target has no WASI, so the
 component imports only what its world names. Building for `wasm32-wasip2` instead pulls in about fifteen
 `wasi:cli`, `wasi:io` and `wasi:clocks` imports through the standard library, which would break capability
-by import. `wac plug` then plugs `batch` and `walker` into `review`; the result imports only
-`quack:workspace/files` and `quack:workspace/history` and exports only `quack:skill/session`.
+by import. `wac plug` then plugs `batch`, `walker`, `feedback` and `github` into `review`; the result
+imports only `quack:workspace/files`, `quack:workspace/history` and `quack:workspace/forge` and exports only
+`quack:skill/session`. Everything that is GitHub's lives in the `github` component, which alone calls
+`forge`: the host only makes the GET it is asked for, of a repository's path, and the fetch and checkout.
 
 Several contract functions are `async func` (the component-model async ABI, WASI Preview 3). They need no
 `wasi:*` import on this route: guests enable `wit-bindgen`'s `async` feature and the host runs every export

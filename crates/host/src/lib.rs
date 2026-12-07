@@ -2,6 +2,7 @@ mod bindings;
 mod error;
 mod event;
 mod files;
+mod forge;
 mod history;
 mod log;
 mod read;

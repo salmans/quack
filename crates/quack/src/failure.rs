@@ -31,6 +31,8 @@ pub(crate) enum Failure {
     Manifest(agent::Error),
     /// The agent could not start for the session with this id.
     Agent(SessionId, agent::Error),
+    /// The session was erased but for the agent's transcript of it.
+    Forget(SessionId, io::Error),
     Terminal(io::Error),
     /// Neither the configuration directory nor the home directory is known.
     Configless,
@@ -113,6 +115,12 @@ impl fmt::Display for Failure {
             Self::Agent(id, error) => write!(
                 f,
                 "The agent could not start: {} Resume with: quack resume {id}",
+                Closing(error)
+            ),
+            Self::Forget(id, error) => write!(
+                f,
+                "Session {id} is erased, but the agent's transcript of it could not be \
+                 deleted: {}",
                 Closing(error)
             ),
             Self::Terminal(error) => write!(f, "The terminal failed: {}", Closing(error)),

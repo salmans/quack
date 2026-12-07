@@ -47,6 +47,10 @@ impl Guest for Component {
         STATE.with_borrow_mut(|b| b.reopen(number))
     }
 
+    fn remove(number: Number) -> Result<(), Refusal> {
+        STATE.with_borrow_mut(|b| b.remove(number))
+    }
+
     fn all() -> Vec<Finding> {
         STATE.with_borrow(|b| b.all().to_vec())
     }

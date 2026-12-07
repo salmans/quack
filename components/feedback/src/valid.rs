@@ -25,6 +25,11 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
+    /// Lines of a file whose length is not known here, as a reviewer's comment names them.
+    pub(crate) fn named(first: u32, last: u32) -> Option<Self> {
+        Self::within(first, last, u32::MAX)
+    }
+
     fn within(first: u32, last: u32, lines: u32) -> Option<Self> {
         (1 <= first && first <= last && last <= lines).then_some(Self { first, last })
     }

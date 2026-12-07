@@ -1,7 +1,7 @@
 package quack:feedback@0.1.0;
 
-/// The agent's own read of each piece of the walk, kept apart from the walk-through, and what
-/// the owner made of each observation in it.
+/// The agent's own read of each piece of the walk, kept apart from the walk-through, what
+/// reviewers wrote of the change on the forge, and what the owner made of each observation.
 interface reads {
   use quack:workspace/files@0.1.0.{span};
 
@@ -52,13 +52,29 @@ interface reads {
     dismissed(option<string>),
   }
 
+  /// Who made an observation.
+  variant author {
+    agent,
+    /// Someone who reviewed the change on the forge, by name.
+    reviewer(string),
+  }
+
+  /// What a reviewer wrote on the forge, on lines of a file.
+  record comment {
+    reviewer: string,
+    site: span,
+    text: string,
+  }
+
   record observation {
     number: number,
     /// The lines it is about, in the piece's file.
     site: span,
+    /// A reviewer's comment is a recommendation: it too can go to the batch.
     kind: kind,
     text: string,
     state: state,
+    author: author,
   }
 
   record read {
@@ -118,8 +134,15 @@ interface reads {
   /// Marks a confirmed recommendation recorded as the finding with this number.
   fulfil: func(number: number, finding: u32) -> result<_, refusal>;
 
+  /// Takes in what reviewers wrote on the forge. A comment taken in before, by the same reviewer
+  /// on the same lines with the same text, keeps its number and what the owner made of it; one
+  /// that is blank, unsigned or on no line is left out. Returns every comment held.
+  hear: func(comments: list<comment>) -> list<observation>;
+
   /// Every piece shown, in the order it was first shown.
   accounts: func() -> list<account>;
+  /// Every reviewer's comment taken in, in number order.
+  heard: func() -> list<observation>;
 }
 
 world feedback {

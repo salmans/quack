@@ -79,6 +79,8 @@ interface findings {
   adopt: func(number: number) -> result<_, refusal>;
   set-aside: func(number: number, reason: string) -> result<_, refusal>;
   reopen: func(number: number) -> result<_, refusal>;
+  /// Takes the finding out of the batch for good. Its number is not given again; its name is free.
+  remove: func(number: number) -> result<_, refusal>;
 
   all: func() -> list<finding>;
 }

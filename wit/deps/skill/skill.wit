@@ -103,6 +103,9 @@ interface session {
     keep(document),
     /// Put this command, not yet given, in the owner's input line for the owner to finish.
     draft(string),
+    /// Close the session and erase it: its log, what it kept, the agent's side of it and every
+    /// change checked out for a review.
+    end,
   }
 
   describe: func() -> manifest;
@@ -117,5 +120,6 @@ interface session {
 world skill {
   import quack:workspace/files@0.1.0;
   import quack:workspace/history@0.1.0;
+  import quack:workspace/forge@0.1.0;
   export session;
 }

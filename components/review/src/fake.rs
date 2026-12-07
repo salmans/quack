@@ -5,14 +5,15 @@ use std::task::{Context, Poll, Waker};
 use crate::bindings::quack::batch::findings::{
     self, Check, Draft, Finding, Number, Premise, Question, Status,
 };
-use crate::bindings::quack::feedback::reads::{self, Account, Kind, Observation, State};
+use crate::bindings::quack::change::pulls::{self, Note, Pull, Touched};
+use crate::bindings::quack::feedback::reads::{self, Account, Author, Kind, Observation, State};
 use crate::bindings::quack::walk::walker::{
     self, Obstacle, Omission, Outline, Part, Piece, Place, Plan, Position, Progress, Proposal,
     ProposedPart, Reference, Screen, Section, Stage,
 };
 use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::bindings::quack::workspace::history;
-use crate::inner::{Batch, History, Reads, Walk};
+use crate::inner::{Batch, History, Pulls, Reads, Walk};
 
 /// The longest piece the fake walker accepts.
 const LONGEST: u32 = 80;
@@ -33,9 +34,12 @@ pub(crate) struct Fake {
     walk: RefCell<Walking>,
     batch: RefCell<Vec<Finding>>,
     accounts: RefCell<Vec<Account>>,
+    heard: RefCell<Vec<Observation>>,
     issued: Cell<reads::Number>,
     refusal: RefCell<Option<findings::Refusal>>,
     git: RefCell<Option<Result<String, history::Refusal>>>,
+    forge: RefCell<Option<Result<Pull, pulls::Refusal>>>,
+    opened: RefCell<Option<Pull>>,
 }
 
 struct Walking {
@@ -182,6 +186,7 @@ impl Fake {
             .into_iter()
             .filter_map(|account| account.read)
             .flat_map(|read| read.observations)
+            .chain(self.heard())
             .find(|observation| observation.number == number)
             .unwrap()
     }
@@ -210,6 +215,12 @@ impl Fake {
     /// The next git command answers so.
     pub(crate) fn answering(self, answer: Result<String, history::Refusal>) -> Self {
         self.git.replace(Some(answer));
+        self
+    }
+
+    /// The next pull request opened answers so.
+    pub(crate) fn hosting(self, answer: Result<Pull, pulls::Refusal>) -> Self {
+        self.forge.replace(Some(answer));
         self
     }
 
@@ -255,10 +266,12 @@ impl Fake {
         refuse: fn(Observation) -> reads::Refusal,
     ) -> Result<(), reads::Refusal> {
         let mut accounts = self.accounts.borrow_mut();
+        let mut heard = self.heard.borrow_mut();
         let observation = accounts
             .iter_mut()
             .filter_map(|account| account.read.as_mut())
             .flat_map(|read| read.observations.iter_mut())
+            .chain(heard.iter_mut())
             .find(|observation| observation.number == number)
             .ok_or(reads::Refusal::Unknown(number))?;
         match open(&observation.kind, &observation.state) {
@@ -602,6 +615,7 @@ impl Reads for Fake {
                         kind: point.kind,
                         text,
                         state: State::Standing,
+                        author: Author::Agent,
                     });
                 }
             }
@@ -656,6 +670,7 @@ impl Reads for Fake {
             .into_iter()
             .filter_map(|account| account.read)
             .flat_map(|read| read.observations)
+            .chain(self.heard())
             .find(|observation| observation.number == number)
             .ok_or(reads::Refusal::Unknown(number))?;
         match observation.state {
@@ -672,8 +687,93 @@ impl Reads for Fake {
         )
     }
 
+    fn hear(&self, comments: Vec<reads::Comment>) -> Vec<Observation> {
+        for comment in comments {
+            let held = self.heard.borrow().iter().any(|held| {
+                held.site == comment.site
+                    && held.text == comment.text
+                    && held.author == Author::Reviewer(comment.reviewer.clone())
+            });
+            if !held {
+                self.issued.set(self.issued.get() + 1);
+                self.heard.borrow_mut().push(Observation {
+                    number: self.issued.get(),
+                    site: comment.site,
+                    kind: Kind::Recommendation,
+                    text: comment.text,
+                    state: State::Standing,
+                    author: Author::Reviewer(comment.reviewer),
+                });
+            }
+        }
+        self.heard()
+    }
+
     fn accounts(&self) -> Vec<Account> {
         self.accounts.borrow().clone()
+    }
+
+    fn heard(&self) -> Vec<Observation> {
+        self.heard.borrow().clone()
+    }
+}
+
+impl Pulls for Fake {
+    async fn open(&self, reference: String) -> Result<Pull, pulls::Refusal> {
+        let pull = self
+            .forge
+            .take()
+            .unwrap_or(Err(pulls::Refusal::Unreadable(reference)))?;
+        self.opened.replace(Some(pull.clone()));
+        Ok(pull)
+    }
+
+    fn opened(&self) -> Option<Pull> {
+        self.opened.borrow().clone()
+    }
+}
+
+/// Pull request 7, a draft that touches two files, checked out under the workspace.
+pub(crate) fn pull() -> Pull {
+    Pull {
+        number: 7,
+        title: "Wrap long labels".into(),
+        description: "Labels were cut.\nNow they wrap.".into(),
+        author: "ada".into(),
+        url: "https://github.com/salmans/quack/pull/7".into(),
+        state: "open, a draft".into(),
+        base: "main".into(),
+        base_commit: "b000000000000000000000000000000000000000".into(),
+        head_commit: "a000000000000000000000000000000000000000".into(),
+        directory: ".quack/changes/pull-7".into(),
+        files: vec![
+            Touched {
+                path: "crates/tui/src/wrap.rs".into(),
+                status: "modified".into(),
+                additions: 12,
+                deletions: 3,
+            },
+            Touched {
+                path: "README.md".into(),
+                status: "added".into(),
+                additions: 4,
+                deletions: 0,
+            },
+        ],
+        touches: 2,
+        comments: vec![pulls::Comment {
+            reviewer: "bob".into(),
+            path: "a.rs".into(),
+            first: 4,
+            last: 6,
+            text: "Why a loop?\nada replied: It reads better.".into(),
+        }],
+        notes: vec![Note {
+            writer: "cy".into(),
+            place: "in the conversation".into(),
+            text: "Ship it?".into(),
+        }],
+        more: false,
     }
 }
 
@@ -768,6 +868,14 @@ impl Batch for Fake {
             finding.status = Status::Open;
             Ok(())
         })
+    }
+
+    fn remove(&self, number: Number) -> Result<(), findings::Refusal> {
+        self.change(number, |_| Ok(()))?;
+        self.batch
+            .borrow_mut()
+            .retain(|finding| finding.number != number);
+        Ok(())
     }
 
     fn all(&self) -> Vec<Finding> {

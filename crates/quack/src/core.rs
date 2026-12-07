@@ -63,6 +63,8 @@ pub(crate) enum Flow {
 #[derive(Debug)]
 pub(crate) enum End {
     Quit,
+    /// The owner ended the session, which is erased once the agent is closed.
+    Erase,
     /// The session's instance no longer matches its log.
     Dead(String),
     /// The agent's process is gone.
@@ -429,6 +431,7 @@ impl Core {
                 Effect::Notice(text) => self.screen.notice(&text),
                 Effect::Keep(document) => self.keep(&document).await,
                 Effect::Draft(command) => self.screen.draft(&command),
+                Effect::End => return Flow::End(End::Erase),
                 Effect::Edit(span) => match (&flow, self.edit(&span)) {
                     (Flow::Go, Some(edit)) => flow = Flow::Edit(edit),
                     (_, Some(_)) => self.screen.notice(
@@ -817,6 +820,10 @@ impl End {
         match self {
             Self::Quit => Parting::Plain(format!(
                 "Session {id} is saved. Resume it with: quack resume {id}"
+            )),
+            Self::Erase => Parting::Plain(format!(
+                "Session {id} is ended and erased: its log, what it kept, the agent's \
+                 transcript and the pull requests checked out for it are deleted."
             )),
             Self::Dead(reason) => Parting::Failure(format!(
                 "Session {id} cannot go on: {} Its log is kept in {}.",

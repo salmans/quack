@@ -1,4 +1,8 @@
-use std::{fmt, path::PathBuf, str::FromStr};
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 
 use uuid::Uuid;
 
@@ -11,6 +15,34 @@ pub struct SessionId(Uuid);
 impl SessionId {
     pub fn random() -> SessionId {
         SessionId(Uuid::new_v4())
+    }
+
+    /// Deletes what the agent kept of the conversation it ran in `cwd`: its transcript and the
+    /// directory beside it. A conversation that kept nothing is already forgotten.
+    pub fn forget(self, cwd: &Path) -> io::Result<()> {
+        let Some(home) = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| Some(std::env::home_dir()?.join(".claude")))
+        else {
+            return Ok(());
+        };
+        self.forget_under(&home, cwd)
+    }
+
+    fn forget_under(self, home: &Path, cwd: &Path) -> io::Result<()> {
+        // The agent names a project's directory by its path, each other character a dash.
+        let project: String = cwd
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let kept = home.join("projects").join(project).join(self.to_string());
+        let missing = |done: io::Result<()>| match done {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+        missing(std::fs::remove_file(kept.with_extension("jsonl")))?;
+        missing(std::fs::remove_dir_all(kept))
     }
 }
 
@@ -154,6 +186,24 @@ mod tests {
     use crate::{Tool, ToolName};
 
     const ID: &str = "5534565d-8141-425e-b48c-6819417a4dee";
+
+    #[test]
+    fn forgetting_deletes_the_transcript_and_what_lies_beside_it_and_no_other_conversation() {
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("projects").join("-code-my-repo");
+        std::fs::create_dir_all(project.join(ID)).unwrap();
+        std::fs::write(project.join(format!("{ID}.jsonl")), "{}").unwrap();
+        std::fs::write(project.join("other.jsonl"), "{}").unwrap();
+        let id: SessionId = ID.parse().unwrap();
+        let cwd = Path::new("/code/my.repo");
+        id.forget_under(home.path(), cwd).unwrap();
+        id.forget_under(home.path(), cwd).unwrap();
+        let left: Vec<_> = std::fs::read_dir(&project)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["other.jsonl"]);
+    }
 
     fn launch(session: Session) -> Launch {
         Launch {
