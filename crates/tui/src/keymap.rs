@@ -9,6 +9,8 @@ pub(crate) enum Context {
     Busy,
     /// The code is read in the owner's editor.
     Following,
+    /// The agent has folded some of what it said.
+    Folded,
     /// A pane or the conversation has focus: the keys that lead back to the input line.
     Pane,
     Code,
@@ -28,7 +30,10 @@ pub(crate) enum Context {
 impl Context {
     /// Whether its keys work whatever pane has focus.
     pub(crate) fn everywhere(self) -> bool {
-        matches!(self, Context::Global | Context::Busy | Context::Following)
+        matches!(
+            self,
+            Context::Global | Context::Busy | Context::Following | Context::Folded
+        )
     }
 }
 
@@ -81,6 +86,8 @@ pub(crate) enum Op {
     NextTurn,
     /// Scroll the conversation to the start of the latest turn.
     LastTurn,
+    /// Open the next fold of the turn being read, or close them all.
+    Dig,
     /// Open the pane list.
     Panes,
     /// Hide the focused place, or end the zoom.
@@ -408,6 +415,7 @@ const KEYMAP: &[Binding] = &[
     after_ctrl_x(C::Arrange, char('{'), Op::Narrow, "narrower"),
     after_ctrl_x(C::Arrange, char('+'), Op::Reset, "reset"),
     bind(C::Busy, ctrl('c'), Op::Interrupt, "interrupt"),
+    bind(C::Folded, ctrl('o'), Op::Dig, "deeper"),
     after_ctrl_x(C::Following, char('a'), Op::Selection, "region"),
     after_ctrl_x(C::Following, char('p'), Op::Toggle, "code"),
     bind(C::Global, key(K::Tab), Op::NextPane, "pane"),

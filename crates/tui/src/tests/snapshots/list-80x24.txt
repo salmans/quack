@@ -3,18 +3,18 @@
   43▌     pub fn advance(&self, cursor: Cursor, pie│   ✓ skill.wit             ↑
   44▌         if cursor.piece + 1 < pieces {       │   ✓ part.rs
   45▌             return Some(Cursor {             │   ✓ proposal.rs
-  46▌                 piece: cursor.piece + 1,     │ • 2. the review skill  2/5
-  47▌   ╭─ panes ──────────────────────────────────────────────────────╮
-  48▌   │ [e] piece         main  shown                                │
-  49▌   │ [l] plan          side  shown                                │
-  50▌   │ [b] batch         side  hidden +1                            │laces
-  51▌   │ [n] notes         side  folded                               │
-  52▌   │ [c] conversation        shown                                │, 12
-  53▌   │ ──────────────────────────────────────────────────────────── │
-  54▌   │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │       ↓
-  55▌   │ C-b main  C-f side  C-g close                                │ folded
- [c] con╰──────────────────────────────────────────────────────────────╯────────
-
+  46▌   ╭─ panes ──────────────────────────────────────────────────────╮ll  2/5
+  47▌   │ [e] piece         main  shown                                │
+  48▌   │ [l] plan          side  shown                                │
+  49▌   │ [b] batch         side  hidden +1                            │
+  50▌   │ [n] notes         side  folded                               │laces
+  51▌   │ [c] conversation        shown                                │
+  52▌   │ ──────────────────────────────────────────────────────────── │, 12
+  53▌   │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │
+  54▌   │ C-b main  C-f side  C-g close                                │       ↓
+  55▌   │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │ folded
+ [c] con│ ▸ more                                                       │────────
+        ╰──────────────────────────────────────────────────────────────╯
 
 
 

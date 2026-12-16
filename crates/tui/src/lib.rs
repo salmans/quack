@@ -4,6 +4,7 @@
 mod arrangement;
 mod board;
 mod conversation;
+mod cue;
 mod draft;
 mod draw;
 mod focus;
@@ -11,6 +12,7 @@ mod input;
 mod keymap;
 mod layout;
 mod markup;
+mod message;
 mod rearrange;
 mod screen;
 mod select;

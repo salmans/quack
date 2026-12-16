@@ -98,11 +98,12 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::{Column, Said, Share, Visibility, Width, Zoom};
-use crate::board::{Board, Items, PaneId};
+use crate::board::{self, Board, Items, PaneId};
+use crate::cue;
 use crate::focus::Focus;
 use crate::keymap::{self, Context, Hint, Pending};
+use crate::message;
 use crate::screen::{Reading, Screen};
-use crate::wrap::{indented, wrap};
 
 pub(crate) const MIN_WIDTH: u16 = 60;
 pub(crate) const MIN_HEIGHT: u16 = 16;
@@ -343,7 +344,8 @@ fn fit(area: Rect, screen: &Screen, plan: &Plan, strip: bool) -> (Areas, Vec<usi
             inside(room),
         )
         .len();
-        list(room, rows, keys)
+        let legend = cue::legend(inside(room)).len();
+        list(room, rows, keys + legend)
     });
     let areas = Areas {
         chrome,
@@ -611,7 +613,7 @@ pub(crate) fn inside(room: Rect) -> usize {
     usize::from(room.width.min(LIST_WIDTH)).saturating_sub(4)
 }
 
-/// The pane list's box over `room`, with `rows` rows of places and `keys` rows of keys.
+/// The pane list's box over `room`, with `rows` rows of places and `keys` rows of keys and marks.
 fn list(room: Rect, rows: usize, keys: usize) -> Rect {
     let width = room.width.min(LIST_WIDTH);
     let height = u16::try_from(rows + keys + 3)
@@ -809,7 +811,7 @@ fn want(board: &Board, width: u16, open: bool, chrome: Chrome) -> u16 {
     let width = text(width.saturating_sub(chrome.sides()));
     let rows = match board {
         Board::Items(items) => height(items, width),
-        Board::Prose(prose) if open => wrap(&prose.text, width.saturating_sub(1)).len(),
+        Board::Prose(prose) if open => message::whole(&prose.text, width.saturating_sub(1)).len(),
         Board::Code(_) => usize::MAX,
         Board::Prose(_) => 0,
     };
@@ -824,7 +826,7 @@ fn height(items: &Items, width: usize) -> usize {
     let reserve = (0..items.items.len())
         .map(|n| {
             let item = &items.items[n];
-            let rows = indented(&item.detail, width, item.depth).len();
+            let rows = board::detail(item, width).len();
             match items.heads(n) {
                 true => rows.min(CAP) + 1,
                 false => rows + 1,

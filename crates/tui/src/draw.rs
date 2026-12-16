@@ -12,18 +12,19 @@ use unicode_width::UnicodeWidthStr;
 use crate::arrangement::Column;
 use crate::board::{self, Board, Code, Items, News, Prose, Shown, row};
 use crate::conversation::{Agent, Scroll, place};
+use crate::cue;
 use crate::draft::PROMPT;
 use crate::focus::{CONVERSATION, Focus, Mark, PANES, Verbs};
 use crate::keymap::{self, Context, Hint, Pending};
 use crate::layout::{
     self, Areas, Chrome, Lead, MIN_HEIGHT, MIN_WIDTH, Meter, Placement, State, Stop, Strip,
 };
-use crate::markup;
+use crate::message;
 use crate::screen::{Reading, Screen};
 use crate::select::Selection;
 use crate::source::Source;
 use crate::style::{self, Colour, Role};
-use crate::wrap::{clip, ellipsis, shorten, wrap, wrap_styled};
+use crate::wrap::{clip, ellipsis, shorten};
 
 /// What the opening says to do.
 const OPENING: &str = "Tell the agent below what to look at; its panes open here.";
@@ -189,8 +190,9 @@ fn list(buf: &mut Buffer, area: Rect, selected: usize, screen: &Screen) {
     };
     let hints = keymap::hints(&[Context::List], Pending::Nothing);
     let keys = layout::flow(&hints, usize::from(inner.width));
+    let legend = cue::legend(usize::from(inner.width));
     let room = usize::from(inner.height)
-        .saturating_sub(keys.len() + 1)
+        .saturating_sub(keys.len() + legend.len() + 1)
         .max(1);
     let rows = layout::rows(screen);
     let top = selected.saturating_sub(room - 1);
@@ -258,7 +260,7 @@ fn list(buf: &mut Buffer, area: Rect, selected: usize, screen: &Screen) {
         height: inner.bottom().saturating_sub(rule.bottom()),
         ..inner
     };
-    rows_into(buf, below, keys);
+    rows_into(buf, below, keys.chain(legend));
 }
 
 /// What the pane list and the strip call a place.
@@ -361,13 +363,15 @@ fn opening(buf: &mut Buffer, area: Rect) {
         }
         keys.extend(pair(hint));
     }
-    let words = [
+    let mut words = vec![
         Line::from(Span::styled("quack", Role::Accent.style())),
         Line::default(),
         Line::from(Span::styled(OPENING, Role::Text.style())),
         Line::default(),
         Line::from(keys),
+        Line::default(),
     ];
+    words.extend(cue::legend(usize::from(area.width)));
     let mut lines = Vec::new();
     if layout::mark(area, words.len()) {
         let wide = style::DUCK.iter().map(|row| row.width()).max().unwrap_or(0);
@@ -619,7 +623,7 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
             reach = rows.len();
         }
         if chosen {
-            let detail = detail(item, width);
+            let detail = board::detail(item, width);
             match capped {
                 Some((_, room)) => rows.extend(cap(detail, item.depth, items.paged, room)),
                 None => rows.extend(detail),
@@ -683,7 +687,7 @@ enum Pick {
 /// a meter of what it heads.
 fn item_rows(
     item: &Item,
-    label: Vec<String>,
+    label: Vec<Line<'static>>,
     pick: Pick,
     leads: bool,
     progress: Option<(usize, usize)>,
@@ -708,7 +712,7 @@ fn item_rows(
         .filter(|_| label.len() == 1)
         .and_then(|(settled, all)| {
             let (bar, count) = (meter(settled, all, true), meter(settled, all, false));
-            let label = before + item.label.width();
+            let label = before + label[0].width();
             match layout::meter(width, label, bar.width(), count.width()) {
                 Meter::Bar => Some(bar),
                 Meter::Count => Some(count),
@@ -719,6 +723,15 @@ fn item_rows(
         .into_iter()
         .enumerate()
         .map(|(n, text)| {
+            // A lit or a muted label is of one look, so its own marks give way to it.
+            let flat = pick == Pick::Lit || item.tone == Tone::Muted;
+            let look = |style: Style| {
+                if flat {
+                    role.style()
+                } else {
+                    role.style().patch(style)
+                }
+            };
             let markers = match n {
                 0 => vec![
                     Span::styled(lead, paint(Role::Accent)),
@@ -728,7 +741,9 @@ fn item_rows(
                 _ => vec![Span::raw(" ".repeat(before))],
             };
             let mut row = Line::from(markers);
-            row.spans.push(Span::styled(text, role.style()));
+            let text = text.spans.into_iter();
+            row.spans
+                .extend(text.map(|span| Span::styled(span.content, look(span.style))));
             clip(&row, 0, width)
         })
         .collect();
@@ -772,21 +787,6 @@ fn meter(settled: usize, all: usize, bar: bool) -> Line<'static> {
         Role::Quiet.style(),
     ));
     Line::from(spans)
-}
-
-/// The selected item's detail, wrapped and indented under its label as [`crate::wrap::indented`]
-/// counts it.
-fn detail(item: &Item, width: usize) -> Vec<Line<'static>> {
-    let indent = 4 + 2 * usize::from(item.depth);
-    item.detail
-        .iter()
-        .flat_map(|p| wrap_styled(&markup::detail(p), width.saturating_sub(indent)))
-        .map(|row| {
-            let mut spans = vec![Span::raw(" ".repeat(indent))];
-            spans.extend(row.spans);
-            Line::from(spans)
-        })
-        .collect()
 }
 
 /// The rows of a capped detail: `room` rows from `paged` on, and a quiet note of how many rows are
@@ -867,14 +867,17 @@ fn verb_row(indent: &str, names: &[String], verbs: Verbs, focused: bool) -> Line
 }
 
 fn prose_body(buf: &mut Buffer, area: Rect, prose: &Prose) {
-    let rows = wrap(&prose.text, layout::text(area.width).saturating_sub(1));
+    let rows = message::whole(&prose.text, layout::text(area.width).saturating_sub(1));
     let height = usize::from(area.height);
     let count = rows.len();
     let top = prose.top.min(count.saturating_sub(height));
-    let lines = rows
-        .into_iter()
-        .skip(top)
-        .map(|text| Line::from(Span::styled(format!(" {text}"), Role::Text.style())));
+    let lines = rows.into_iter().skip(top).map(|row| {
+        Line::from(
+            iter::once(Span::raw(" "))
+                .chain(row.spans)
+                .collect::<Vec<_>>(),
+        )
+    });
     rows_into(buf, area, lines);
     signs(buf, area, top > 0, top + height < count);
 }

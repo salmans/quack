@@ -229,6 +229,7 @@ line starts with the focused pane's name and lists the keys that work there.
 | `/begin` `RET` | accepts the proposed plan; `/` then `Tab` completes the commands (`/batch` writes the batch) |
 | `Tab`, `S-Tab`, `C-x o` | moves between the panes, the conversation and the input line |
 | `C-x` and a pane's key | jumps to that pane; each title bar shows its key, as `[b] Batch` |
+| `C-o`, or a click on a `▸` line | goes deeper: opens the next fold of the turn you are reading, and closes them all once every one is open; a click opens or closes one |
 | click, wheel | focuses the pane, the conversation or the input line under the pointer; the wheel also scrolls it |
 | drag | selects text in the pane or the conversation it starts in, without frames or line numbers, and copies it to the clipboard when you let go (OSC 52, and `pbcopy` on macOS); the selection stays marked until the next key or press |
 | `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
@@ -260,7 +261,7 @@ All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table
 | conversation | `M-{` `M-}` the start of the previous and the next turn (also `M-↑` `M-↓` and `C-↑` `C-↓`; past the last turn it follows the latest) · `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom (`M->` follows the latest) |
 | any pane | `C-g` `Esc` back to the input line; a letter goes there too · `C-x ↑` `C-x ↓` move the pane up or down its column · `C-x ←` `C-x →` move it to the main or the side column · `C-x ^` `C-x -` give it more or less of its column's height |
 | pane list | `C-n` `C-p` `↓` `↑` select · `RET` go there, showing it · `C-t` show or hide · `M-p` `M-n` (also `M-↑` `M-↓`, `C-x ↑` `C-x ↓`) move up or down its column · `C-b` `C-f` `←` `→` move to the main or the side column · `C-g` `Esc` close |
-| everywhere | `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x a`, `C-x p` while your editor follows |
+| everywhere | `C-o` open the next fold, or close them all · `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x a`, `C-x p` while your editor follows |
 
 Meta keys reach quack as `ESC` and the key, so `M-b`, `M-f`, `M-d` and `M-RET` need Option to act as
 Meta: "Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2, `macos_option_as_alt` in kitty;
@@ -268,6 +269,26 @@ WezTerm's left Option does so by default. Option with an arrow moves by a word w
 as those terminals send it as a sequence of its own. Option-Backspace deletes a word where the
 terminal sends `ESC DEL` for it, which is with Option as Meta, and in iTerm2's Natural Text Editing
 preset, which sends `C-w`.
+
+The agent writes in two layers. A few marked lines carry the meaning at a glance, and folds (`▸`, with
+a title and how many words are in it) hold the explanation until you open them. The marks are the same
+in the conversation, the synopsis, the feedback and the batch:
+
+| mark | the line is |
+|---|---|
+| `◆` | the point, or the answer |
+| `∵` | why |
+| `1.` `2.` | how it reads, step by step |
+| `▲` | something to watch out for, a concern |
+| `?` | a question, or a premise nobody has checked |
+| `→` | something to do, a recommendation; inside a line, "becomes", "leads to" or "calls" |
+| `+` `~` | a strength, a nit |
+| `✓` `✗` | a premise that holds, one that fails |
+
+Inside a line `≠` is "differs from", `×3` "three of them", `∅` "none" and `Δ` what the change altered. Words on
+the highlighter's amber are the ones not to miss. The opening screen and the pane list (`C-x C-b`) show
+the marks too. The status line counts the batch as `batch ✓5 ?2 –1`: adopted, open, set aside. In the
+feedback and the batch a row is a headline, and what lies behind it shows when you select it.
 
 The conversation is a run of turns: each of your remarks, and everything that follows it until
 your next one. A quiet rule sets each turn apart from the one above, and your remark is a block
@@ -344,8 +365,8 @@ From 140x40 on, panes are drawn as rounded boxes; below that, each has a title b
 To see every key screen in your own theme without a session, print the gallery; it draws the
 opening, a walk with its code pane, the walk while your editor follows, the batch with its verbs
 open, a busy turn, three turns, a finding with its questions, and the screen with a pane hidden, a
-pane zoomed, the pane list open and a pane moved, one after the other, at the terminal's size or
-the one given:
+pane zoomed, the pane list open, a pane moved, and a walk-through in marked lines, one after the
+other, at the terminal's size or the one given:
 
 ```
 cargo run -p tui --example gallery            # the terminal's size

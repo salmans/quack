@@ -207,9 +207,9 @@ async fn a_whole_short_session() -> Outcome {
             1. lib.rs: 24 lines, 2 places planned\n\
             2. table.rs: 100 lines, 1 place planned\n\
             Nothing is left out.\n\
-            Say the synopsis to the owner, end it with what is left out and why in a sentence \
-            or two, and stop. List no files: the plan and the synopsis stay on screen in their \
-            own boxes."
+            The owner sees the plan and the synopsis in their own boxes, so do not say them \
+            again: give the point on a ◆ line, what is left out, if anything, and why, ask \
+            whether to begin, and stop."
                 .into()
         )
     );
@@ -233,8 +233,8 @@ async fn a_whole_short_session() -> Outcome {
         skill.act(command("begin")).await?,
         Ok(tell(
             "[tool] The owner accepted the plan. The walk starts in part 1 of 1, \"the \
-             temperatures\": How a temperature is kept and converted. Begin with one or two \
-             sentences that place this part, then show the first piece of lib.rs, section 1 \
+             temperatures\": How a temperature is kept and converted. Begin with one line \
+             that places this part, then show the first piece of lib.rs, section 1 \
              of 2."
         ))
     );
@@ -253,7 +253,10 @@ async fn a_whole_short_session() -> Outcome {
         skill.call("feedback", SOUND).await?,
         Ok(
             "The feedback box now shows your read of \"the Celsius newtype\": the overall \
-             sentence and no observations. Now write the walk-through of the piece to the owner as your message: what it is, why it is shaped so and how it reads, in four to eight plain sentences. The owner has not had it yet. After it, say in one short sentence that your read is in the feedback box, without repeating the read."
+             sentence and no observations. Now write the walk-through of the piece to the owner \
+             as your message, which they have not had yet: the point on a ◆ line, why on a ∵ \
+             line, the steps if it has any, and the depth in folds. Do not mention the read; the \
+             owner sees it."
                 .into()
         )
     );
@@ -320,7 +323,7 @@ async fn a_whole_short_session() -> Outcome {
     let view = skill.render().await?;
     assert_eq!(
         view.status,
-        "part 1/1 · file 1/2 · piece 1 · batch: 1 adopted · the temperatures · lib.rs"
+        "part 1/1 · file 1/2 · piece 1 · batch ✓1 · the temperatures · lib.rs"
     );
     let batch = items(&view, "batch");
     assert_eq!(batch[0].tone, Tone::Settled);
@@ -343,7 +346,7 @@ async fn a_whole_short_session() -> Outcome {
     );
     assert_eq!(
         skill.render().await?.status,
-        "part 1/1 · file 2/2 · no piece yet · batch: 1 adopted · the temperatures · table.rs"
+        "part 1/1 · file 2/2 · no piece yet · batch ✓1 · the temperatures · table.rs"
     );
 
     assert_eq!(
@@ -368,7 +371,7 @@ async fn a_whole_short_session() -> Outcome {
     let view = skill.render().await?;
     assert_eq!(
         view.status,
-        "finished · batch: 1 adopted · every file walked or delegated"
+        "finished · batch ✓1 · every file walked or delegated"
     );
     assert_eq!(ids(&view), ["plan", "synopsis", "feedback", "batch"]);
     let tones: Vec<Tone> = items(&view, "plan").into_iter().map(|i| i.tone).collect();
@@ -443,9 +446,9 @@ async fn two_parts_walked_across_and_one_delegated() -> Outcome {
             Part 2, \"the table\":\n\
             2. table.rs: 100 lines, 2 places planned\n\
             1 thing is left out.\n\
-            Say the synopsis to the owner, end it with what is left out and why in a sentence \
-            or two, and stop. List no files: the plan and the synopsis stay on screen in their \
-            own boxes."
+            The owner sees the plan and the synopsis in their own boxes, so do not say them \
+            again: give the point on a ◆ line, what is left out, if anything, and why, ask \
+            whether to begin, and stop."
                 .into()
         )
     );
@@ -470,8 +473,8 @@ async fn two_parts_walked_across_and_one_delegated() -> Outcome {
         skill.act(command("begin")).await?,
         Ok(tell(
             "[tool] The owner accepted the plan. The walk starts in part 1 of 2, \"the \
-             newtype\": How a temperature is kept valid. Begin with one or two sentences that \
-             place this part, then show the first piece of lib.rs, section 1 of 2."
+             newtype\": How a temperature is kept valid. Begin with one line that places \
+             this part, then show the first piece of lib.rs, section 1 of 2."
         ))
     );
     assert_eq!(
@@ -490,8 +493,8 @@ async fn two_parts_walked_across_and_one_delegated() -> Outcome {
         skill.call("next_section", "{}").await?,
         Ok(
             "lib.rs is walked. Part 1, \"the newtype\", is finished. Now in part 2 of 2, \"the \
-             table\": The conversions the newtype serves. Begin with one or two sentences that \
-             place this part, then show the first piece of table.rs, section 2 of 2."
+             table\": The conversions the newtype serves. Begin with one line that places \
+             this part, then show the first piece of table.rs, section 2 of 2."
                 .into()
         )
     );
@@ -834,7 +837,7 @@ async fn adopt_by_command_behaves_as_the_pick() -> Outcome {
     let view = skill.render().await?;
     assert_eq!(
         view.status,
-        "part 1/1 · file 1/2 · no piece yet · batch: 1 adopted · the temperatures · lib.rs"
+        "part 1/1 · file 1/2 · no piece yet · batch ✓1 · the temperatures · lib.rs"
     );
     assert_eq!(items(&view, "batch")[0].verbs, ["reopen", "open", "remove"]);
     assert_eq!(
@@ -893,7 +896,7 @@ async fn a_question_is_answered_from_its_row() -> Outcome {
         [
             (
                 "1".into(),
-                "1. the Celsius newtype · 2 questions".into(),
+                "1. the Celsius newtype · 2?".into(),
                 0,
                 Tone::Pending,
                 vec!["adopt".into(), "open".into(), "remove".into()]
@@ -924,9 +927,9 @@ async fn a_question_is_answered_from_its_row() -> Outcome {
     assert_eq!(drafted, Ok(vec![Effect::Draft("answer 1 2 ".into())]));
     skill.act(command("answer 1 2 yes, BelowZero")).await??;
     let batch = items(&skill.render().await?, "batch");
-    assert_eq!(batch[0].label, "1. the Celsius newtype · 1 question");
+    assert_eq!(batch[0].label, "1. the Celsius newtype · 1?");
     assert_eq!(batch[2].tone, Tone::Settled);
-    assert_eq!(batch[2].detail, ["Answer: yes, BelowZero"]);
+    assert_eq!(batch[2].detail, ["→ yes, BelowZero"]);
 
     assert_eq!(
         skill.act(pick("batch", "1", "adopt")).await?,
@@ -1016,8 +1019,8 @@ async fn the_shapes_a_session_in_progress_recorded_still_replay() -> Outcome {
     let batch = items(&skill.render().await?, "batch");
     assert_eq!(batch[0].label, "1. the Celsius newtype");
     assert_eq!(batch[0].tone, Tone::Pending);
-    assert_eq!(batch[1].detail, ["Answer: Yes, keep it and check it"]);
-    assert_eq!(batch[2].label, "2. the error type · 1 question");
+    assert_eq!(batch[1].detail, ["→ Yes, keep it and check it"]);
+    assert_eq!(batch[2].label, "2. the error type · 1?");
 
     let log = skill.log()?;
     for shape in [
@@ -1285,7 +1288,9 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
             "The feedback box now shows your read of \"the Celsius newtype\": the overall \
              sentence, observation 1 (a concern) and observation 2 (a recommendation). The owner \
              confirms or dismisses each recommendation there, and you will be told when they \
-             confirm one. Now write the walk-through of the piece to the owner as your message: what it is, why it is shaped so and how it reads, in four to eight plain sentences. The owner has not had it yet. After it, say in one short sentence that your read is in the feedback box, without repeating the read."
+             confirm one. Now write the walk-through of the piece to the owner as your message, \
+             which they have not had yet: the point on a ◆ line, why on a ∵ line, the steps if \
+             it has any, and the depth in folds. Do not mention the read; the owner sees it."
                 .into()
         )
     );
@@ -1305,14 +1310,14 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
         [
             (
                 "read lib.rs:1-8".into(),
-                "the Celsius newtype".into(),
+                "◆ A thin newtype over f64 that does not yet keep any rule of its own.".into(),
                 0,
                 Tone::Plain,
                 verbs(&[])
             ),
             (
                 "1".into(),
-                "1. concern: new accepts any f64, so a temperature below absolute zero can be \
+                "1 ▲ new accepts any f64, so a temperature below absolute zero can be \
                  built."
                     .into(),
                 1,
@@ -1321,7 +1326,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
             ),
             (
                 "2".into(),
-                "2. recommendation: Make new refuse values below absolute zero and return a \
+                "2 → Make new refuse values below absolute zero and return a \
                  Result."
                     .into(),
                 1,
@@ -1332,10 +1337,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
     );
     assert_eq!(
         items(&view, "feedback")[0].detail,
-        [
-            "A thin newtype over f64 that does not yet keep any rule of its own.",
-            "lib.rs:1-8"
-        ]
+        ["the Celsius newtype, lib.rs:1-8"]
     );
 
     assert_eq!(
@@ -1360,8 +1362,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
     let feedback = items(&view, "feedback");
     assert_eq!(
         feedback[2].label,
-        "2. recommendation, finding 1: Make new refuse values below absolute zero and return a \
-         Result."
+        "2 → Make new refuse values below absolute zero and return a Result. → finding 1"
     );
     assert_eq!(feedback[2].tone, Tone::Settled);
     assert_eq!(feedback[2].verbs, ["open"]);
@@ -1502,7 +1503,7 @@ async fn a_session_recorded_without_reads_replays_to_the_same_walk_and_batch() -
     let view = skill.render().await?;
     assert_eq!(
         view.status,
-        "part 1/1 · file 2/2 · piece 1 · batch: 1 adopted, 1 aside · the temperatures · table.rs"
+        "part 1/1 · file 2/2 · piece 1 · batch ✓1 –1 · the temperatures · table.rs"
     );
     let plan: Vec<(String, Tone)> = items(&view, "plan")
         .into_iter()

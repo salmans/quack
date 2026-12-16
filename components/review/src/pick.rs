@@ -413,7 +413,7 @@ impl Listing for Findings {
                 let label = format!("{}. {}", known.number(), known.name());
                 match known.unanswered().len() {
                     0 => label,
-                    n => format!("{label} · {}", view::count(n, "question", "questions")),
+                    n => format!("{label} · {n}?"),
                 }
             }
             Entry::Question(asked) => asked.ask().into(),
@@ -422,9 +422,9 @@ impl Listing for Findings {
 
     fn detail(entry: &Entry) -> Vec<String> {
         match entry {
-            Entry::Finding(known) => view::finding_lines(known.finding()),
+            Entry::Finding(known) => view::marked(known.finding()),
             Entry::Question(asked) => match asked.answer() {
-                Some(answer) => vec![format!("Answer: {answer}")],
+                Some(answer) => vec![format!("→ {answer}")],
                 None => vec!["Not answered yet.".into()],
             },
         }
@@ -601,52 +601,47 @@ impl Listing for Opinions {
 
     fn label(line: &Line) -> String {
         match line {
-            Line::Read(piece, _) => piece.title.clone(),
+            Line::Read(_, read) => format!("◆ {}", read.overall),
             Line::Reviewers => "Reviewers on the forge".into(),
             Line::Observation(noted) => {
                 let observation = noted.observation();
-                let state = match &observation.state {
-                    State::Standing => String::new(),
-                    State::Confirmed => ", confirmed".into(),
-                    State::Recorded(finding) => format!(", finding {finding}"),
-                    State::Dismissed(_) => ", dismissed".into(),
+                // The row's own mark says the rest: waiting, settled or dismissed.
+                let became = match &observation.state {
+                    State::Recorded(finding) => format!(" → finding {finding}"),
+                    State::Standing | State::Confirmed | State::Dismissed(_) => String::new(),
                 };
-                // A reviewer's comment goes by its writer's name and its first line.
-                let (whose, text) = match noted.reviewer() {
-                    Some(name) => (name, observation.text.lines().next().unwrap_or_default()),
-                    None => (view::kind(observation.kind), observation.text.as_str()),
+                // A reviewer's comment goes by its writer's name, the agent's by its kind's mark.
+                let whose = match noted.reviewer() {
+                    Some(name) => format!("{name}:"),
+                    None => view::cue(observation.kind).into(),
                 };
-                format!("{}. {whose}{state}: {text}", observation.number)
+                let headline = observation.text.lines().next().unwrap_or_default();
+                format!("{} {whose} {headline}{became}", observation.number)
             }
         }
     }
 
     fn detail(line: &Line) -> Vec<String> {
         match line {
-            Line::Read(piece, read) => vec![read.overall.clone(), view::place(&piece.span)],
-            Line::Reviewers => vec![
-                "What reviewers wrote on these lines. Batch one to make it a finding, or dismiss \
-                 it."
-                .into(),
-            ],
+            Line::Read(piece, _) => vec![format!("{}, {}", piece.title, view::place(&piece.span))],
+            Line::Reviewers => vec!["What reviewers wrote on these lines.".into()],
             Line::Observation(noted) => {
                 let observation = noted.observation();
-                let site = &observation.site;
-                let lines = match site.first == site.last {
-                    true => format!("Line {} of {}.", site.first, site.path),
-                    false => format!("Lines {} to {} of {}.", site.first, site.last, site.path),
-                };
                 let state = match &observation.state {
-                    State::Standing => "Neither confirmed nor dismissed.".into(),
-                    State::Confirmed => "Confirmed for the batch; the agent has not recorded it \
-                                         as a finding yet."
-                        .into(),
-                    State::Recorded(finding) => format!("Recorded as finding {finding}."),
-                    State::Dismissed(None) => "Dismissed, with no reason given.".into(),
-                    State::Dismissed(Some(reason)) => format!("Dismissed: {}", Closing(reason)),
+                    State::Confirmed => Some("Confirmed; the agent is recording it.".into()),
+                    State::Dismissed(Some(reason)) => {
+                        Some(format!("Dismissed: {}", Closing(reason)))
+                    }
+                    State::Standing | State::Recorded(_) | State::Dismissed(None) => None,
                 };
-                let said = observation.text.lines().map(String::from);
-                said.chain([lines, state]).collect()
+                // The label is the first line; the detail is what lies behind it.
+                let behind = observation.text.lines().skip(1);
+                behind
+                    .filter(|line| !line.trim().is_empty())
+                    .map(String::from)
+                    .chain([view::place(&observation.site)])
+                    .chain(state)
+                    .collect()
             }
         }
     }
@@ -1007,11 +1002,7 @@ mod tests {
             depth,
             verbs: verbs(offered),
         };
-        let grounds = [
-            "Site: a.rs:1-2",
-            "Rule: one authority per rule",
-            "Design: a newtype",
-        ];
+        let grounds = ["∵ one authority per rule", "→ a newtype", "a.rs:1-2"];
         assert_eq!(
             rendered,
             [
@@ -1025,7 +1016,7 @@ mod tests {
                 ),
                 row(
                     "2",
-                    "2. the \"fold\" · 1 question",
+                    "2. the \"fold\" · 1?",
                     0,
                     Tone::Pending,
                     &grounds,
@@ -1036,7 +1027,7 @@ mod tests {
                     "a trait?",
                     1,
                     Tone::Settled,
-                    &["Answer: yes"],
+                    &["→ yes"],
                     &["answer"]
                 ),
                 row(
@@ -1055,10 +1046,7 @@ mod tests {
     fn a_finding_counts_its_unanswered_questions_in_its_label() {
         let fake =
             Fake::walking().with(sketch(1, "a").question("one?", None).question("two?", None));
-        assert_eq!(
-            items(pane::<Findings>(&fake))[0].label,
-            "1. a · 2 questions"
-        );
+        assert_eq!(items(pane::<Findings>(&fake))[0].label, "1. a · 2?");
         let fake = Fake::walking().with(sketch(1, "a").question("one?", Some("yes")));
         assert_eq!(items(pane::<Findings>(&fake))[0].label, "1. a");
     }
@@ -1107,7 +1095,7 @@ mod tests {
         let rendered = items(pane::<Findings>(&fake));
         assert_eq!(rendered[1].label, "2. the \"fold\"");
         assert_eq!(rendered[3].tone, Tone::Settled);
-        assert_eq!(rendered[3].detail, ["Answer: keep it"]);
+        assert_eq!(rendered[3].detail, ["→ keep it"]);
     }
 
     #[test]
@@ -1261,7 +1249,7 @@ mod tests {
                  Review them alone against the project's rules, one file per turn: record what \
                  you find in each and report on it in a few sentences. Part 1, \"the \
                  contract\", is finished. Now in part 2 of 2, \"the host side\": How the host \
-                 runs it. When the walk goes on, begin with one or two sentences that place \
+                 runs it. When the walk goes on, begin with one line that places \
                  this part, then show the first piece of c.rs, section 3 of 3."
                     .into()
             )])
@@ -1372,17 +1360,17 @@ mod tests {
         assert_eq!(
             feedback_rows(&opinions()),
             [
-                row("read a.rs:10-12", "the end", 0, Tone::Plain, &[]),
+                row("read a.rs:10-12", "◆ Fine.", 0, Tone::Plain, &[]),
                 row(
                     "4",
-                    "4. strength: Clear names.",
+                    "4 + Clear names.",
                     1,
                     Tone::Plain,
                     &["dismiss", "open"]
                 ),
                 row(
                     "5",
-                    "5. recommendation, finding 1: Name the error.",
+                    "5 → Name the error. → finding 1",
                     1,
                     Tone::Settled,
                     &["open"]
@@ -1396,24 +1384,30 @@ mod tests {
         assert_eq!(
             feedback_rows(&revisited()),
             [
-                row("read a.rs:1-9", "the fold", 0, Tone::Plain, &[]),
+                row(
+                    "read a.rs:1-9",
+                    "◆ Sound, with one doubt.",
+                    0,
+                    Tone::Plain,
+                    &[]
+                ),
                 row(
                     "2",
-                    "2. recommendation: Return a Result.",
+                    "2 → Return a Result.",
                     1,
                     Tone::Pending,
                     &["batch", "dismiss", "open"]
                 ),
                 row(
                     "1",
-                    "1. concern, dismissed: It ignores errors.",
+                    "1 ▲ It ignores errors.",
                     1,
                     Tone::Muted,
                     &["restore", "open"]
                 ),
                 row(
                     "3",
-                    "3. nit, dismissed: A long line.",
+                    "3 ~ A long line.",
                     1,
                     Tone::Muted,
                     &["restore", "open"]
@@ -1448,50 +1442,29 @@ mod tests {
         fake.confirm(2).unwrap();
         let rendered = items(pane::<Opinions>(&fake));
         let confirmed = rendered.iter().find(|item| item.id == "2").unwrap();
-        assert_eq!(
-            confirmed.label,
-            "2. recommendation, confirmed: Return a Result."
-        );
+        assert_eq!(confirmed.label, "2 → Return a Result.");
         assert_eq!(confirmed.tone, Tone::Pending);
         assert_eq!(confirmed.verbs, verbs(&["dismiss", "open"]));
     }
 
     #[test]
-    fn a_read_row_gives_the_overall_and_the_place_and_an_observation_its_sentence_lines_and_state()
-    {
-        let rendered = items(pane::<Opinions>(&revisited()));
-        let detail = |id: &str| {
-            rendered
-                .iter()
-                .find(|item| item.id == id)
-                .unwrap()
-                .detail
-                .clone()
-        };
-        assert_eq!(
-            detail("read a.rs:1-9"),
-            ["Sound, with one doubt.", "a.rs:1-9"]
+    fn a_row_shows_the_headline_and_its_detail_what_lies_behind_it() {
+        let fake = Fake::walking().shown(1, 9).read(
+            "Fine.",
+            &[(
+                2,
+                3,
+                Kind::Concern,
+                "It ignores errors.\n\nA full disk passes.",
+            )],
         );
-        assert_eq!(
-            detail("2"),
-            [
-                "Return a Result.",
-                "Line 5 of a.rs.",
-                "Neither confirmed nor dismissed."
-            ]
-        );
-        assert_eq!(
-            detail("1"),
-            [
-                "It ignores errors.",
-                "Lines 2 to 3 of a.rs.",
-                "Dismissed, with no reason given."
-            ]
-        );
-        assert_eq!(detail("3")[2], "Dismissed: we wrap at 100.");
-        let end = items(pane::<Opinions>(&opinions()));
-        let recorded = end.iter().find(|item| item.id == "5").unwrap();
-        assert_eq!(recorded.detail[2], "Recorded as finding 1.");
+        let rendered = items(pane::<Opinions>(&fake));
+        assert_eq!(rendered[0].detail, ["the fold, a.rs:1-9"]);
+        assert_eq!(rendered[1].label, "1 ▲ It ignores errors.");
+        assert_eq!(rendered[1].detail, ["A full disk passes.", "a.rs:2-3"]);
+        let dismissed = items(pane::<Opinions>(&revisited()));
+        let nit = dismissed.iter().find(|item| item.id == "3").unwrap();
+        assert_eq!(nit.detail[1], "Dismissed: we wrap at 100.");
     }
 
     #[test]
@@ -1575,7 +1548,7 @@ mod tests {
                 row("reviewers", "Reviewers on the forge", 0, Tone::Plain, &[]),
                 row(
                     "6",
-                    "6. bob: Why a loop?",
+                    "6 bob: Why a loop?",
                     1,
                     Tone::Plain,
                     &["batch", "dismiss", "open"]

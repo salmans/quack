@@ -1,7 +1,6 @@
  planning · nothing proposed yet                  claude-haiku-5-5        ready
 
 
-
                                       __
                                     <(o )___
                                      ( ._> /
@@ -12,6 +11,7 @@
 
                RET send   M-RET newline   Tab pane   C-x C-c quit
 
+        ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit  ▸ more
 
 
  [c] conversation ──────────────────────────────────────────────────────────────
@@ -30,13 +30,13 @@
 
 
 
-
 .....................................AAAAA
 
 
 
 ...............SSSqqqqq...SSSSSqqqqqqqq...SSSqqqqq...SSSSSSSqqqqq
 
+........Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq..Aqqqqq
 
 
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
@@ -52,6 +52,8 @@ FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq......SSSqqqqq..SSSqqqqq
 A  Accent: fg=Sky BOLD
 F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD
+g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC
+l  Literal: fg=Sky
 q  Quiet: DIM
 w  Warning: fg=Yellow BOLD

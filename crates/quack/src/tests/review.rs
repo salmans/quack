@@ -161,15 +161,15 @@ async fn a_whole_short_review() {
     let view = bench.core.session_mut().render().await.unwrap();
     assert_eq!(
         view.status,
-        "part 1/2 · file 1/2 · piece 1 · batch: 1 adopted · the newtype · lib.rs"
+        "part 1/2 · file 1/2 · piece 1 · batch ✓1 · the newtype · lib.rs"
     );
     assert_eq!(
         script.heard(),
         [
             "Review lib.rs and scale.rs.",
             "[tool] The owner accepted the plan. The walk starts in part 1 of 2, \"the \
-             newtype\": How a temperature is kept valid. Begin with one or two sentences that \
-             place this part, then show the first piece of lib.rs, section 1 of 2.",
+             newtype\": How a temperature is kept valid. Begin with one line that \
+             places this part, then show the first piece of lib.rs, section 1 of 2.",
             "Should new refuse impossible values?",
         ]
     );
@@ -442,7 +442,7 @@ async fn a_resumed_session_shows_the_same_panes() {
     let panes = usize::from(super::HEIGHT - 2 - super::HEIGHT / 4);
     assert_eq!(after[..panes], before[..panes]);
     assert!(
-        after[0].contains("part 1/2 · file 1/2 · piece 1 · batch: 1 open · the newtype"),
+        after[0].contains("part 1/2 · file 1/2 · piece 1 · batch ?1 · the newtype"),
         "{}",
         after[0]
     );
@@ -520,7 +520,7 @@ async fn the_status_line_is_recorded_beside_the_session_as_the_view_changes() {
         bench.shelf.store.status(&headers[0]).await.as_deref(),
         Some(view.status.as_str())
     );
-    assert!(view.status.contains("batch: 1 open"), "{}", view.status);
+    assert!(view.status.contains("batch ?1"), "{}", view.status);
 }
 
 #[tokio::test]
@@ -672,8 +672,8 @@ async fn a_question_is_answered_from_its_row_in_the_batch_pane() {
     let Some(host::Body::Items(batch)) = view.panes.last().map(|pane| &pane.body) else {
         panic!("the batch pane has items")
     };
-    assert_eq!(batch[0].label, "1. the Celsius newtype · 1 question");
-    assert_eq!(batch[2].detail, ["Answer: yes, BelowZero"]);
+    assert_eq!(batch[0].label, "1. the Celsius newtype · 1?");
+    assert_eq!(batch[2].detail, ["→ yes, BelowZero"]);
 }
 
 #[tokio::test]

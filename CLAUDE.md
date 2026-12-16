@@ -48,7 +48,9 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   in-process MCP server. The agent's built-in tools are limited to Read, Grep, Glob; the flag set and what each
   flag does are in `docs/transport.md`.
 - `crates/tui` is a screen model, a pure `draw`, and key handling that returns intents. One keymap table
-  serves both the handler and the hint line.
+  serves both the handler and the hint line. `cue.rs` is the one table of the marks a line opens with, and
+  `message.rs` draws the agent's text with them and its folds; `skill/review.md` tells the agent of the same
+  marks, so change them together.
 - `crates/quack` wires them. `core.rs` is the single owner of the session, the screen and the agent's turns;
   everything reaches it as one ordered stream of inputs. `notes.rs` alone knows where the owner's notes live
   (`.quack/<skill>.md`, self-ignoring, and `<config>/quack/<skill>.md`) and appends them to the skill's prompt.

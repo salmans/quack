@@ -113,14 +113,18 @@ fn line(row: &[Cell]) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Paragraphs wrapped to `width` and indented four columns past `depth` levels of two, the way
-/// an item's detail is shown.
-pub(crate) fn indented(paragraphs: &[String], width: usize, depth: u8) -> Vec<String> {
-    let indent = " ".repeat(4 + 2 * usize::from(depth));
-    paragraphs
-        .iter()
-        .flat_map(|p| wrap(p, width.saturating_sub(indent.len())))
-        .map(|row| format!("{indent}{row}"))
+/// Styled text wrapped after `lead`, its later rows indented under the text.
+pub(crate) fn hanging(lead: Span<'static>, text: &[Cell], width: usize) -> Vec<Line<'static>> {
+    let indent = lead.width();
+    let mut lead = Some(lead);
+    wrap_styled(text, width.saturating_sub(indent))
+        .into_iter()
+        .map(|row| {
+            let before = lead.take().unwrap_or_else(|| Span::raw(" ".repeat(indent)));
+            let mut spans = vec![before];
+            spans.extend(row.spans);
+            Line::from(spans)
+        })
         .collect()
 }
 

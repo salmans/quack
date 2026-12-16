@@ -454,7 +454,7 @@ fn untaken(accounts: &[Account]) -> String {
             text.push_str(&format!(
                 "- {}{confirmed}: {}\n",
                 noted(observation),
-                observation.text
+                flat(&observation.text)
             ));
         }
     }
@@ -469,7 +469,7 @@ fn untaken(accounts: &[Account]) -> String {
         text.push_str(&format!(
             "- {}: {} {reason}\n",
             noted(observation),
-            Closing(&observation.text)
+            Closing(&flat(&observation.text))
         ));
     }
     if untaken == 0 && dismissed.is_empty() {
@@ -513,7 +513,7 @@ fn reads(accounts: &[Account]) -> String {
                 kind(observation.kind),
                 place(&observation.site),
                 brief(&observation.state),
-                observation.text
+                flat(&observation.text)
             ));
         }
     }
@@ -545,6 +545,17 @@ pub(crate) fn kind(kind: Kind) -> &'static str {
         Kind::Strength => "strength",
         Kind::Nit => "nit",
         Kind::Recommendation => "recommendation",
+    }
+}
+
+/// The mark a kind of observation goes by in the feedback box.
+pub(crate) fn cue(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Concern => "▲",
+        Kind::Question => "?",
+        Kind::Strength => "+",
+        Kind::Nit => "~",
+        Kind::Recommendation => "→",
     }
 }
 
@@ -813,9 +824,30 @@ pub(crate) fn section_lines(section: &Section) -> Vec<String> {
     ]
 }
 
-/// What a finding's row shows under it: everything but its questions, which have rows of their
-/// own.
-pub(crate) fn finding_lines(finding: &Finding) -> Vec<String> {
+/// What a finding's row shows under it, each line under the mark of what it is: what the
+/// author reads, the reason, the change, the premises by whether they hold, then where it is. Its
+/// questions have rows of their own.
+pub(crate) fn marked(finding: &Finding) -> Vec<String> {
+    let comment = finding.comment.iter().cloned();
+    let grounds = [
+        format!("∵ {}", finding.rule),
+        format!("→ {}", finding.design),
+    ];
+    let premises = finding.premises.iter().map(|premise| match &premise.check {
+        Check::Unverified => format!("? {}", premise.claim),
+        Check::Holds(evidence) => format!("✓ {} ({evidence})", premise.claim),
+        Check::Fails(evidence) => format!("✗ {} ({evidence})", premise.claim),
+    });
+    comment
+        .chain(grounds)
+        .chain(premises)
+        .chain([place(&finding.site)])
+        .chain(aside(finding))
+        .collect()
+}
+
+/// Everything a finding says but its questions, one part per line, in words.
+fn finding_lines(finding: &Finding) -> Vec<String> {
     let mut lines = grounds(finding);
     lines.extend(aside(finding));
     lines
@@ -927,27 +959,30 @@ impl Tally {
         }
         let total = count(self.total, "finding", "findings");
         std::iter::once(total)
-            .chain(self.counts("set aside"))
+            .chain(self.counts())
             .collect::<Vec<_>>()
             .join(", ")
     }
 
-    /// "batch: 5 adopted, 2 open", for the status line; the batch pane shows the total.
+    /// "batch ✓5 ?2", for the status line, under the marks the batch pane gives its rows.
     fn brief(&self) -> String {
+        let marks = [(self.adopted, "✓"), (self.open, "?"), (self.aside, "–")];
+        let counts: String = marks
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, mark)| format!(" {mark}{n}"))
+            .collect();
         match self.total {
             0 => "batch empty".into(),
-            _ => format!(
-                "batch: {}",
-                self.counts("aside").collect::<Vec<_>>().join(", ")
-            ),
+            _ => format!("batch{counts}"),
         }
     }
 
-    fn counts(&self, aside: &'static str) -> impl Iterator<Item = String> {
+    fn counts(&self) -> impl Iterator<Item = String> {
         [
             (self.adopted, "adopted"),
             (self.open, "open"),
-            (self.aside, aside),
+            (self.aside, "set aside"),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
@@ -997,6 +1032,24 @@ mod tests {
     }
 
     #[test]
+    fn a_findings_row_marks_each_line_by_what_it_is() {
+        let mut finding = full().finding(1);
+        finding.comment = Some("Could this be a fold?".into());
+        assert_eq!(
+            marked(&finding)[..7],
+            [
+                "Could this be a fold?",
+                "∵ one authority per rule",
+                "→ a newtype",
+                "✓ ten callers (a.rs:4)",
+                "✗ one trait (two in b.rs:9)",
+                "? no macro",
+                "a.rs:1-2",
+            ]
+        );
+    }
+
+    #[test]
     fn status_without_a_plan_waits_for_the_agent() {
         assert_eq!(
             status_of(&Fake::default()),
@@ -1025,7 +1078,7 @@ mod tests {
         let fake = Fake::walking().shown(1, 3).shown(5, 9).with(sketch(1, "a"));
         assert_eq!(
             status_of(&fake),
-            "part 1/2 · file 1/3 · piece 2 · batch: 1 open · the contract · a.rs"
+            "part 1/2 · file 1/3 · piece 2 · batch ?1 · the contract · a.rs"
         );
     }
 
@@ -1046,7 +1099,7 @@ mod tests {
             .with(sketch(4, "d").status(Status::SetAside("no".into())));
         assert_eq!(
             status_of(&fake),
-            "finished · batch: 2 adopted, 1 open, 1 aside · every file walked or delegated"
+            "finished · batch ✓2 ?1 –1 · every file walked or delegated"
         );
     }
 
@@ -1062,7 +1115,7 @@ mod tests {
             fake = fake.with(sketch(n, &format!("f{n}")).status(status));
         }
         let status = status_of(&fake);
-        let tally = "batch: 12 adopted, 12 open, 12 aside";
+        let tally = "batch ✓12 ?12 –12";
         let end = status
             .find(tally)
             .map(|at| status[..at + tally.len()].chars().count());

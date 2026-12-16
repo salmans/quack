@@ -34,20 +34,34 @@ const BURST: &[&str] = &[
 const PIECES: &[(&str, &str)] = &[
     (
         "pub fn press",
-        "This is where every key lands. It drops key releases, takes any pending C-x prefix, and asks \
-         the keymap what the key means in the contexts now in force. An unbound printable key goes \
-         to the input line, and focus goes there with it.",
+        "◆ `press` is where every key lands.\n\
+         ∵ one table decides keys and hints, so ==the two cannot disagree==\n\
+         1. drops key releases\n\
+         2. takes a pending `C-x` prefix\n\
+         3. asks the keymap what the key means here\n\
+         ▲ an unbound printable key moves focus to the input line\n\
+         ▸ Why focus moves\n\
+         A letter typed over a pane is almost always the start of a remark, so it goes to the input \
+         line and focus goes there with it.\n\
+         ▸ What a prefix does\n\
+         After `C-x` the next key is looked up among the two-key chords only, and the prefix is \
+         forgotten whether or not one was found.",
     ),
     (
         "fn send",
-        "Enter on the input line. A line starting with / must name a command from the manifest, or it \
-         becomes an error in the conversation and stays on the line to be fixed. Anything else becomes \
-         a remark, carrying the attached code lines if there are any.",
+        "◆ `send` is `RET` on the input line.\n\
+         1. `/` and a command → runs it\n\
+         2. `/` and anything else → an error, the line kept\n\
+         3. other text → a remark to the agent\n\
+         ▸ What a remark carries\n\
+         The code lines attached to the input line go with it, and are detached once it is sent.",
     ),
     (
         "fn scroll",
-        "Vertical movement for whichever pane has focus. The page size comes from the layout at the \
-         current terminal size, so the same rule that draws a pane also scrolls it.",
+        "◆ `scroll` moves whichever pane has focus.\n\
+         ∵ the page size comes from the layout that draws the pane\n\
+         ▸ On a resize\n\
+         The size is asked for at each key, so a resized terminal pages by its new height.",
     ),
 ];
 

@@ -348,6 +348,9 @@ impl Screen {
         if self.reading != Reading::Pane {
             contexts.push(Context::Following);
         }
+        if self.conversation.folded() {
+            contexts.push(Context::Folded);
+        }
         contexts.push(Context::Arrange);
         contexts.push(Context::Global);
         contexts

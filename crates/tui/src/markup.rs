@@ -3,9 +3,10 @@ use ratatui::style::Style;
 use crate::style::Role;
 use crate::wrap::Cell;
 
-/// The agent's text as styled cells: a span in single backticks is drawn as code and a span in
-/// double asterisks as bold, without their markers. A marker with no partner before the end of
-/// the line stays as written, and so does every other kind of Markdown.
+/// The agent's text as styled cells: a span in single backticks is drawn as code, a span in
+/// double asterisks as bold and a span in double equals signs as highlighted, without their
+/// markers. A marker with no partner before the end of the line stays as written, and so does
+/// every other kind of Markdown.
 pub(crate) fn cells(text: &str) -> Vec<Cell> {
     let chars: Vec<char> = text.chars().collect();
     let mut cells = Vec::new();
@@ -21,8 +22,12 @@ fn read(chars: &[char], base: Style, cells: &mut Vec<Cell>) {
             let look = base.patch(Role::Literal.style());
             cells.extend(inner.iter().map(|c| (*c, look)));
             at += inner.len() + 2;
-        } else if let Some(inner) = bold(rest) {
+        } else if let Some(inner) = paired(rest, '*') {
             read(inner, base.patch(Role::Strong.style()), cells);
+            at += inner.len() + 4;
+        } else if let Some(inner) = key(rest) {
+            let look = Role::Key.style();
+            cells.extend(inner.iter().filter(|c| **c != '`').map(|c| (*c, look)));
             at += inner.len() + 4;
         } else {
             let run = rest.iter().take_while(|c| **c == rest[0]).count();
@@ -37,21 +42,15 @@ fn read(chars: &[char], base: Style, cells: &mut Vec<Cell>) {
 /// or two short words and a colon, the label quiet and the value plain.
 pub(crate) fn detail(text: &str) -> Vec<Cell> {
     let quiet = Role::Quiet.style();
-    let value = Role::Text.style();
+    let chars: Vec<char> = text.chars().collect();
     let split = label(text).unwrap_or(0);
-    text.chars()
-        .enumerate()
-        .map(|(n, c)| {
-            (
-                c,
-                if n < split || split == 0 {
-                    quiet
-                } else {
-                    value
-                },
-            )
-        })
-        .collect()
+    let mut cells: Vec<Cell> = chars[..split].iter().map(|c| (*c, quiet)).collect();
+    let base = match split {
+        0 => quiet,
+        _ => Role::Text.style(),
+    };
+    read(&chars[split..], base, &mut cells);
+    cells
 }
 
 /// The chars a detail's label takes, its colon and space included.
@@ -79,13 +78,21 @@ fn code(chars: &[char]) -> Option<&[char]> {
     (end > 0).then(|| &chars[1..=end])
 }
 
-/// What lies between `**` at the start and the next `**` on the line.
-fn bold(chars: &[char]) -> Option<&[char]> {
-    if !chars.starts_with(&['*', '*']) {
+/// What lies between a doubled marker at the start and the next one on the line.
+fn paired(chars: &[char], marker: char) -> Option<&[char]> {
+    let marker = [marker, marker];
+    if !chars.starts_with(&marker) {
         return None;
     }
-    let end = partner(&chars[2..], |rest| rest.starts_with(&['*', '*']))?;
+    let end = partner(&chars[2..], |rest| rest.starts_with(&marker))?;
     (end > 0).then(|| &chars[2..2 + end])
+}
+
+/// What lies between `==` and `==` when both hug it, which the operator in running code does not.
+fn key(chars: &[char]) -> Option<&[char]> {
+    let inner = paired(chars, '=')?;
+    let hugged = |c: Option<&char>| c.is_some_and(|c| !c.is_whitespace() && *c != '=');
+    (hugged(inner.first()) && hugged(inner.last())).then_some(inner)
 }
 
 /// Where the closing marker starts, if one does before the line ends.
@@ -105,6 +112,7 @@ mod tests {
         let marks = |look: Style| match look {
             _ if look == Role::Literal.style() => ("<", ">"),
             _ if look == Role::Strong.style() => ("[", "]"),
+            _ if look == Role::Key.style() => ("!", "!"),
             _ if look == Role::Strong.style().patch(Role::Literal.style()) => ("{", "}"),
             _ => ("", ""),
         };
@@ -140,6 +148,14 @@ mod tests {
     #[test]
     fn double_asterisks_become_bold_without_them() {
         assert_eq!(seen("This **matters** here."), "This [matters] here.");
+    }
+
+    #[test]
+    fn double_equals_signs_highlight_what_they_hug_and_leave_an_operator_alone() {
+        assert_eq!(seen("It ==drops `x`== here."), "It !drops x! here.");
+        for plain in ["if a == b and c == d", "a ==b", "====", "a === b === c"] {
+            assert_eq!(seen(plain), plain);
+        }
     }
 
     #[test]

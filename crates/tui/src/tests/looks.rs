@@ -71,6 +71,35 @@ fn busy(width: u16, height: u16) -> Screen {
     screen
 }
 
+/// A reply in cues with its first fold open, under a synopsis in cues.
+fn marked(width: u16, height: u16) -> Screen {
+    let view = walk()
+        .prose(
+            "synopsis",
+            "◆ An **embedding** wraps a member and answers its links.\n\
+             1. the member calls `open`\n\
+             2. the embedding opens the link below",
+        )
+        .build();
+    let mut screen = screen(width, height, view);
+    screen.said(Remark {
+        text: "next".into(),
+        about: None,
+    });
+    screen.stream(
+        "◆ `open` builds one machine per link, so two links never share state.\n\
+         ∵ one table for all links needed a lock\n\
+         ▲ `drive` owns the link from here: ==an early return drops it==\n\
+         ▸ Why a machine per link\n\
+         The old table was read on every frame.\n\
+         ▸ How `drive` ends\n\
+         It stops once both ends are closed.",
+    );
+    screen.idle();
+    press(&mut screen, &[ctrl('o')]);
+    screen
+}
+
 /// The key screens by name.
 fn scenes(width: u16, height: u16) -> Vec<(&'static str, Screen)> {
     vec![
@@ -82,6 +111,7 @@ fn scenes(width: u16, height: u16) -> Vec<(&'static str, Screen)> {
         ("turns", turns(width, height)),
         ("capped", capped(width, height)),
         ("hidden", hidden(width, height)),
+        ("marked", marked(width, height)),
         ("zoomed", zoomed(width, height)),
         ("list", listed(width, height)),
         ("rearranged", rearranged(width, height)),
@@ -104,6 +134,7 @@ fn letter(role: Role) -> char {
         Role::Hushed => 'h',
         Role::Accent => 'A',
         Role::Literal => 'l',
+        Role::Key => 'K',
         Role::Good => 'g',
         Role::Warning => 'w',
         Role::Bad => 'b',
@@ -254,8 +285,10 @@ fn legible(name: &str, screen: &Screen) {
             let fixed = |c: Color| {
                 c != crate::style::SKY && matches!(c, Color::Indexed(_) | Color::Rgb(..))
             };
+            // The highlighter sets both colours, so it reads the same on every background.
+            let inked = look(cell) == role_look(Role::Key);
             assert!(
-                in_code || !(fixed(cell.fg) || fixed(cell.bg)),
+                in_code || inked || !(fixed(cell.fg) || fixed(cell.bg)),
                 "{at}: a colour outside the terminal's palette"
             );
             if GLYPH_ONLY.contains(&cell.fg) && cell.symbol() != " " {

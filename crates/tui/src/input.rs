@@ -10,10 +10,10 @@ use crate::draw;
 use crate::focus::{Focus, Mark, Verbs};
 use crate::keymap::{self, Found, Op, Pending};
 use crate::layout::{self, Placement, Stop};
+use crate::message;
 use crate::rearrange::Toward;
 use crate::screen::Screen;
 use crate::select::Selection;
-use crate::wrap::wrap;
 
 /// What the owner asked for that the caller must carry out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +88,7 @@ impl Screen {
                 }
                 return None;
             }
-            MouseEventKind::Up(MouseButton::Left) => return self.copy(),
+            MouseEventKind::Up(MouseButton::Left) => return self.release(),
             MouseEventKind::ScrollUp => Some(Op::Up),
             MouseEventKind::ScrollDown => Some(Op::Down),
             _ => return None,
@@ -119,10 +119,16 @@ impl Screen {
         None
     }
 
-    /// The text of the selection a drag made, once the button is let go; a click selects nothing.
-    fn copy(&mut self) -> Option<Intent> {
-        let selection = self.selection.take_if(|selection| selection.is_click());
-        if selection.is_some() {
+    /// The text of the selection a drag made, once the button is let go; a click selects nothing,
+    /// and on the heading of a fold opens or closes it.
+    fn release(&mut self) -> Option<Intent> {
+        if let Some(click) = self.selection.take_if(|selection| selection.is_click()) {
+            let area = self.body(Stop::Conversation);
+            if area.contains(click.start()) {
+                let row = usize::from(click.start().y - area.y);
+                let (width, height) = (usize::from(area.width), usize::from(area.height));
+                self.conversation.toggle(row, width, height);
+            }
             return None;
         }
         let text = self.selection.as_ref()?.text(&draw::picture(self));
@@ -204,6 +210,11 @@ impl Screen {
                     Op::NextTurn => talk.turn(Way::On, &rows, width, height),
                     _ => talk.latest(&rows, width, height),
                 }
+            }
+            Op::Dig => {
+                let area = self.body(Stop::Conversation);
+                let (width, height) = (usize::from(area.width), usize::from(area.height));
+                self.conversation.dig(width, height);
             }
             Op::Jump | Op::Prefix => {}
         }
@@ -374,7 +385,7 @@ impl Screen {
             Focus::Prose { .. } => {
                 let width = layout::text(area.width).saturating_sub(1);
                 if let Some(Board::Prose(prose)) = self.board_mut() {
-                    let rows = wrap(&prose.text, width).len();
+                    let rows = message::whole(&prose.text, width).len();
                     prose.scroll(delta, rows, height);
                 }
             }

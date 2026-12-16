@@ -1,5 +1,6 @@
 //! The look of the screen. Every style the screen draws is a [`Role`] defined here, and every glyph
-//! is one of the constants below; nothing else names a colour or an attribute.
+//! is one of the constants below or a cue's mark in `cue.rs`; nothing else names a colour or an
+//! attribute.
 //!
 //! Colour. Everything but the code pane's syntax and [`SKY`] uses the terminal's own palette, its
 //! default foreground and background and the ANSI colours, so it follows the owner's theme. A role
@@ -13,8 +14,9 @@
 //! | `Hushed`    | default | dim, italic    | what is pending or a placeholder: queued remarks, the empty input, folded counts |
 //! | `Accent`    | sky     | bold           | the prompt, the bar down the owner's remark, the spinner, the selected item's marker, signs of more, the span's bar, a hidden pane's mark of change, the pane list's box and name |
 //! | `Literal`   | sky     | none           | inline code in the agent's text                                |
-//! | `Good`      | green   | bold           | the settled marker                                             |
-//! | `Warning`   | yellow  | bold           | the pending marker and the notice marker                       |
+//! | `Key`       | black on amber | bold    | the few words of a message the owner must not miss             |
+//! | `Good`      | green   | bold           | the settled marker, the marks of what is good or holds         |
+//! | `Warning`   | yellow  | bold           | the pending marker, the notice marker, the marks of a concern and a question |
 //! | `Bad`       | red     | none           | an error, its marker and its text                              |
 //! | `Chip`      | default | reversed       | the selected item of a focused pane, a verb, the attached lines, the pane list's selected row |
 //! | `Focus`     | sky     | reversed, bold | the focused pane's title bar, its name on the hint line, the chosen verb |
@@ -24,7 +26,8 @@
 //! single marker glyph, which also differs from the others by its shape. Blue (dark on black), cyan
 //! (pale on white), black, white and the greys are never used, and no role sets the default
 //! colours explicitly, so text is never drawn in the background's colour. Reversed roles swap the
-//! terminal's own pair, which always contrast; `Focus` puts the theme's background on sky.
+//! terminal's own pair, which always contrast; `Focus` puts the theme's background on sky. `Key`
+//! is the one role that sets both colours, as a highlighter's ink does, so it reads on any theme.
 //! With `NO_COLOR` every colour is dropped after drawing and the attributes stay, so focus,
 //! selection and chips still read as reversed strips and every marker keeps its shape.
 //!
@@ -46,7 +49,8 @@
 //! `·` a tool line, `•` a notice, `✗` an error, `▸` the selected item and the code cursor, `•` `?`
 //! `✓` `–` the tones plain, pending, settled and muted, `↑` `↓` more above and below, `─` `│` the
 //! rules, `╭╮╰╯` box corners, `━` a settled share of a header's meter, `+` and `*` a hidden
-//! pane's new items and changed text, and the braille spinner. The opening mark is plain ASCII.
+//! pane's new items and changed text, the braille spinner, and `▸` `▾` a fold, closed and open. The
+//! opening mark is plain ASCII.
 //!
 //! The code pane. Syntax colours, the span's background and the marked lines' background are the
 //! one place that needs 256 colours, so they come in two sets, [`Theme::Dark`] and
@@ -62,6 +66,9 @@ use ratatui::style::{Color, Modifier, Style};
 /// The accent colour: deep sky blue, #00afff, the one fixed colour outside the code pane.
 pub(crate) const SKY: Color = Color::Indexed(39);
 
+/// The highlighter's ink, a light amber that black reads on.
+const AMBER: Color = Color::Indexed(222);
+
 /// What a piece of the screen is, which decides how it is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -71,6 +78,7 @@ pub(crate) enum Role {
     Hushed,
     Accent,
     Literal,
+    Key,
     Good,
     Warning,
     Bad,
@@ -80,13 +88,14 @@ pub(crate) enum Role {
 
 impl Role {
     #[cfg(test)]
-    pub(crate) const ALL: [Role; 11] = [
+    pub(crate) const ALL: [Role; 12] = [
         Role::Text,
         Role::Strong,
         Role::Quiet,
         Role::Hushed,
         Role::Accent,
         Role::Literal,
+        Role::Key,
         Role::Good,
         Role::Warning,
         Role::Bad,
@@ -103,6 +112,10 @@ impl Role {
             Role::Hushed => Style::new().add_modifier(Modifier::DIM | Modifier::ITALIC),
             Role::Accent => Style::new().fg(SKY).add_modifier(bold),
             Role::Literal => Style::new().fg(SKY),
+            Role::Key => Style::new()
+                .fg(Color::Indexed(16))
+                .bg(AMBER)
+                .add_modifier(bold),
             Role::Good => Style::new().fg(Color::Green).add_modifier(bold),
             Role::Warning => Style::new().fg(Color::Yellow).add_modifier(bold),
             Role::Bad => Style::new().fg(Color::Red),
@@ -222,6 +235,9 @@ pub(crate) const DIVIDER: &str = "│";
 pub(crate) const BAR: &str = "▌";
 /// Before the line number of a marked line.
 pub(crate) const MARKING: &str = "│";
+/// Heads a fold that is closed, and one that is open.
+pub(crate) const CLOSED: &str = "▸";
+pub(crate) const OPEN: &str = "▾";
 /// A settled share of a header's meter; the rest is drawn with [`RULE`].
 pub(crate) const SETTLED: &str = "━";
 /// Before the count of items a hidden pane has new or changed.

@@ -351,9 +351,9 @@ async fn the_feedback_box_shows_the_read_and_open_sends_an_observations_lines_to
     bench.drain().await;
     bench.focus("Feedback").await;
     let screen = bench.text();
-    assert!(screen.contains("the Celsius newtype"), "{screen}");
-    assert!(screen.contains("• 1. concern: new accepts"), "{screen}");
-    assert!(screen.contains("• 2. strength: The doc"), "{screen}");
+    assert!(screen.contains("◆ A thin newtype"), "{screen}");
+    assert!(screen.contains("• 1 ▲ new accepts"), "{screen}");
+    assert!(screen.contains("• 2 + The doc"), "{screen}");
     assert!(screen.contains("comment names the unit."), "{screen}");
     assert!(
         screen.contains("· feedback 1 concern, 1 strength"),

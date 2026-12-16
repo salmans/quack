@@ -21,18 +21,18 @@
 │  53▌                 piece: 0,                                                                                                               ││ – Left out                                           │
 │  54▌             });                                                                                                                         ││   – Cargo.lock and the bindings                      │
 │  55▌         }                                                                                                                               ││   – the snapshot files                               │
-│  56▌         None                                                                                                                            │╰──────────────────────────────────────────────────────╯
-│  57▌     }                                                        ╭─ panes ──────────────────────────────────────────────────────╮           │╭─ [n] notes ───────────────────────────────── folded ─╮
-│  58▌ }                                                            │ [e] piece         main  shown                                │           │╰──────────────────────────────────────────────────────╯
-│  59                                                               │ [l] plan          side  shown                                │           │
-│  60  /// Lines shown, skipped as plumbing, and delegated, per file│ [b] batch         side  hidden +1                            │           │
-│  61  #[derive(Default)]                                           │ [n] notes         side  folded                               │           │
-│  62  pub struct Coverage {                                        │ [c] conversation        shown                                │           │
-│  63      shown: BTreeMap<String, u32>,                            │ ──────────────────────────────────────────────────────────── │           │
-│  64      skipped: BTreeMap<String, u32>,                          │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │           │
-│  65  }                                                            │ C-b main  C-f side  C-g close                                │           │
-│  66                                                               ╰──────────────────────────────────────────────────────────────╯           │
-│  67  impl Coverage {                                                                                                                         │
+│  56▌         None                                                 ╭─ panes ──────────────────────────────────────────────────────╮           │╰──────────────────────────────────────────────────────╯
+│  57▌     }                                                        │ [e] piece         main  shown                                │           │╭─ [n] notes ───────────────────────────────── folded ─╮
+│  58▌ }                                                            │ [l] plan          side  shown                                │           │╰──────────────────────────────────────────────────────╯
+│  59                                                               │ [b] batch         side  hidden +1                            │           │
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file│ [n] notes         side  folded                               │           │
+│  61  #[derive(Default)]                                           │ [c] conversation        shown                                │           │
+│  62  pub struct Coverage {                                        │ ──────────────────────────────────────────────────────────── │           │
+│  63      shown: BTreeMap<String, u32>,                            │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │           │
+│  64      skipped: BTreeMap<String, u32>,                          │ C-b main  C-f side  C-g close                                │           │
+│  65  }                                                            │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │           │
+│  66                                                               │ ▸ more                                                       │           │
+│  67  impl Coverage {                                              ╰──────────────────────────────────────────────────────────────╯           │
 │  68      pub fn record(&mut self, piece: &Piece) {                                                                                           │
 │  69          let lines = piece.last - piece.first + 1;                                                                                       │
 │  70          let tally = match piece.kind {                                                                                                  │
@@ -82,18 +82,18 @@ q2333245555555555555555555555555555555555555555555544444444444444444444444444444
 q2333245555555555555555555555555444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444qqAqqqqqqqqqq...........................................q
 q2333245555555555555554444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444qqA..qqqqqqqqqqqqqqqqqqqqqqqqqqqqq......................q
 q2333245555555554444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444qqA..qqqqqqqqqqqqqqqqqqqq...............................q
-q2333245555555555554444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-q2333245555544444444444444444444444444444444444444444444444444444444AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA44444444444qqqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+q2333245555555555554444444444444444444444444444444444444444444444444AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA44444444444qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+q2333245555544444444444444444444444444444444444444444444444444444444A.qqqq..............qqqqqqqqqqq................................A44444444444qqqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 q2333245444444444444444444444444444444444444444444444444444444444444A.qqqq..............qqqqqqqqqqq................................A44444444444qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-qAqqqA..............................................................A.qqqq..............qqqqqqqqqqq................................A...........q
-qAqqqA.1111111111111111111111111111111111111111111111111111111111111A.CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.A...........q
-qAqqqA.111111111111111111...........................................A.qqqq..............qqqqqqqqqqqq...............................A...........q
-qAqqqA.111111111111111111111........................................A.qqqq..............qqqqqqqqqqq................................A...........q
-qAqqqA.111111111111111111111111111111111............................A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.A...........q
-qAqqqA.11111111111111111111111111111111111..........................A.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq..SSSqqqqq.A...........q
-qAqqqA.1............................................................A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A...........q
-qAqqqA..............................................................AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...........q
-qAqqqA.111111111111111.........................................................................................................................q
+qAqqqA..............................................................A.CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.A...........q
+qAqqqA.1111111111111111111111111111111111111111111111111111111111111A.qqqq..............qqqqqqqqqqqq...............................A...........q
+qAqqqA.111111111111111111...........................................A.qqqq..............qqqqqqqqqqq................................A...........q
+qAqqqA.111111111111111111111........................................A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.A...........q
+qAqqqA.111111111111111111111111111111111............................A.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq..SSSqqqqq.A...........q
+qAqqqA.11111111111111111111111111111111111..........................A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A...........q
+qAqqqA.1............................................................A.Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq.....A...........q
+qAqqqA..............................................................A.Aqqqqq.......................................................A...........q
+qAqqqA.111111111111111..............................................AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...........q
 qAqqqA.111111111111111111111111111111111111111111111...........................................................................................q
 qAqqqA.1111111111111111111111111111111111111111111111111.......................................................................................q
 qAqqqA.11111111111111111111111111111111111111..................................................................................................q
@@ -133,5 +133,6 @@ F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD
 g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC
+l  Literal: fg=Sky
 q  Quiet: DIM
 w  Warning: fg=Yellow BOLD

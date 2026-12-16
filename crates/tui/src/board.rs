@@ -1,7 +1,9 @@
 use host::{Body, Item, Pane, Span, Tone};
 
 use crate::layout;
-use crate::wrap::{indented, wrap};
+use crate::wrap::wrap_styled;
+use crate::{cue, markup, message};
+use ratatui::text::{Line, Span as Run};
 
 /// A pane's id as the skill names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,9 +243,10 @@ impl Items {
 
     /// The rows the label of the item at `n` takes in rows `width` wide: wrapped, each row after
     /// the columns of the item's markers.
-    pub(crate) fn label(&self, n: usize, width: usize) -> Vec<String> {
+    pub(crate) fn label(&self, n: usize, width: usize) -> Vec<Line<'static>> {
         self.items.get(n).map_or_else(Vec::new, |item| {
-            wrap(&item.label, width.saturating_sub(margin(item.depth)))
+            let room = width.saturating_sub(margin(item.depth));
+            wrap_styled(&message::label(&item.label), room)
         })
     }
 
@@ -260,7 +263,7 @@ impl Items {
     /// last of the cap; none when the detail shows whole.
     pub(crate) fn capped(&self, width: usize, height: usize) -> Option<(usize, usize)> {
         let item = self.current()?;
-        let rows = indented(&item.detail, width, item.depth).len();
+        let rows = detail(item, width).len();
         let heads = self.items[self.selected + 1..]
             .iter()
             .take_while(|under| under.depth > item.depth)
@@ -283,7 +286,7 @@ impl Items {
     pub(crate) fn block(&self, width: usize) -> usize {
         self.current().map_or(0, |item| {
             self.label(self.selected, width).len()
-                + indented(&item.detail, width, item.depth).len()
+                + detail(item, width).len()
                 + usize::from(!item.verbs.is_empty())
         })
     }
@@ -310,6 +313,25 @@ impl Items {
                 .any(|above| above.depth < item.depth)
         })
     }
+}
+
+/// An item's detail in rows `width` wide, indented four columns past its depth's two a level.
+pub(crate) fn detail(item: &Item, width: usize) -> Vec<Line<'static>> {
+    let indent = 4 + 2 * usize::from(item.depth);
+    let room = width.saturating_sub(indent);
+    item.detail
+        .iter()
+        .flat_map(|paragraph| paragraph.split('\n'))
+        .flat_map(|text| match cue::lead(text) {
+            Some(_) => message::line(text, room),
+            None => wrap_styled(&markup::detail(text), room),
+        })
+        .map(|row| {
+            let mut spans = vec![Run::raw(" ".repeat(indent))];
+            spans.extend(row.spans);
+            Line::from(spans)
+        })
+        .collect()
 }
 
 /// The first item in the pending tone.

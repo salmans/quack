@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
 
@@ -7,9 +7,9 @@ use ratatui::text::{Line, Span};
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, Spacing};
-use crate::markup;
-use crate::style::{ERROR, MORE, NOTICE, REMARK, RULE, Role, TOOL};
-use crate::wrap::{Cell, clip, wrap_styled};
+use crate::message;
+use crate::style::{CLOSED, ERROR, MORE, NOTICE, REMARK, RULE, Role, TOOL};
+use crate::wrap::{Cell, clip, hanging, wrap_styled};
 
 /// What the agent did or quack said: a block of the agent's text, a tool line, a notice, an error.
 #[derive(Clone, Serialize, Deserialize)]
@@ -56,6 +56,14 @@ pub(crate) enum Way {
     On,
 }
 
+/// A fold of the agent's text: the turn it is in, none for what came before the first, and its
+/// place among that turn's folds. Entries only ever join the end of a turn, so it stays the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Fold {
+    turn: Option<usize>,
+    at: usize,
+}
+
 /// What came before the owner's first remark, the turns since, and below them the owner's
 /// remarks that wait for the agent's turn to end.
 pub(crate) struct Conversation {
@@ -65,6 +73,8 @@ pub(crate) struct Conversation {
     pub(crate) waiting: VecDeque<Remark>,
     pub(crate) agent: Agent,
     pub(crate) scroll: Scroll,
+    /// The folds the owner has open; every other one is closed.
+    open: BTreeSet<Fold>,
 }
 
 /// A conversation as the caller keeps it between runs: what came before the first turn and the
@@ -93,6 +103,8 @@ impl fmt::Display for Transcript {
 pub(crate) struct Rows {
     pub(crate) lines: Vec<Line<'static>>,
     turns: Vec<Placed>,
+    /// Each row that heads a fold, with the fold.
+    folds: Vec<(usize, Fold)>,
 }
 
 /// Where a turn lies among the rows: from its first row, the rule above it, and its opener's rows.
@@ -119,6 +131,7 @@ impl Conversation {
             waiting: VecDeque::new(),
             agent: Agent::Idle,
             scroll: Scroll::Latest,
+            open: BTreeSet::new(),
         }
     }
 
@@ -199,10 +212,10 @@ impl Conversation {
         let mut rows = Rows {
             lines: Vec::new(),
             turns: Vec::new(),
+            folds: Vec::new(),
         };
         let live = self.agent == Agent::Replying;
-        rows.lines
-            .extend(entries(&self.preface, width, live && self.turns.is_empty()));
+        self.entries_into(&mut rows, None, width, live && self.turns.is_empty());
         let airy = spacing == Spacing::Airy;
         let count = self.turns.len();
         for (n, turn) in self.turns.iter().enumerate() {
@@ -222,8 +235,7 @@ impl Conversation {
             if airy && !turn.entries.is_empty() {
                 rows.lines.push(Line::default());
             }
-            rows.lines
-                .extend(entries(&turn.entries, width, live && n + 1 == count));
+            self.entries_into(&mut rows, Some(n), width, live && n + 1 == count);
         }
         for remark in &self.waiting {
             if airy && !rows.lines.is_empty() {
@@ -234,6 +246,133 @@ impl Conversation {
             rows.lines.extend(block(&cells, width, Role::Quiet));
         }
         rows
+    }
+
+    /// Adds the rows of a turn's entries, or of those before the first turn; `live` when the last
+    /// of them is the reply being streamed.
+    fn entries_into(&self, rows: &mut Rows, turn: Option<usize>, width: usize, live: bool) {
+        let entries = turn.map_or(&self.preface, |n| &self.turns[n].entries);
+        let mut folds = 0;
+        let mut n = 0;
+        while n < entries.len() {
+            match &entries[n] {
+                Entry::Agent(text) => {
+                    // Two replies in a row are two paragraphs.
+                    if n > 0 && matches!(entries[n - 1], Entry::Agent(_)) {
+                        rows.lines.push(Line::default());
+                    }
+                    let text = match live && n + 1 == entries.len() {
+                        true => settled(text),
+                        false => text,
+                    };
+                    let fold = |at: usize| Fold {
+                        turn,
+                        at: folds + at,
+                    };
+                    let drawn = message::rows(text, width, |at| self.open.contains(&fold(at)));
+                    let mut last = None;
+                    for row in drawn {
+                        if let Some(at) = row.fold {
+                            rows.folds.push((rows.lines.len(), fold(at)));
+                            last = Some(at);
+                        }
+                        rows.lines.push(row.line);
+                    }
+                    folds += last.map_or(0, |at| at + 1);
+                }
+                Entry::Tool(_) => {
+                    let run: Vec<&str> = entries[n..]
+                        .iter()
+                        .map_while(|entry| match entry {
+                            Entry::Tool(line) => Some(line.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    n += run.len();
+                    rows.lines.extend(burst(&run, width));
+                    continue;
+                }
+                Entry::Notice(text) => {
+                    let marker = (NOTICE, Role::Warning);
+                    rows.lines.extend(prefixed(marker, text, Role::Text, width));
+                }
+                Entry::Error(text) => {
+                    let marker = (ERROR, Role::Bad);
+                    rows.lines.extend(prefixed(marker, text, Role::Bad, width));
+                }
+            }
+            n += 1;
+        }
+    }
+
+    /// Whether the agent has folded anything yet.
+    pub(crate) fn folded(&self) -> bool {
+        let turns = self.turns.iter().rev().flat_map(|turn| &turn.entries);
+        turns.chain(&self.preface).any(|entry| match entry {
+            Entry::Agent(text) => text
+                .lines()
+                .any(|line| line.trim_start().starts_with(CLOSED)),
+            Entry::Tool(_) | Entry::Notice(_) | Entry::Error(_) => false,
+        })
+    }
+
+    /// Goes one fold deeper in the turn being read, or in the nearest one before it that has
+    /// folds: opens the first that is closed and brings it into view, or closes them all when none
+    /// is.
+    pub(crate) fn dig(&mut self, width: usize, height: usize) {
+        let rows = self.rows(width, layout::spacing(height));
+        let reading = match self.scroll {
+            Scroll::Latest => self.turns.len().checked_sub(1),
+            Scroll::At(_) => {
+                let shown = self.shown(&rows, width, height);
+                rows.owner(shown.top)
+            }
+        };
+        let near = rows.folds.iter().map(|(_, fold)| fold.turn);
+        let Some(turn) = near.filter(|turn| *turn <= reading).max() else {
+            return;
+        };
+        let here = |fold: &Fold| fold.turn == turn;
+        let mut folds = rows.folds.iter().map(|(_, fold)| *fold).filter(here);
+        match folds.find(|fold| !self.open.contains(fold)) {
+            Some(fold) => self.unfold(fold, width, height),
+            None => self.open.retain(|fold| !here(fold)),
+        }
+    }
+
+    /// Opens or closes the fold headed at `row` of the pane, counted from its first row drawn.
+    pub(crate) fn toggle(&mut self, row: usize, width: usize, height: usize) {
+        let rows = self.rows(width, layout::spacing(height));
+        let shown = self.shown(&rows, width, height);
+        let Some(row) = row.checked_sub(shown.pinned.len()) else {
+            return;
+        };
+        let headed = rows.folds.iter().find(|(at, _)| *at == shown.top + row);
+        let Some((_, fold)) = headed else {
+            return;
+        };
+        if !self.open.remove(fold) {
+            self.unfold(*fold, width, height);
+        }
+    }
+
+    /// Opens a fold and, when its text would run out of the pane, scrolls its heading to the top.
+    fn unfold(&mut self, fold: Fold, width: usize, height: usize) {
+        self.open.insert(fold);
+        let rows = self.rows(width, layout::spacing(height));
+        let Some(n) = rows.folds.iter().position(|(_, seen)| *seen == fold) else {
+            return;
+        };
+        let from = rows.folds[n].0;
+        let until = rows
+            .folds
+            .get(n + 1)
+            .map_or(rows.lines.len(), |next| next.0);
+        let shown = self.shown(&rows, width, height);
+        let room = height.saturating_sub(shown.pinned.len());
+        if from < shown.top || until > shown.top + room {
+            self.hold(from, &rows, width, height);
+        }
     }
 
     /// Whether the conversation has had a turn: anything but notices and errors.
@@ -339,49 +478,6 @@ impl Rows {
     }
 }
 
-/// A run of entries as rows; `live` when the last of them is the reply being streamed.
-fn entries(entries: &[Entry], width: usize, live: bool) -> Vec<Line<'static>> {
-    let mut rows = Vec::new();
-    let mut n = 0;
-    while n < entries.len() {
-        match &entries[n] {
-            Entry::Agent(text) => {
-                // Two replies in a row are two paragraphs.
-                if n > 0 && matches!(entries[n - 1], Entry::Agent(_)) {
-                    rows.push(Line::default());
-                }
-                let text = match live && n + 1 == entries.len() {
-                    true => settled(text),
-                    false => text,
-                };
-                rows.extend(wrap_styled(&markup::cells(text), width));
-            }
-            Entry::Tool(_) => {
-                let run: Vec<&str> = entries[n..]
-                    .iter()
-                    .map_while(|entry| match entry {
-                        Entry::Tool(line) => Some(line.as_str()),
-                        _ => None,
-                    })
-                    .collect();
-                n += run.len();
-                rows.extend(burst(&run, width));
-                continue;
-            }
-            Entry::Notice(text) => {
-                let cells = plain(text, Role::Text);
-                rows.extend(prefixed((NOTICE, Role::Warning), &cells, width));
-            }
-            Entry::Error(text) => {
-                let cells = plain(text, Role::Bad);
-                rows.extend(prefixed((ERROR, Role::Bad), &cells, width));
-            }
-        }
-        n += 1;
-    }
-    rows
-}
-
 /// `path:first-last`, the way the owner reads a span.
 pub(crate) fn place(span: &host::Span) -> String {
     if span.first == span.last {
@@ -465,21 +561,15 @@ fn block(cells: &[Cell], width: usize, bar: Role) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// Styled text wrapped after a marker and a space, its later rows indented under the text.
-fn prefixed((marker, role): (&str, Role), cells: &[Cell], width: usize) -> Vec<Line<'static>> {
-    wrap_styled(cells, width.saturating_sub(2))
-        .into_iter()
-        .enumerate()
-        .map(|(n, row)| {
-            let lead = match n {
-                0 => Span::styled(format!("{marker} "), role.style()),
-                _ => Span::raw("  "),
-            };
-            let mut spans = vec![lead];
-            spans.extend(row.spans);
-            Line::from(spans)
-        })
-        .collect()
+/// Text in `role` after a marker in `look` and a space, its later rows indented under it.
+fn prefixed(
+    (marker, look): (&str, Role),
+    text: &str,
+    role: Role,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let marker = Span::styled(format!("{marker} "), look.style());
+    hanging(marker, &plain(text, role), width)
 }
 
 #[cfg(test)]
@@ -560,6 +650,60 @@ mod tests {
         }
         talk.pause();
         talk
+    }
+
+    /// A conversation whose one reply has two folds, then a turn without any.
+    fn folded() -> Conversation {
+        let mut talk = Conversation::new();
+        talk.open(Opener::Remark(remark("next")));
+        talk.stream("◆ One machine.\n▸ Why\nNo lock.\n▸ Who\nThe driver.");
+        talk.pause();
+        talk.open(Opener::Command("batch".into()));
+        talk.push(Entry::Notice("Kept.".into()));
+        talk
+    }
+
+    #[test]
+    fn digging_opens_one_fold_after_another_and_then_closes_them() {
+        let mut talk = folded();
+        let reply = |talk: &Conversation| laid(talk, Spacing::Tight)[1..].to_vec();
+        assert!(talk.folded());
+        assert_eq!(reply(&talk)[1..3], ["▸ Why · 2 words", "▸ Who · 2 words"]);
+        talk.dig(40, 30);
+        assert_eq!(
+            reply(&talk)[1..4],
+            ["▾ Why", "│ No lock.", "▸ Who · 2 words"]
+        );
+        talk.dig(40, 30);
+        assert_eq!(reply(&talk)[3..5], ["▾ Who", "│ The driver."]);
+        talk.dig(40, 30);
+        assert_eq!(reply(&talk)[1..3], ["▸ Why · 2 words", "▸ Who · 2 words"]);
+    }
+
+    #[test]
+    fn a_click_on_a_folds_heading_turns_it_and_on_another_row_does_nothing() {
+        let mut talk = folded();
+        let before = laid(&talk, Spacing::Airy);
+        let row = before
+            .iter()
+            .position(|row| row.starts_with("▸ Who"))
+            .unwrap();
+        talk.toggle(row, 40, 30);
+        assert!(laid(&talk, Spacing::Airy).contains(&"▾ Who".to_owned()));
+        talk.toggle(0, 40, 30);
+        talk.toggle(row, 40, 30);
+        assert_eq!(laid(&talk, Spacing::Airy), before);
+    }
+
+    #[test]
+    fn a_fold_too_long_for_the_pane_is_read_from_its_heading() {
+        let mut talk = Conversation::new();
+        talk.open(Opener::Remark(remark("next")));
+        talk.stream(&format!("◆ Point.\n▸ Long\n{}", "row\n".repeat(30)));
+        talk.pause();
+        talk.dig(40, 8);
+        let (pinned, shown) = pane(&talk, 8);
+        assert_eq!((pinned.len(), shown[0].as_str()), (1, "▾ Long"));
     }
 
     #[test]

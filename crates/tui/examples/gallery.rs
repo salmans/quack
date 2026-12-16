@@ -2,7 +2,7 @@
 //! a walk with its code pane, a walk while the editor follows, the batch with its verbs open, a
 //! busy turn, three turns with the last reply under its pinned remark, a finding with its
 //! questions, and the screen arranged: a pane hidden, a pane zoomed, the pane list, and a pane
-//! moved with the side column widened. `cargo run -p tui --example gallery [width] [height]`; the
+//! moved with the side column widened, and a walk-through in marked lines over the feedback. `cargo run -p tui --example gallery [width] [height]`; the
 //! size defaults to the terminal's. `QUACK_THEME` and `NO_COLOR` apply as they do in a session.
 
 use std::io::{self, Write};
@@ -81,6 +81,10 @@ fn scenes(width: u16, height: u16) -> Vec<(&'static str, Screen)> {
         (
             "11. The plan moved to the main column with C-x ←, the side column widened with C-x }.",
             rearranged(width, height),
+        ),
+        (
+            "12. A walk-through in marked lines, its first fold opened with C-o, over the feedback.",
+            marked(width, height),
         ),
     ]
 }
@@ -269,6 +273,72 @@ fn rearranged(width: u16, height: u16) -> Screen {
             ctrl('g'),
         ],
     );
+    screen
+}
+
+/// A walk-through as the agent writes it, and the feedback's headlines with one selected.
+fn marked(width: u16, height: u16) -> Screen {
+    let mut screen = blank(width, height);
+    let mut view = view();
+    let feedback = vec![
+        item(
+            "read",
+            "◆ Sound, with one doubt about tall spans.",
+            Tone::Plain,
+            0,
+            &["keeping the span in sight, crates/tui/src/board.rs:40-52"],
+            &[],
+        ),
+        item(
+            "1",
+            "1 ▲ A span taller than the pane hides its end",
+            Tone::Plain,
+            1,
+            &[
+                "With 10 rows and a span of 14 the last 4 rows are never drawn.",
+                "crates/tui/src/board.rs:44",
+            ],
+            &["dismiss", "open"],
+        ),
+        item(
+            "2",
+            "2 → Say so in the title bar",
+            Tone::Pending,
+            1,
+            &["crates/tui/src/board.rs:40"],
+            &["batch", "dismiss", "open"],
+        ),
+        item(
+            "3",
+            "3 + The thirds rule is in one place",
+            Tone::Plain,
+            1,
+            &["crates/tui/src/board.rs:41"],
+            &["dismiss", "open"],
+        ),
+    ];
+    view.panes
+        .insert(2, pane("feedback", Body::Items(feedback)));
+    screen.show(view);
+    screen.said(Remark {
+        text: "next".to_string(),
+        about: None,
+    });
+    screen.stream(
+        "◆ `window` picks the **first row** the code pane draws.\n\
+         ∵ the lines above a span say how the code got there\n\
+         1. puts the span a third of the way down\n\
+         2. too near the top → starts at line 1\n\
+         3. taller than the pane → starts at the span\n\
+         ▲ the span's ==last rows can be out of sight==\n\
+         ▸ Why a third\n\
+         Half would waste rows on what came before, and the top would hide the signature the span \
+         sits in. A third keeps about five lines of context in a pane of sixteen.\n\
+         ▸ Who calls it\n\
+         Only `draw`, on every frame, so a resize needs no state of its own.",
+    );
+    screen.idle();
+    keys(&mut screen, &[ctrl('o'), ctrl('x'), plain('f')]);
     screen
 }
 

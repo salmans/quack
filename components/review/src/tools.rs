@@ -195,8 +195,10 @@ struct ProposePlan {
     /// not read the code: what the main things are and what each is for; how they fit together
     /// (who calls whom, what flows where, what depends on what); the few terms the walk will
     /// use, each said once in plain words; and where each part of the plan sits in that
-    /// picture. Prose, one to three short paragraphs. It describes and does not judge: what you
-    /// think of the code comes out during the walk. It stays on screen through the walk.
+    /// picture. A first line marked ◆ that says it all in one sentence, then at most two short
+    /// paragraphs or numbered lines, 150 words in all. It describes and does not judge: what you
+    /// think of the code comes out during the walk. It stays on screen through the walk, so your
+    /// message does not repeat it.
     synopsis: String,
     /// The parts of the walk, in the order you will take them. Each file appears once in the
     /// whole plan, in the one part that carries it.
@@ -307,9 +309,9 @@ impl Tool for ProposePlan {
             n => format!("\n{n} things are left out."),
         });
         text.push_str(
-            "\nSay the synopsis to the owner, end it with what is left out and why in a sentence \
-             or two, and stop. List no files: the plan and the synopsis stay on screen in their \
-             own boxes.",
+            "\nThe owner sees the plan and the synopsis in their own boxes, so do not say them \
+             again: give the point on a ◆ line, what is left out, if anything, and why, ask \
+             whether to begin, and stop.",
         );
         Ok(Reply {
             text,
@@ -514,7 +516,7 @@ impl Tool for NextSection {
                 text.push(' ');
                 text.push_str(&match after.crossing(&before) {
                     Some(crossing) => format!(
-                        "{crossing} Begin with one or two sentences that place this part, then \
+                        "{crossing} Begin with one line that places this part, then \
                          show the first piece of {}.",
                         now.place()
                     ),
@@ -538,7 +540,7 @@ impl Tool for NextSection {
 /// from the walk-through: the narration describes the piece, and the read says what you think of
 /// it. Call it in every turn that shows a piece, after show and before you end the turn; every
 /// piece gets one, even when the read is "Sound; nothing to flag." The read has one overall
-/// sentence and your observations, each one sentence on the lines it is about and of one kind:
+/// line and your observations, each a headline on the lines it is about and of one kind:
 /// a concern, a question, a strength, a nit or a recommendation. Say only what you would stand
 /// behind and have checked in the code; three good observations are worth more than eight. A
 /// recommendation is how a change you thought of yourself reaches the batch: you do not record a
@@ -553,11 +555,11 @@ impl Tool for NextSection {
 /// once it returns.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Feedback {
-    /// What you make of the piece as a whole, in one plain sentence, such as "Sound; nothing to
+    /// What you make of the piece as a whole, in at most twelve words, such as "Sound; nothing to
     /// flag." or "I cannot tell why this exists." Do not pad it and do not grade it.
     overall: String,
-    /// Your observations on the piece, if you have any, each one sentence on the lines it is
-    /// about. Leave it empty when the overall sentence says it all.
+    /// Your observations on the piece, if you have any. Leave it empty when the overall line says
+    /// it all.
     #[serde(default)]
     observations: Vec<Said>,
 }
@@ -571,8 +573,10 @@ struct Said {
     last: Last,
     /// What kind of observation it is.
     kind: Kind,
-    /// The observation in one plain, complete sentence that someone who was not in the session
-    /// understands.
+    /// The observation. Its first line is a headline of at most twelve words that can be
+    /// understood alone and does not name the kind, which the box marks: "A failed fetch is
+    /// reported as success". After a line break, the rest in one or two plain sentences: the case
+    /// that shows it and what you would do. Leave the rest out when the headline says it all.
     text: String,
 }
 
@@ -588,7 +592,7 @@ enum Kind {
     Strength,
     /// Something small that you would not hold the change up for.
     Nit,
-    /// A change you would make, said in a sentence; the owner decides whether it goes to the
+    /// A change you would make; the owner decides whether it goes to the
     /// batch.
     Recommendation,
 }
@@ -678,10 +682,9 @@ impl Tool for Feedback {
             );
         }
         text.push_str(
-            " Now write the walk-through of the piece to the owner as your message: what it is, \
-             why it is shaped so and how it reads, in four to eight plain sentences. The owner \
-             has not had it yet. After it, say in one short sentence that your read is in the \
-             feedback box, without repeating the read.",
+            " Now write the walk-through of the piece to the owner as your message, which they \
+             have not had yet: the point on a ◆ line, why on a ∵ line, the steps if it has any, \
+             and the depth in folds. Do not mention the read; the owner sees it.",
         );
         Ok(text.into())
     }
@@ -1207,9 +1210,9 @@ mod tests {
                 Part 2, \"the host side\":\n\
                 3. c.rs: 10 lines, 2 places planned\n\
                 2 things are left out.\n\
-                Say the synopsis to the owner, end it with what is left out and why in a \
-                sentence or two, and stop. List no files: the plan and the synopsis stay on \
-                screen in their own boxes."
+                The owner sees the plan and the synopsis in their own boxes, so do not say them \
+                again: give the point on a ◆ line, what is left out, if anything, and why, ask \
+                whether to begin, and stop."
                     .into()
             )
         );
@@ -1607,7 +1610,7 @@ mod tests {
             Ok(
                 "b.rs is walked. 1 of 2 planned places shown. Part 1, \"the contract\", is \
                  finished. Now in part 2 of 2, \"the host side\": How the host runs it. Begin \
-                 with one or two sentences that place this part, then show the first piece of \
+                 with one line that places this part, then show the first piece of \
                  c.rs, section 3 of 3."
                     .into()
             )
@@ -2222,7 +2225,10 @@ mod tests {
                 "The feedback box now shows your read of \"the fold\": the overall sentence, \
                  observation 1 (a concern) and observation 2 (a recommendation). The owner \
                  confirms or dismisses each recommendation there, and you will be told when they \
-                 confirm one. Now write the walk-through of the piece to the owner as your message: what it is, why it is shaped so and how it reads, in four to eight plain sentences. The owner has not had it yet. After it, say in one short sentence that your read is in the feedback box, without repeating the read."
+                 confirm one. Now write the walk-through of the piece to the owner as your \
+                 message, which they have not had yet: the point on a ◆ line, why on a ∵ line, \
+                 the steps if it has any, and the depth in folds. Do not mention the read; the \
+                 owner sees it."
                     .into()
             )
         );
@@ -2241,7 +2247,10 @@ mod tests {
             agent(&Fake::walking().shown(1, 9), "feedback", args),
             Ok(
                 "The feedback box now shows your read of \"the fold\": the overall sentence and \
-                 no observations. Now write the walk-through of the piece to the owner as your message: what it is, why it is shaped so and how it reads, in four to eight plain sentences. The owner has not had it yet. After it, say in one short sentence that your read is in the feedback box, without repeating the read."
+                 no observations. Now write the walk-through of the piece to the owner as your \
+                 message, which they have not had yet: the point on a ◆ line, why on a ∵ line, \
+                 the steps if it has any, and the depth in folds. Do not mention the read; the \
+                 owner sees it."
                     .into()
             )
         );
@@ -2263,10 +2272,9 @@ mod tests {
                  observation 3 (a strength). Observation 1 (a concern) is kept as it was: it is \
                  dismissed. Observation 2 (a recommendation) is kept as it was: it is confirmed \
                  for the batch and waits to be recorded as a finding. Now write the walk-through \
-                 of the piece to the owner as your message: what it is, why it is shaped so and \
-                 how it reads, in four to eight plain sentences. The owner has not had it yet. \
-                 After it, say in one short sentence that your read is in the feedback box, \
-                 without repeating the read."
+                 of the piece to the owner as your message, which they have not had yet: the \
+                 point on a ◆ line, why on a ∵ line, the steps if it has any, and the depth in \
+                 folds. Do not mention the read; the owner sees it."
                     .into()
             )
         );

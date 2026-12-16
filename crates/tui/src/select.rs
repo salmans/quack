@@ -38,6 +38,11 @@ impl Selection {
         self.head = Position::new(x, y);
     }
 
+    /// The cell the drag began in.
+    pub(crate) fn start(&self) -> Position {
+        self.anchor
+    }
+
     /// Whether the drag has not left the cell it began in, as a plain click does not.
     pub(crate) fn is_click(&self) -> bool {
         self.anchor == self.head

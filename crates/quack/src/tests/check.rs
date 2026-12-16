@@ -48,7 +48,7 @@ async fn check_reports_a_session_as_recorded_then_its_divergence_and_never_write
         )),
         "{said}"
     );
-    assert!(said.contains("batch: 1 open"), "{said}");
+    assert!(said.contains("batch ?1"), "{said}");
     assert!(said.contains("\n  ? 1. the Celsius newtype"), "{said}");
     println!("{said}");
     assert_eq!(bytes(&dir), before);

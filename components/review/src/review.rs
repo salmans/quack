@@ -107,7 +107,7 @@ fn whose(observation: &Observation) -> String {
             "your observation {}, {}: {}",
             observation.number,
             view::a(observation.kind),
-            Closing(&format!("\"{}\"", observation.text))
+            Closing(&format!("\"{}\"", view::flat(&observation.text)))
         ),
         Author::Reviewer(name) => format!(
             "comment {} by the reviewer {name}: {}",
@@ -219,7 +219,7 @@ impl Review {
         inner.begin()?;
         let now = match Spot::read(inner).current() {
             Some(here) => format!(
-                "The walk starts in {} Begin with one or two sentences that place this part, \
+                "The walk starts in {} Begin with one line that places this part, \
                  then show the first piece of {}.",
                 here.chapter(),
                 here.place()
@@ -320,7 +320,7 @@ impl Review {
     ) -> Result<Vec<Effect>, Refusal> {
         let number = noted.number();
         inner.confirm(number)?;
-        let text = &noted.observation().text;
+        let text = view::flat(&noted.observation().text);
         Ok(vec![self.tell(match noted.reviewer() {
             None => format!(
                 "[tool] The owner confirmed your recommendation {number}, \"{text}\", for the \
@@ -331,7 +331,7 @@ impl Review {
                 "[tool] The owner confirmed comment {number} by the reviewer {name}, \"{}\", \
                  for the batch. Check it against the code, design the change in full and record \
                  it with record_finding, naming observation {number}.",
-                view::flat(text)
+                text
             ),
         })])
     }
@@ -440,7 +440,7 @@ fn moved(before: &Spot, after: &Spot) -> Option<String> {
         Some(now) if now.section.ordinal == then => None,
         Some(now) => Some(match after.crossing(before) {
             Some(crossing) => format!(
-                "{crossing} When the walk goes on, begin with one or two sentences that place \
+                "{crossing} When the walk goes on, begin with one line that places \
                  this part, then show the first piece of {}.",
                 now.place()
             ),
@@ -547,7 +547,7 @@ mod tests {
             ),
             tell(
                 "[tool] The owner accepted the plan. The walk starts in part 1 of 1, \"the \
-                  whole\": Everything in scope. Begin with one or two sentences that place this \
+                  whole\": Everything in scope. Begin with one line that places this \
                   part, then show the first piece of a.rs, section 1 of 2."
             )
         );
@@ -561,7 +561,7 @@ mod tests {
             command(&mut Review::default(), &fake, "begin"),
             tell(
                 "[tool] The owner accepted the plan. The walk starts in part 2 of 2, \"the host \
-                  side\": How the host runs it. Begin with one or two sentences that place this \
+                  side\": How the host runs it. Begin with one line that places this \
                   part, then show the first piece of c.rs, section 3 of 3."
             )
         );
@@ -676,8 +676,8 @@ mod tests {
                 "[tool] The owner delegated section 2, b.rs, to you. Review it alone against \
                   the project's rules, record what you find, and report in a few sentences. \
                   Part 1, \"the contract\", is finished. Now in part 2 of 2, \"the host side\": \
-                  How the host runs it. When the walk goes on, begin with one or two sentences \
-                  that place this part, then show the first piece of c.rs, section 3 of 3."
+                  How the host runs it. When the walk goes on, begin with one line \
+                  that places this part, then show the first piece of c.rs, section 3 of 3."
             )
         );
     }
