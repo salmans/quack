@@ -335,10 +335,16 @@ fn marked(width: u16, height: u16) -> Screen {
          Half would waste rows on what came before, and the top would hide the signature the span \
          sits in. A third keeps about five lines of context in a pane of sixteen.\n\
          ▸ Who calls it\n\
-         Only `draw`, on every frame, so a resize needs no state of its own.",
+         Only `draw`, on every frame, so a resize needs no state of its own.\n\
+         ```mermaid\n\
+         graph LR\n\
+           draw -->|height| window\n\
+           window --> Span\n\
+           window --> Row\n\
+         ```",
     );
     screen.idle();
-    keys(&mut screen, &[ctrl('o'), ctrl('x'), plain('f')]);
+    keys(&mut screen, &[ctrl('o'), ctrl('o'), ctrl('x'), plain('f')]);
     screen
 }
 

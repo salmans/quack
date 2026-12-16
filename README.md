@@ -290,6 +290,12 @@ the highlighter's amber are the ones not to miss. The opening screen and the pan
 the marks too. The status line counts the batch as `batch ✓5 ?2 –1`: adopted, open, set aside. In the
 feedback and the batch a row is a headline, and what lies behind it shows when you select it.
 
+Where a picture says it better, in the synopsis or an explanation, the agent writes a small
+[Mermaid](https://mermaid.js.org) diagram (a flowchart, states or a sequence), and quack draws it in box
+characters with [`mermaid-text`](https://crates.io/crates/mermaid-text). A flowchart too wide for its pane is
+turned to run the other way; one that fits neither way shows its source, and `C-x 1` gives the pane more
+room. `batch.md` keeps the source in the synopsis, which GitHub and most editors show as an SVG.
+
 The conversation is a run of turns: each of your remarks, and everything that follows it until
 your next one. A quiet rule sets each turn apart from the one above, and your remark is a block
 with a bar in the accent down its left edge and its text in bold. Where the conversation has 8

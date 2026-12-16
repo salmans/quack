@@ -196,7 +196,8 @@ struct ProposePlan {
     /// (who calls whom, what flows where, what depends on what); the few terms the walk will
     /// use, each said once in plain words; and where each part of the plan sits in that
     /// picture. A first line marked ◆ that says it all in one sentence, then at most two short
-    /// paragraphs or numbered lines, 150 words in all. It describes and does not judge: what you
+    /// paragraphs or numbered lines, 150 words in all, and a small Mermaid diagram when several
+    /// things work together. It describes and does not judge: what you
     /// think of the code comes out during the walk. It stays on screen through the walk, so your
     /// message does not repeat it.
     synopsis: String,

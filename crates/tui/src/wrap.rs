@@ -102,7 +102,7 @@ pub(crate) fn columns(chars: &[char]) -> usize {
 }
 
 /// One row as spans, a span per run of one style.
-fn line(row: &[Cell]) -> Line<'static> {
+pub(crate) fn line(row: &[Cell]) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (c, style) in row {
         match spans.last_mut() {

@@ -1,10 +1,11 @@
 //! A text of the agent's as rows. A line that opens with a cue hangs its later rows under its
 //! text. A line that opens with a fold's mark heads a fold: the lines after it, up to the next
-//! such line, show only while the fold is open.
+//! such line, show only while the fold is open. A fenced Mermaid block is drawn as a diagram.
 
 use ratatui::text::{Line, Span};
 
 use crate::cue::{self, Cue};
+use crate::diagram;
 use crate::markup;
 use crate::style::{CLOSED, DIVIDER, OPEN, Role};
 use crate::wrap::{Cell, hanging, wrap_styled};
@@ -26,9 +27,8 @@ pub(crate) fn rows(text: &str, width: usize, open: impl Fn(usize) -> bool) -> Ve
         true => &lines[..],
         false => trimmed(&lines[..until(0)]),
     };
-    let mut rows: Vec<Row> = before
-        .iter()
-        .flat_map(|text| line(text, width))
+    let mut rows: Vec<Row> = block(before, width)
+        .into_iter()
         .map(|line| Row { line, fold: None })
         .collect();
     for (n, at) in heads.iter().enumerate() {
@@ -46,10 +46,8 @@ pub(crate) fn rows(text: &str, width: usize, open: impl Fn(usize) -> bool) -> Ve
         if !open {
             continue;
         }
-        let inside = body
-            .iter()
-            .flat_map(|text| line(text, width.saturating_sub(2)));
-        rows.extend(inside.map(|row| {
+        let inside = block(body, width.saturating_sub(2));
+        rows.extend(inside.into_iter().map(|row| {
             let mut spans = vec![Span::styled(format!("{DIVIDER} "), Role::Quiet.style())];
             spans.extend(row.spans);
             Row {
@@ -67,6 +65,47 @@ pub(crate) fn whole(text: &str, width: usize) -> Vec<Line<'static>> {
         .into_iter()
         .map(|row| row.line)
         .collect()
+}
+
+/// Lines of the text in rows, a diagram among them drawn.
+fn block(mut lines: &[&str], width: usize) -> Vec<Line<'static>> {
+    let mut rows = Vec::new();
+    while let Some((first, rest)) = lines.split_first() {
+        lines = match diagram::fenced(lines) {
+            Some((source, taken)) => {
+                rows.extend(diagram::rows(source, width));
+                &lines[taken..]
+            }
+            None => {
+                rows.extend(line(first, width));
+                rest
+            }
+        };
+    }
+    rows
+}
+
+/// What a closed fold holds: how many words, and whether a diagram.
+fn holds(mut body: &[&str]) -> String {
+    let (mut words, mut drawn) = (0, false);
+    while let Some((first, rest)) = body.split_first() {
+        body = match diagram::fenced(body) {
+            Some((_, taken)) => {
+                drawn = true;
+                &body[taken..]
+            }
+            None => {
+                words += first.split_whitespace().count();
+                rest
+            }
+        };
+    }
+    let words = match words {
+        0 => String::new(),
+        1 => " · 1 word".into(),
+        n => format!(" · {n} words"),
+    };
+    format!("{words}{}", if drawn { " · diagram" } else { "" })
 }
 
 /// One line of the text in rows, its later rows under the text its cue opens.
@@ -109,13 +148,8 @@ fn head(line: &str) -> Option<&str> {
 fn heading(title: &str, body: &[&str], open: bool, width: usize) -> Vec<Line<'static>> {
     let mark = if open { OPEN } else { CLOSED };
     let mut cells = markup::cells(title);
-    let words: usize = body
-        .iter()
-        .map(|line| line.split_whitespace().count())
-        .sum();
-    if !open && words > 0 {
-        let count = format!(" · {words} {}", if words == 1 { "word" } else { "words" });
-        cells.extend(count.chars().map(|c| (c, Role::Quiet.style())));
+    if !open {
+        cells.extend(holds(body).chars().map(|c| (c, Role::Quiet.style())));
     }
     let mark = Span::styled(format!("{mark} "), Role::Accent.style());
     hanging(mark, &cells, width)
@@ -179,6 +213,23 @@ mod tests {
             .map(|row| row.fold)
             .collect();
         assert_eq!(folds[3..], [Some(0), None, None, Some(1)]);
+    }
+
+    #[test]
+    fn a_diagram_is_drawn_in_the_open_and_in_a_fold_that_says_it_has_one() {
+        let text = "◆ Two ends.\n```mermaid\ngraph LR\n a --> b\n```\n▸ Shape\nSo:\n\
+                    ```mermaid\ngraph LR\n c --> d\n```";
+        let seen = |open: bool| -> Vec<String> {
+            let rows = rows(text, 30, |_| open);
+            rows.iter().map(|row| row.line.to_string()).collect()
+        };
+        assert!(seen(false)[2].starts_with("│ a │"), "{:#?}", seen(false));
+        assert_eq!(seen(false).last().unwrap(), "▸ Shape · 1 word · diagram");
+        let opened = seen(true);
+        assert!(
+            opened.iter().any(|row| row.starts_with("│ │ c │")),
+            "{opened:#?}"
+        );
     }
 
     #[test]

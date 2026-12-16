@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 host = { path = "../host" }
+mermaid-text.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

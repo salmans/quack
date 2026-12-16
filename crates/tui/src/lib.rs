@@ -5,6 +5,7 @@ mod arrangement;
 mod board;
 mod conversation;
 mod cue;
+mod diagram;
 mod draft;
 mod draw;
 mod focus;
