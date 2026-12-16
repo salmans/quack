@@ -110,6 +110,7 @@ impl Finding {
             site: draft.site,
             rule: draft.rule,
             design: draft.design,
+            comment: draft.comment,
             premises: premises(draft.premises, &[]),
             questions: questions(draft.questions, &[]),
             status: Status::Open,
@@ -121,6 +122,7 @@ impl Finding {
         self.site = draft.site;
         self.rule = draft.rule;
         self.design = draft.design;
+        self.comment = draft.comment;
         self.premises = premises(draft.premises, &self.premises);
         self.questions = questions(draft.questions, &self.questions);
         if self.status == Status::Adopted {

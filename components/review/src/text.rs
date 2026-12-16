@@ -62,6 +62,59 @@ impl fmt::Display for Text {
     }
 }
 
+/// What the author of a change reads on one of its lines: text short enough to be read there.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct Comment(Text);
+
+impl Comment {
+    /// The most words a comment has, outside its fenced code.
+    const MOST: usize = 80;
+}
+
+impl JsonSchema for Comment {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Comment".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        Text::json_schema(generator)
+    }
+}
+
+impl TryFrom<String> for Comment {
+    type Error = String;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        let text = Text::try_from(raw)?;
+        // Every other stretch between fences is code.
+        let words: usize = text
+            .as_str()
+            .split("```")
+            .step_by(2)
+            .map(|prose| prose.split_whitespace().count())
+            .sum();
+        match words <= Self::MOST {
+            true => Ok(Self(text)),
+            false => Err(format!(
+                "it has {words} words, and a comment has at most {}. Keep the problem and the \
+                 ask, and leave the rest to rule and design",
+                Self::MOST
+            )),
+        }
+    }
+}
+
+impl From<Comment> for String {
+    fn from(comment: Comment) -> Self {
+        comment.0.into()
+    }
+}
+
 /// Text someone else wrote that ends a sentence of ours: its own closing mark is kept, and a
 /// full stop is added only when it has none, so the sentence ends once.
 pub(crate) struct Closing<'a>(pub(crate) &'a str);
@@ -286,6 +339,19 @@ mod tests {
             Text::new("  a fold \n").map(String::from),
             Some("a fold".into())
         );
+    }
+
+    #[test]
+    fn a_comment_is_counted_in_words_outside_its_code() {
+        let words = |n: usize| "word ".repeat(n);
+        assert!(Comment::try_from(words(80)).is_ok());
+        assert!(
+            Comment::try_from(words(81))
+                .is_err_and(|problem| problem.starts_with("it has 81 words, and a comment has"))
+        );
+        let fenced = format!("Use this:\n```suggestion\n{}\n```", words(200));
+        assert!(Comment::try_from(fenced).is_ok());
+        assert!(Comment::try_from("  ".to_owned()).is_err());
     }
 
     #[test]

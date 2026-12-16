@@ -27,7 +27,8 @@ impl Guest for Component {
     }
 
     async fn call(tool: String, args: String) -> Result<String, String> {
-        let reply = tools::call(&Imports, &tool, &args)
+        let kind = STATE.with_borrow(|r| r.kind().kind());
+        let reply = tools::call(&Imports, kind, &tool, &args)
             .await
             .map_err(|refusal| refusal.explain(Reader::Agent))?;
         Ok(STATE.with_borrow_mut(|r| r.hear(reply)))

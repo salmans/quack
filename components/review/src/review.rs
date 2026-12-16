@@ -1,4 +1,5 @@
 use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, Remark};
+use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
 use crate::bindings::quack::walk::walker::{Progress, Stage};
 use crate::command::{self, Command};
@@ -152,6 +153,27 @@ impl Review {
 
     pub(crate) fn kind(&self) -> Choice {
         self.kind
+    }
+
+    /// Keeps the batch as a document. A PR review's comments go out without saying where each
+    /// stands, so the owner hears which they have not adopted.
+    pub(crate) fn keep(&self, inner: &impl Inner) -> Vec<Effect> {
+        let mut effects = vec![Effect::Keep(view::document(inner, self.kind))];
+        let open: Vec<String> = inner
+            .all()
+            .into_iter()
+            .filter(|finding| finding.status == Status::Open)
+            .map(|finding| finding.number.to_string())
+            .collect();
+        if self.kind.kind() == Kind::Pr && !open.is_empty() {
+            effects.push(Effect::Notice(format!(
+                "It includes {} you have not adopted: {}. Set aside or remove what the author \
+                 should not read.",
+                view::count(open.len(), "comment", "comments"),
+                open.join(", ")
+            )));
+        }
+        effects
     }
 
     /// The owner says what kind of review this is, which they may do until the walk starts.
@@ -438,6 +460,29 @@ mod tests {
 
     fn command(review: &mut Review, fake: &Fake, line: &str) -> Result<Vec<Effect>, String> {
         review.act(fake, Action::Command(line.into()))
+    }
+
+    #[test]
+    fn keeping_a_pr_reviews_batch_names_the_comments_not_adopted() {
+        let fake = Fake::walking()
+            .with(sketch(1, "a"))
+            .with(sketch(2, "b").status(Status::Adopted))
+            .with(sketch(3, "c").status(Status::SetAside("no".into())));
+        let mut review = Review {
+            kind: Choice::Owner(crate::kind::Kind::Pr),
+            ..Review::default()
+        };
+        let kept = command(&mut review, &fake, "batch").unwrap();
+        assert_eq!(
+            kept[1..],
+            [Effect::Notice(
+                "It includes 1 comment you have not adopted: 1. Set aside or remove what the \
+                 author should not read."
+                    .into()
+            )]
+        );
+        review.kind = Choice::Unsaid;
+        assert_eq!(command(&mut review, &fake, "batch").unwrap().len(), 1);
     }
 
     fn say(review: &mut Review, fake: &Fake, text: &str) -> Result<Vec<Effect>, String> {

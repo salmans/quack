@@ -17,7 +17,7 @@ use crate::inner::Inner;
 use crate::kind;
 use crate::refusal::Refusal;
 use crate::review::News;
-use crate::text::{Closing, Ordinal, Reference, Text};
+use crate::text::{Closing, Comment, Ordinal, Reference, Text};
 
 use crate::view::{self, Chapter, Spot};
 
@@ -25,6 +25,11 @@ use crate::view::{self, Chapter, Spot};
 /// description, its fields are the schema, and serde decodes a call into it.
 pub(crate) trait Tool: DeserializeOwned + JsonSchema {
     const NAME: &'static str;
+
+    /// Refuses a call that does not fit the kind of review under way.
+    fn fit(&self, _: kind::Kind) -> Result<(), Refusal> {
+        Ok(())
+    }
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal>;
 }
@@ -59,11 +64,14 @@ macro_rules! toolbox {
         /// Decodes one call's arguments and runs it.
         pub(crate) async fn call(
             inner: &impl Inner,
+            kind: kind::Kind,
             name: &str,
             args: &str,
         ) -> Result<Reply, Refusal> {
             $(if name == $tool::NAME {
-                return decode::<$tool>(args)?.run(inner).await;
+                let tool = decode::<$tool>(args)?;
+                tool.fit(kind)?;
+                return tool.run(inner).await;
             })+
             Err(Refusal::UnknownTool {
                 name: name.into(),
@@ -707,8 +715,16 @@ struct Drafted {
     last: Last,
     /// The rule the finding rests on: the project's own rule, in its words, when one applies.
     rule: String,
-    /// The whole fix, designed now: the target shape, with its types named.
+    /// The whole fix, designed now: the target shape, with its types named. In a PR review, one
+    /// or two sentences are enough: they are for the owner, and the author reads only comment.
     design: String,
+    /// Required in a PR review, and left out of a code review: the comment as the change's author
+    /// will read it on these lines, in at most 80 words outside fenced code. Write it the way a
+    /// good colleague comments on a pull request: what is wrong or unclear, why it matters, and
+    /// what you would like instead, in that order and in plain sentences. It stands alone on its
+    /// lines: no mention of this review, the owner, premises, rules by number or other findings.
+    #[serde(default)]
+    comment: Option<Comment>,
     /// Claims the finding depends on, each one checkable, with where to check it, such as
     /// "ten callers, 7 carry + 3 bridge". Check them with check_premise.
     #[serde(default)]
@@ -718,6 +734,16 @@ struct Drafted {
     questions: Vec<String>,
 }
 
+impl Drafted {
+    /// In a PR review the author reads the comment and nothing else of the finding.
+    fn fit(&self, kind: kind::Kind) -> Result<(), Refusal> {
+        match (kind, &self.comment) {
+            (kind::Kind::Pr, None) => Err(Refusal::NoComment),
+            (kind::Kind::Pr, Some(_)) | (kind::Kind::Code, _) => Ok(()),
+        }
+    }
+}
+
 impl From<Drafted> for Draft {
     fn from(record: Drafted) -> Self {
         Draft {
@@ -725,6 +751,7 @@ impl From<Drafted> for Draft {
             site: span(record.path, record.first, record.last),
             rule: record.rule,
             design: record.design,
+            comment: record.comment.map(String::from),
             premises: record.premises,
             questions: record.questions,
         }
@@ -733,6 +760,10 @@ impl From<Drafted> for Draft {
 
 impl Tool for RecordFinding {
     const NAME: &'static str = "record_finding";
+
+    fn fit(&self, kind: kind::Kind) -> Result<(), Refusal> {
+        self.draft.fit(kind)
+    }
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         if inner.position().stage == Stage::Planning {
@@ -790,6 +821,10 @@ struct AmendFinding {
 
 impl Tool for AmendFinding {
     const NAME: &'static str = "amend_finding";
+
+    fn fit(&self, kind: kind::Kind) -> Result<(), Refusal> {
+        self.draft.fit(kind)
+    }
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         let known = Reference::Name(self.finding).resolve(inner)?;
@@ -953,13 +988,14 @@ mod tests {
     use crate::refusal::Reader;
 
     fn agent(fake: &Fake, tool: &str, args: Value) -> Result<String, String> {
-        ready(call(fake, tool, &args.to_string()))
+        ready(call(fake, kind::Kind::Code, tool, &args.to_string()))
             .map(|reply| reply.text)
             .map_err(|refusal| refusal.explain(Reader::Agent))
     }
 
     fn raw(fake: &Fake, tool: &str, args: &str) -> Result<Reply, String> {
-        ready(call(fake, tool, args)).map_err(|refusal| refusal.explain(Reader::Agent))
+        ready(call(fake, kind::Kind::Code, tool, args))
+            .map_err(|refusal| refusal.explain(Reader::Agent))
     }
 
     fn piece(first: u32, last: u32) -> Value {
@@ -1530,6 +1566,7 @@ mod tests {
         let fake = Fake::walking().shown(1, 3).shown(4, 9).read("Sound.", &[]);
         ready(call(
             &fake,
+            kind::Kind::Code,
             "skip",
             r#"{"path": "a.rs", "first": 10, "last": 100}"#,
         ))
@@ -1545,6 +1582,7 @@ mod tests {
         let fake = Fake::walking().shown(1, 3).shown(4, 9).read("Sound.", &[]);
         ready(call(
             &fake,
+            kind::Kind::Code,
             "skip",
             r#"{"path": "a.rs", "first": 10, "last": 99}"#,
         ))
@@ -1840,6 +1878,29 @@ mod tests {
         assert_eq!(
             agent(&fake, "where_we_are", json!({})),
             Ok(view::summary(&fake))
+        );
+    }
+
+    #[test]
+    fn a_pr_reviews_finding_needs_a_comment_of_a_readable_length() {
+        let fake = Fake::walking();
+        let record = |comment: Option<String>| {
+            let mut args = json!({"name": "the probe", "path": "a.rs", "first": 2, "last": 3,
+                "rule": "r", "design": "d"});
+            args["comment"] = json!(comment);
+            let args = args.to_string();
+            ready(call(&fake, kind::Kind::Pr, "record_finding", &args))
+                .map_err(|refusal| refusal.explain(Reader::Agent))
+        };
+        assert!(record(None).is_err_and(|text| text.contains("the finding needs a comment")));
+        assert!(
+            record(Some("word ".repeat(81)))
+                .is_err_and(|text| text.contains("a comment has at most 80"))
+        );
+        record(Some("Can this return early?".into())).unwrap();
+        assert_eq!(
+            fake.finding(1).comment.as_deref(),
+            Some("Can this return early?")
         );
     }
 

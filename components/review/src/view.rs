@@ -296,10 +296,20 @@ fn feedback(inner: &impl Inner) -> Pane {
     }
 }
 
-/// The batch as a Markdown document for someone who was not in the session: where the review
-/// stands, the big picture, what it covered and left out, and every finding, written for whom
-/// the kind of review says the batch is for.
+/// The batch as a Markdown document, written for whom the kind of review says the batch is for.
 pub(crate) fn document(inner: &impl Inner, kind: Choice) -> Document {
+    Document {
+        name: "batch.md".into(),
+        text: match kind.kind() {
+            ReviewKind::Code => report(inner, kind),
+            ReviewKind::Pr => comments(inner),
+        },
+    }
+}
+
+/// The batch for someone who was not in the session: where the review stands, the big picture,
+/// what it covered and left out, every finding, and the observations that became none.
+fn report(inner: &impl Inner, kind: Choice) -> String {
     let spot = Spot::read(inner);
     let findings = inner.all();
     let mut text = format!("WHERE WE ARE: {}\n", whereabouts(&spot, &findings));
@@ -310,15 +320,9 @@ pub(crate) fn document(inner: &impl Inner, kind: Choice) -> Document {
         text.push_str(&format!("\n# Synopsis\n\n{}\n", plan.synopsis));
     }
     text.push_str(&coverage(&spot));
-    match kind.kind() {
-        ReviewKind::Code => text.push_str(&items(&findings)),
-        ReviewKind::Pr => text.push_str(&comments(&findings)),
-    }
+    text.push_str(&items(&findings));
     text.push_str(&untaken(&inner.accounts()));
-    Document {
-        name: "batch.md".into(),
-        text,
-    }
+    text
 }
 
 /// Every finding in the order it was recorded, as the owner's action items.
@@ -340,59 +344,50 @@ fn items(findings: &[Finding]) -> String {
     text
 }
 
-/// The findings not set aside as comments for the change's author, by file and then by line,
-/// each headed by the lines it is about; the set-aside ones follow by name, kept for the owner.
-fn comments(findings: &[Finding]) -> String {
-    let mut text = "\n# Comments for the author\n".to_owned();
-    let mut kept: Vec<&Finding> = findings
-        .iter()
-        .filter(|finding| !matches!(finding.status, Status::SetAside(_)))
+/// Whether the change's author is to read a finding: all but the ones set aside.
+pub(crate) fn sent(finding: &Finding) -> bool {
+    !matches!(finding.status, Status::SetAside(_))
+}
+
+/// What the change's author reads and nothing else: each comment under its file and its lines, in
+/// the order the files and the lines have.
+fn comments(inner: &impl Inner) -> String {
+    // The checkout's directory is quack's own; the author knows the paths of the repository.
+    let checkout = inner.opened().map(|pull| format!("{}/", pull.directory));
+    let path = |finding: &Finding| {
+        let path = finding.site.path.as_str();
+        let inside = checkout.as_deref().and_then(|dir| path.strip_prefix(dir));
+        inside.unwrap_or(path).to_owned()
+    };
+    let mut sent: Vec<(String, Finding)> = inner
+        .all()
+        .into_iter()
+        .filter(sent)
+        .map(|finding| (path(&finding), finding))
         .collect();
-    let aside: Vec<(&Finding, &String)> = findings
-        .iter()
-        .filter_map(|finding| match &finding.status {
-            Status::SetAside(reason) => Some((finding, reason)),
-            Status::Open | Status::Adopted => None,
-        })
-        .collect();
-    kept.sort_by(|a, b| {
-        (&a.site.path, a.site.first, a.number).cmp(&(&b.site.path, b.site.first, b.number))
+    if sent.is_empty() {
+        return "There are no comments.\n".into();
+    }
+    sent.sort_by(|(a, one), (b, other)| {
+        (a, one.site.first, one.number).cmp(&(b, other.site.first, other.number))
     });
-    if kept.is_empty() {
-        text.push_str("\nThere is no comment for the author.\n");
-    }
+    let mut blocks = Vec::new();
     let mut file = None;
-    for finding in kept {
-        let site = &finding.site;
-        if file != Some(&site.path) {
-            text.push_str(&format!("\n## {}\n", site.path));
-            file = Some(&site.path);
+    for (path, finding) in &sent {
+        if file != Some(path) {
+            blocks.push(format!("## {path}"));
+            file = Some(path);
         }
-        text.push_str(&format!(
-            "\n### Lines {}-{}: {}\n\n",
-            site.first, site.last, finding.name
-        ));
-        text.push_str(&format!("- Status: {}\n", standing(&finding.status)));
-        for line in question_lines(finding)
-            .into_iter()
-            .chain(grounds(finding).into_iter().skip(1))
-        {
-            text.push_str(&format!("- {line}\n"));
-        }
+        let (first, last) = (finding.site.first, finding.site.last);
+        blocks.push(match first == last {
+            true => format!("### Line {first}"),
+            false => format!("### Lines {first}-{last}"),
+        });
+        // A finding recorded before findings had comments gives its design.
+        let comment = finding.comment.as_ref().unwrap_or(&finding.design);
+        blocks.push(comment.clone());
     }
-    if !aside.is_empty() {
-        text.push_str("\n## Set aside\n\n");
-    }
-    for (finding, reason) in aside {
-        text.push_str(&format!(
-            "- {}. {}, {}: {}\n",
-            finding.number,
-            finding.name,
-            place(&finding.site),
-            Closing(reason)
-        ));
-    }
-    text
+    format!("{}\n", blocks.join("\n\n"))
 }
 
 /// The parts with what became of each file, and what the plan left out.
@@ -862,11 +857,17 @@ fn aside(finding: &Finding) -> Option<String> {
 /// Where a finding is, what it rests on, what it does and what it assumes.
 fn grounds(finding: &Finding) -> Vec<String> {
     let site = &finding.site;
-    let mut lines = vec![
-        format!("Site: {}:{}-{}", site.path, site.first, site.last),
+    let mut lines = vec![format!("Site: {}:{}-{}", site.path, site.first, site.last)];
+    lines.extend(
+        finding
+            .comment
+            .iter()
+            .map(|comment| format!("Comment: {comment}")),
+    );
+    lines.extend([
         format!("Rule: {}", finding.rule),
         format!("Design: {}", finding.design),
-    ];
+    ]);
     for (index, premise) in (0..).zip(&finding.premises) {
         let check = match &premise.check {
             Check::Unverified => "unverified".into(),
@@ -963,8 +964,8 @@ mod tests {
     use super::*;
     use crate::bindings::quack::batch::findings::Check;
     use crate::bindings::quack::feedback::reads::Kind;
-    use crate::fake::{Fake, SYNOPSIS, sketch, span};
-    use crate::inner::{Batch, Reads, Walk};
+    use crate::fake::{Fake, SYNOPSIS, ready, sketch, span};
+    use crate::inner::{Batch, Pulls, Reads, Walk};
 
     fn status_of(fake: &Fake) -> String {
         render(fake, Choice::Unsaid).status
@@ -1337,57 +1338,63 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_review_gives_the_author_comments_by_file_and_line_and_keeps_what_was_set_aside_apart() {
+    fn a_pr_review_gives_its_author_each_files_comments_by_line_and_nothing_else() {
+        let checkout = ".quack/changes/pull-7";
         let fake = Fake::walking()
-            .with(sketch(1, "the probe").site("b.rs", 5, 6))
+            .shown(1, 9)
+            .read("Sound.", &[(2, 3, Kind::Concern, "It ignores errors.")])
+            .hosting(Ok(crate::fake::pull()))
+            .with(
+                sketch(1, "the probe")
+                    .site(&format!("{checkout}/b.rs"), 5, 6)
+                    .comment("Can this return early?"),
+            )
             .with(
                 sketch(2, "the late one")
-                    .site("a.rs", 9, 9)
+                    .site(&format!("{checkout}/a.rs"), 9, 9)
+                    .comment("The error is lost here.\n\nCould we return it?")
                     .status(Status::Adopted),
             )
-            .with(sketch(3, "the early one").question("a trait?", None))
-            .with(sketch(4, "the dropped one").status(Status::SetAside("not this change".into())));
-        let text = document(&fake, Choice::Proposed(ReviewKind::Pr)).text;
-        assert!(
-            text.contains(
-                "\nThis is a PR review: the batch is feedback for the change's author.\n"
+            .with(
+                sketch(3, "the early one")
+                    .site(&format!("{checkout}/a.rs"), 1, 2)
+                    .question("a trait?", None),
             )
-        );
-        let comments = &text[text.find("# Comments for the author").unwrap()..];
-        let comments = &comments[..comments.find("# Observations").unwrap()];
+            .with(
+                sketch(4, "the dropped one")
+                    .comment("Dropped.")
+                    .status(Status::SetAside("not this change".into())),
+            );
+        ready(fake.open("7".into())).unwrap();
         assert_eq!(
-            comments,
-            "# Comments for the author\n\
+            document(&fake, Choice::Proposed(ReviewKind::Pr)).text,
+            "## a.rs\n\
              \n\
-             ## a.rs\n\
+             ### Lines 1-2\n\
              \n\
-             ### Lines 1-2: the early one\n\
+             a newtype\n\
              \n\
-             - Status: open\n\
-             - Question 1: a trait? (unanswered)\n\
-             - Rule: one authority per rule\n\
-             - Design: a newtype\n\
+             ### Line 9\n\
              \n\
-             ### Lines 9-9: the late one\n\
+             The error is lost here.\n\
              \n\
-             - Status: adopted\n\
-             - Rule: one authority per rule\n\
-             - Design: a newtype\n\
+             Could we return it?\n\
              \n\
              ## b.rs\n\
              \n\
-             ### Lines 5-6: the probe\n\
+             ### Lines 5-6\n\
              \n\
-             - Status: open\n\
-             - Rule: one authority per rule\n\
-             - Design: a newtype\n\
-             \n\
-             ## Set aside\n\
-             \n\
-             - 4. the dropped one, a.rs:1-2: not this change.\n\
-             \n"
+             Can this return early?\n"
         );
-        assert!(!text.contains("# Review batch"));
+    }
+
+    #[test]
+    fn a_pr_review_with_nothing_for_its_author_says_so() {
+        let fake = Fake::walking().with(sketch(1, "a").status(Status::SetAside("no".into())));
+        assert_eq!(
+            document(&fake, Choice::Owner(ReviewKind::Pr)).text,
+            "There are no comments.\n"
+        );
     }
 
     #[test]

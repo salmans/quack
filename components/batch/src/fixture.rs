@@ -15,6 +15,7 @@ pub(crate) fn draft(name: &str) -> Sketch {
         },
         rule: "rule".into(),
         design: "design".into(),
+        comment: None,
         premises: Vec::new(),
         questions: Vec::new(),
     })
@@ -33,6 +34,11 @@ impl Sketch {
 
     pub(crate) fn design(mut self, design: &str) -> Self {
         self.0.design = design.into();
+        self
+    }
+
+    pub(crate) fn comment(mut self, comment: &str) -> Self {
+        self.0.comment = Some(comment.into());
         self
     }
 

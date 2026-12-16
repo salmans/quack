@@ -6,6 +6,7 @@ pub(crate) enum Field {
     Name,
     Rule,
     Design,
+    Comment,
     Premise,
     Question,
     Answer,
@@ -18,6 +19,7 @@ impl Field {
             Field::Name => "name",
             Field::Rule => "rule",
             Field::Design => "design",
+            Field::Comment => "comment",
             Field::Premise => "premise",
             Field::Question => "question",
             Field::Answer => "answer",
@@ -56,6 +58,10 @@ impl Valid {
             site: draft.site,
             rule: Text::new(draft.rule, Field::Rule)?.into(),
             design: Text::new(draft.design, Field::Design)?.into(),
+            comment: draft
+                .comment
+                .map(|text| Text::new(text, Field::Comment).map(String::from))
+                .transpose()?,
             premises: every(draft.premises, Field::Premise)?,
             questions: every(draft.questions, Field::Question)?,
         }))
@@ -115,6 +121,15 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_may_be_missing_but_not_blank() {
+        assert!(Valid::new(draft("a").raw()).is_ok());
+        assert_eq!(
+            Valid::new(draft("a").comment(" ").raw()),
+            Err(blank("comment"))
+        );
+    }
+
+    #[test]
     fn blank_premise_is_refused() {
         let raw = draft("a").premise("holds").premise(" ").raw();
         assert_eq!(Valid::new(raw), Err(blank("premise")));
@@ -133,6 +148,7 @@ mod tests {
         let raw = draft(" a ")
             .rule(" r ")
             .design(" d ")
+            .comment(" c ")
             .premise(" p ")
             .question(" q ")
             .raw();
@@ -141,6 +157,7 @@ mod tests {
             draft("a")
                 .rule("r")
                 .design("d")
+                .comment("c")
                 .premise("p")
                 .question("q")
                 .raw()

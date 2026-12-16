@@ -56,6 +56,8 @@ pub(crate) enum Refusal {
     Unplaced(Unplaced),
     /// The kind of review was asked to change after the walk started; carries the kind it is.
     KindFixed(kind::Kind),
+    /// A finding of a PR review without the comment its author is to read.
+    NoComment,
 }
 
 /// What kept the answer command from recording an answer.
@@ -164,6 +166,12 @@ impl Refusal {
                 "This is {} and stays one: the kind is settled once the walk starts.",
                 kind.a()
             ),
+            Self::NoComment => {
+                "This is a PR review, so the finding needs a comment: the words the \
+                                change's author will read on these lines. Give it in comment and \
+                                send the finding again."
+                    .into()
+            }
             Self::NoPane(pane) => format!("There is no pane \"{pane}\" with items to pick."),
             Self::NoItem { pane, item } => {
                 format!("The {pane} pane has no item \"{item}\".")
@@ -732,6 +740,7 @@ mod tests {
             },
             Refusal::EmptyRemark,
             Refusal::KindFixed(kind::Kind::Pr),
+            Refusal::NoComment,
             Refusal::NoPane("code".into()),
             Refusal::NoItem {
                 pane: "batch",

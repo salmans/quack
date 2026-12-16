@@ -7,7 +7,6 @@ use crate::pick::{self, Entry, FindingVerb, Findings, Handling, Line, Opinions, 
 use crate::refusal::{Among, Refusal, Unplaced};
 use crate::review::{Review, Target};
 use crate::text::{Asked, Known, Noted, Ordinal, Reference, Text};
-use crate::view;
 
 /// A command the owner gave, parsed and ready to run.
 #[derive(Debug, PartialEq, Eq)]
@@ -223,7 +222,7 @@ impl Command {
                 let (asked, answer) = place(inner, scope, answer)?;
                 review.answer(inner, asked, answer)
             }
-            Self::Batch => Ok(vec![Effect::Keep(view::document(inner, review.kind()))]),
+            Self::Batch => Ok(review.keep(inner)),
             Self::End => Ok(vec![Effect::End]),
             Self::Treat(treatment, number) => {
                 let noted = Noted::find(inner, number)?;

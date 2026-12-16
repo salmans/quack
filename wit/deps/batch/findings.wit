@@ -39,6 +39,8 @@ interface findings {
     rule: string,
     /// The whole fix: the target shape with its types named.
     design: string,
+    /// What the change's author reads on these lines, when the batch is for one.
+    comment: option<string>,
     premises: list<string>,
     /// Decisions left to the owner.
     questions: list<string>,
@@ -50,6 +52,7 @@ interface findings {
     site: span,
     rule: string,
     design: string,
+    comment: option<string>,
     premises: list<premise>,
     questions: list<question>,
     status: status,

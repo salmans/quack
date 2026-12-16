@@ -901,6 +901,7 @@ pub(crate) fn sketch(number: Number, name: &str) -> Sketch {
         site: span("a.rs", 1, 2),
         rule: "one authority per rule".into(),
         design: "a newtype".into(),
+        comment: None,
         premises: Vec::new(),
         questions: Vec::new(),
         status: Status::Open,
@@ -924,6 +925,11 @@ impl Sketch {
         self
     }
 
+    pub(crate) fn comment(mut self, comment: &str) -> Self {
+        self.0.comment = Some(comment.into());
+        self
+    }
+
     pub(crate) fn status(mut self, status: Status) -> Self {
         self.0.status = status;
         self
@@ -939,6 +945,7 @@ impl Sketch {
         self.0.site = draft.site;
         self.0.rule = draft.rule;
         self.0.design = draft.design;
+        self.0.comment = draft.comment;
         self.0.premises = draft
             .premises
             .into_iter()

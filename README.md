@@ -65,9 +65,10 @@ quack check [<session id>] [--accept-divergence]
   `--model`, `--follow`, `--theme` and `--highlight` (see [Settings](#settings)); `--model` is passed to
   the agent (`haiku`, `sonnet`, ...).
 - A review is one of two kinds. A code review is of your own code, and its batch is your action items. A PR
-  review is of someone else's change, and its batch is feedback for its author: the agent writes each finding
-  to them, and `/batch` writes `batch.md` as comments grouped by file and line, with what you set aside kept
-  apart. The agent proposes the kind with the plan from how you name the scope; `--kind code` or `--kind pr`
+  review is of someone else's change, and its batch is feedback for its author: the agent gives each finding a
+  short comment in plain words, and `/batch` writes `batch.md` as those comments and nothing else, each under
+  its file and its lines, ready to post. What you set aside is left out, and quack tells you which comments you
+  have not adopted. The rule, the design and the premises behind a comment stay in the batch pane. The agent proposes the kind with the plan from how you name the scope; `--kind code` or `--kind pr`
   says it at launch, and `/kind` changes it until you `/begin`. Either way your word stands over the agent's.
 - `quack resume` reopens a session and its agent conversation: the one named, or the latest over the current
   directory. A session whose log no longer replays as recorded (the skill or the reviewed files changed) is
