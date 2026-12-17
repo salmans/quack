@@ -288,7 +288,7 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
 fn feedback(inner: &impl Inner) -> Pane {
     let pane = pick::pane::<Opinions>(inner);
     match &pane.body {
-        Body::Items(items) if items.is_empty() => Pane {
+        Body::Items(outline) if outline.items.is_empty() => Pane {
             body: Body::Prose(
                 "The agent's read of the piece on screen shows here: what it makes of the piece, \
                  and its observations, which you may batch, dismiss or open."
@@ -796,15 +796,16 @@ pub(crate) fn described(pull: &Pull) -> String {
 
 /// How far a part has come: "2 of 5 files done", where done is walked or delegated.
 pub(crate) fn done(part: &Part) -> String {
-    let done = part
-        .sections
-        .iter()
-        .filter(|section| matches!(section.progress, Progress::Walked | Progress::Delegated))
-        .count();
-    format!(
-        "{done} of {} done",
-        count(part.sections.len(), "file", "files")
-    )
+    let (done, all) = finished(&part.sections);
+    format!("{done} of {} done", count(all, "file", "files"))
+}
+
+/// How many of the sections are walked or delegated, and how many there are.
+pub(crate) fn finished<'a>(sections: impl IntoIterator<Item = &'a Section>) -> (usize, usize) {
+    sections.into_iter().fold((0, 0), |(done, all), section| {
+        let ended = matches!(section.progress, Progress::Walked | Progress::Delegated);
+        (done + usize::from(ended), all + 1)
+    })
 }
 
 /// What is left out and why, as one sentence.
@@ -1626,7 +1627,9 @@ mod tests {
             .shown(1, 9)
             .read("Fine.", &[(2, 3, Kind::Concern, "It ignores errors.")]);
         let view = render(&read, Choice::Unsaid);
-        assert!(matches!(&view.panes[3].body, Body::Items(items) if items.len() == 2));
+        assert!(
+            matches!(&view.panes[3].body, Body::Items(outline) if outline.items.len() == 2 && outline.tally == "1")
+        );
     }
 
     #[test]

@@ -527,7 +527,7 @@ fn pane(
             );
         }
         Board::Items(items) => {
-            title.note = items.items.len().to_string();
+            title.note = items.tally.clone();
             frame(buf, area, chrome, &title, focused);
             let verbs = match &screen.focus {
                 Focus::Items { verbs, .. } if focused => *verbs,

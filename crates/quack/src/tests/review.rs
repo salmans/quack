@@ -672,8 +672,8 @@ async fn a_question_is_answered_from_its_row_in_the_batch_pane() {
     let Some(host::Body::Items(batch)) = view.panes.last().map(|pane| &pane.body) else {
         panic!("the batch pane has items")
     };
-    assert_eq!(batch[0].label, "1. the Celsius newtype · 1?");
-    assert_eq!(batch[2].detail, ["→ yes, BelowZero"]);
+    assert_eq!(batch.items[0].label, "1. the Celsius newtype · 1?");
+    assert_eq!(batch.items[2].detail, ["→ yes, BelowZero"]);
 }
 
 #[tokio::test]

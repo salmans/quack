@@ -7,7 +7,9 @@
 
 use std::io::{self, Write};
 
-use host::{Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Pane, Remark, Span, Tone, View};
+use host::{
+    Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Outline, Pane, Remark, Span, Tone, View,
+};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -244,7 +246,7 @@ fn turns(width: u16, height: u16) -> Screen {
 fn questioned(width: u16, height: u16) -> Screen {
     let mut screen = blank(width, height);
     let mut view = view();
-    view.panes[2] = pane("batch", Body::Items(questions()));
+    view.panes[2] = pane("batch", counted(questions()));
     screen.show(view);
     screen
 }
@@ -266,7 +268,7 @@ fn hidden(width: u16, height: u16) -> Screen {
     let mut changed = four();
     let mut findings = batch();
     findings[2].tone = Tone::Settled;
-    changed.panes[2] = pane("batch", Body::Items(findings));
+    changed.panes[2] = pane("batch", counted(findings));
     screen.show(changed);
     screen
 }
@@ -346,8 +348,7 @@ fn marked(width: u16, height: u16) -> Screen {
             &["dismiss", "open"],
         ),
     ];
-    view.panes
-        .insert(2, pane("feedback", Body::Items(feedback)));
+    view.panes.insert(2, pane("feedback", counted(feedback)));
     screen.show(view);
     screen.said(Remark {
         text: "next".to_string(),
@@ -413,10 +414,19 @@ fn view() -> View {
                     delta: Delta::Unchanged,
                 }),
             },
-            pane("plan", Body::Items(plan())),
-            pane("batch", Body::Items(batch())),
+            pane("plan", counted(plan())),
+            pane("batch", counted(batch())),
         ],
     }
+}
+
+/// The items under a count of the ones that head others or stand alone.
+fn counted(items: Vec<Item>) -> Body {
+    let top = items.iter().filter(|item| item.depth == 0).count();
+    Body::Items(Outline {
+        tally: top.to_string(),
+        items,
+    })
 }
 
 fn pane(id: &str, body: Body) -> Pane {

@@ -17,7 +17,7 @@ const NOTES: &str = "The change moves the walk's state into the walker component
 /// The long plan's walk with a note: four panes, the code, the plan, the batch and the notes.
 fn view(items: Vec<host::Item>) -> View {
     let mut view = planned(7);
-    view.panes[2].body = Body::Items(items);
+    view.panes[2].body = Body::Items(super::fixture::counted(items));
     view.panes.push(Pane {
         id: "notes".into(),
         title: "notes".into(),

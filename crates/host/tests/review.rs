@@ -139,7 +139,7 @@ fn ids(view: &View) -> Vec<&str> {
 
 fn items(view: &View, pane: &str) -> Vec<host::Item> {
     match view.panes.iter().find(|p| p.id == pane).map(|p| &p.body) {
-        Some(Body::Items(items)) => items.clone(),
+        Some(Body::Items(outline)) => outline.items.clone(),
         other => panic!("{pane}: items expected, got {other:?}"),
     }
 }

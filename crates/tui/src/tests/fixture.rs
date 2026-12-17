@@ -1,4 +1,4 @@
-use host::{Body, Command, Delta, Excerpt, Item, Manifest, Pane, Span, Tone, View};
+use host::{Body, Command, Delta, Excerpt, Item, Manifest, Outline, Pane, Span, Tone, View};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -48,7 +48,7 @@ impl Views {
     }
 
     pub(crate) fn items(self, id: &str, items: Vec<Item>) -> Self {
-        self.pane(id, id, Body::Items(items))
+        self.pane(id, id, Body::Items(counted(items)))
     }
 
     pub(crate) fn prose(self, id: &str, text: &str) -> Self {
@@ -66,6 +66,14 @@ impl Views {
             body,
         });
         self
+    }
+}
+
+/// The items under a count of them.
+pub(crate) fn counted(items: Vec<Item>) -> Outline {
+    Outline {
+        tally: items.len().to_string(),
+        items,
     }
 }
 

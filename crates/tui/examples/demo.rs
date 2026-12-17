@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
 
-use host::{Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Pane, Span, Tone, View};
+use host::{Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Outline, Pane, Span, Tone, View};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
@@ -111,8 +111,20 @@ impl Script {
             status,
             panes: vec![
                 pane("piece", Body::Code(self.excerpt(name))),
-                pane("plan", Body::Items(plan(self.piece))),
-                pane("batch", Body::Items(self.findings.clone())),
+                pane(
+                    "plan",
+                    Body::Items(Outline {
+                        items: plan(self.piece),
+                        tally: format!("{}/{}", self.piece, PIECES.len()),
+                    }),
+                ),
+                pane(
+                    "batch",
+                    Body::Items(Outline {
+                        items: self.findings.clone(),
+                        tally: self.findings.len().to_string(),
+                    }),
+                ),
                 pane("notes", Body::Prose(NOTES.to_string())),
             ],
         }

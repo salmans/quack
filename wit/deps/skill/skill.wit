@@ -77,11 +77,17 @@ interface session {
     delta: delta,
   }
 
+  record outline {
+    items: list<item>,
+    /// What the pane's title bar counts, in a few characters, such as "3/8".
+    tally: string,
+  }
+
   variant body {
     /// The host reads the span from the workspace and shows it, with what changed in its file. The
     /// span of a deleted file is in the lines the delta carries.
     code(excerpt),
-    items(list<item>),
+    items(outline),
     prose(string),
   }
 

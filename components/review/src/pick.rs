@@ -1,4 +1,6 @@
-use crate::bindings::exports::quack::skill::session::{Body, Effect, Item, Pane, Pick, Tone};
+use crate::bindings::exports::quack::skill::session::{
+    Body, Effect, Item, Outline, Pane, Pick, Tone,
+};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{self, Kind, State};
 use crate::bindings::quack::walk::walker::{Omission, Part, Progress, Section, Skim};
@@ -29,6 +31,8 @@ pub(crate) trait Listing {
     fn reachable(inner: &impl Inner) -> Vec<Self::Subject> {
         Self::subjects(inner)
     }
+    /// What the pane's title bar counts of its subjects.
+    fn tally(subjects: &[Self::Subject]) -> String;
     fn id(subject: &Self::Subject) -> String;
     fn label(subject: &Self::Subject) -> String;
     fn detail(subject: &Self::Subject) -> Vec<String>;
@@ -45,7 +49,8 @@ pub(crate) trait Listing {
 }
 
 pub(crate) fn pane<L: Listing>(inner: &impl Inner) -> Pane {
-    let items = L::subjects(inner)
+    let subjects = L::subjects(inner);
+    let items = subjects
         .iter()
         .map(|subject| Item {
             id: L::id(subject),
@@ -62,7 +67,10 @@ pub(crate) fn pane<L: Listing>(inner: &impl Inner) -> Pane {
     Pane {
         id: L::PANE.into(),
         title: L::TITLE.into(),
-        body: Body::Items(items),
+        body: Body::Items(Outline {
+            items,
+            tally: L::tally(&subjects),
+        }),
     }
 }
 
@@ -214,6 +222,16 @@ impl Listing for Parts {
             rows.push(Row::Omitted(Ordinal::of(index), omission));
         }
         rows
+    }
+
+    /// The files done, of those planned.
+    fn tally(rows: &[Row]) -> String {
+        let sections = rows.iter().filter_map(|row| match row {
+            Row::Section(_, section) => Some(section),
+            _ => None,
+        });
+        let (done, all) = view::finished(sections);
+        format!("{done}/{all}")
     }
 
     // Sections are their number alone, so no other row's id can be taken for one.
@@ -395,6 +413,12 @@ impl Listing for Findings {
                 std::iter::once(Entry::Finding(known)).chain(questions)
             })
             .collect()
+    }
+
+    /// The findings.
+    fn tally(entries: &[Entry]) -> String {
+        let findings = entries.iter().filter(|e| matches!(e, Entry::Finding(_)));
+        findings.count().to_string()
     }
 
     // A finding is its number alone; a question's id has words in it, so the two never meet.
@@ -590,6 +614,12 @@ impl Listing for Opinions {
         rows
     }
 
+    /// The observations, the agent's and the reviewers'.
+    fn tally(lines: &[Line]) -> String {
+        let observations = lines.iter().filter(|l| matches!(l, Line::Observation(_)));
+        observations.count().to_string()
+    }
+
     // An observation is its number alone; a read's id has words in it, so the two never meet.
     fn id(line: &Line) -> String {
         match line {
@@ -757,7 +787,7 @@ mod tests {
 
     fn items(pane: Pane) -> Vec<Item> {
         match pane.body {
-            Body::Items(items) => items,
+            Body::Items(outline) => outline.items,
             other => panic!("items expected, got {other:?}"),
         }
     }
@@ -775,6 +805,24 @@ mod tests {
         fake.with(sketch(1, "open one"))
             .with(sketch(2, "adopted one").status(Status::Adopted))
             .with(sketch(3, "set one").status(Status::SetAside("later".into())))
+    }
+
+    fn tally(pane: Pane) -> String {
+        match pane.body {
+            Body::Items(outline) => outline.tally,
+            other => panic!("items expected, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_plan_counts_the_files_done_and_the_batch_its_findings() {
+        let fake = mixed();
+        assert_eq!(tally(pane::<Parts>(&fake)), "2/3");
+        assert_eq!(tally(pane::<Findings>(&fake)), "3");
+        let rows = items(pane::<Parts>(&fake)).len();
+        fake.skip(span("c.rs", 4, 9), None).unwrap();
+        assert_eq!(items(pane::<Parts>(&fake)).len(), rows + 1);
+        assert_eq!(tally(pane::<Parts>(&fake)), "2/3");
     }
 
     /// Each row of the plan pane as its id, label, depth, tone and verbs.

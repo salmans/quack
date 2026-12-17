@@ -1,4 +1,4 @@
-use host::{Body, Excerpt, Item, Pane, Span, Tone};
+use host::{Body, Excerpt, Item, Outline, Pane, Span, Tone};
 
 use crate::layout;
 use crate::sheet::{Old, Sheet};
@@ -53,6 +53,8 @@ enum Top {
 }
 
 pub(crate) struct Items {
+    /// What the title bar counts, as the skill says it.
+    pub(crate) tally: String,
     pub(crate) items: Vec<Item>,
     pub(crate) selected: usize,
     anchor: Anchor,
@@ -85,8 +87,8 @@ impl Shown {
                 Board::Code(code)
             }
             (Body::Code(excerpt), _) => Board::Code(Code::new(excerpt)),
-            (Body::Items(items), Some(Board::Items(old))) => Board::Items(old.carry(items)),
-            (Body::Items(items), _) => Board::Items(Items::new(items)),
+            (Body::Items(outline), Some(Board::Items(old))) => Board::Items(old.carry(outline)),
+            (Body::Items(outline), _) => Board::Items(Items::new(outline)),
             (Body::Prose(text), Some(Board::Prose(old))) => {
                 Board::Prose(Prose { text, top: old.top })
             }
@@ -104,7 +106,10 @@ impl Shown {
     fn body(&self) -> Body {
         match &self.board {
             Board::Code(code) => Body::Code(code.excerpt.clone()),
-            Board::Items(items) => Body::Items(items.items.clone()),
+            Board::Items(items) => Body::Items(Outline {
+                items: items.items.clone(),
+                tally: items.tally.clone(),
+            }),
             Board::Prose(prose) => Body::Prose(prose.text.clone()),
         }
     }
@@ -118,7 +123,12 @@ impl Shown {
     pub(crate) fn news(&self) -> News {
         match (&self.board, &self.seen) {
             (Board::Items(items), Body::Items(seen)) => {
-                match items.items.iter().filter(|i| !seen.contains(i)).count() {
+                match items
+                    .items
+                    .iter()
+                    .filter(|i| !seen.items.contains(i))
+                    .count()
+                {
                     0 => News::Nothing,
                     count => News::Items(count),
                 }
@@ -229,8 +239,9 @@ impl Code {
 }
 
 impl Items {
-    fn new(items: Vec<Item>) -> Self {
+    fn new(Outline { items, tally }: Outline) -> Self {
         Self {
+            tally,
             selected: pending(&items).unwrap_or(0),
             items,
             anchor: Anchor::Pending,
@@ -239,7 +250,7 @@ impl Items {
     }
 
     /// The items as the skill now sends them, the selection kept on what it follows.
-    fn carry(self, items: Vec<Item>) -> Self {
+    fn carry(self, Outline { items, tally }: Outline) -> Self {
         let kept = self
             .current()
             .and_then(|kept| items.iter().position(|i| i.id == kept.id));
@@ -255,6 +266,7 @@ impl Items {
             false => 0,
         };
         Self {
+            tally,
             selected,
             items,
             anchor: self.anchor,

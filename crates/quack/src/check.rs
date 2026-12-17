@@ -40,11 +40,11 @@ fn stands(view: &View) -> String {
         text.push_str(&format!("\n\n{}", pane.title));
         match &pane.body {
             Body::Code(excerpt) => text.push_str(&format!(": {}", place(&excerpt.span))),
-            Body::Items(items) if items.is_empty() => {
+            Body::Items(outline) if outline.items.is_empty() => {
                 text.push_str("\n  There is nothing here yet.")
             }
-            Body::Items(items) => {
-                for item in items {
+            Body::Items(outline) => {
+                for item in &outline.items {
                     let indent = "  ".repeat(usize::from(item.depth) + 1);
                     let mark = tui::mark(item.tone);
                     text.push_str(&format!("\n{indent}{mark} {}", item.label));

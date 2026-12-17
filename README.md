@@ -319,7 +319,9 @@ in the conversation, the synopsis, the feedback and the batch:
 
 Inside a line `≠` is "differs from", `×3` "three of them", `∅` "none" and `Δ` what the change altered. Words on
 the highlighter's amber are the ones not to miss. The opening screen and the pane list (`C-x C-b`) show
-the marks too. The status line counts the batch as `batch ✓5 ?2 –1`: adopted, open, set aside. In the
+the marks too. The status line counts the batch as `batch ✓5 ?2 –1`: adopted, open, set aside. The
+number in a title bar is, for the plan, the files done of those planned; for the batch, its findings; and
+for the feedback, the observations. In the
 feedback and the batch a row is a headline, and what lies behind it shows when you select it.
 
 Where a picture says it better, in the synopsis or an explanation, the agent writes a small
