@@ -7,7 +7,7 @@
 
 use std::io::{self, Write};
 
-use host::{Body, Command, Item, Manifest, Pane, Remark, Span, Tone, View};
+use host::{Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Pane, Remark, Span, Tone, View};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -86,7 +86,36 @@ fn scenes(width: u16, height: u16) -> Vec<(&'static str, Screen)> {
             "12. A walk-through in marked lines, its first fold opened with C-o, over the feedback.",
             marked(width, height),
         ),
+        (
+            "13. A changed file: what is new, what was modified, and the lines that are gone.",
+            changed(width, height),
+        ),
     ]
+}
+
+/// The walk over a file that a change edited: in the piece, above it and below it.
+fn changed(width: u16, height: u16) -> Screen {
+    let mut screen = blank(width, height);
+    let span = span("fn window");
+    let hunk = |first, added, removed: &[&str]| Hunk {
+        first,
+        added,
+        removed: removed.iter().map(|line| line.to_string()).collect(),
+    };
+    let delta = Delta::Edited(vec![
+        hunk(span.first.saturating_sub(6), 2, &[]),
+        hunk(span.first + 1, 2, &["        let top = self.top;"]),
+        hunk(
+            span.last,
+            0,
+            &["            // Clamped below.", "            .max(0)"],
+        ),
+        hunk(span.last + 3, 0, &["    /// Moves the cursor."]),
+    ]);
+    let mut view = view();
+    view.panes[0].body = Body::Code(Excerpt { span, delta });
+    screen.show(view);
+    screen
 }
 
 fn opening(width: u16, height: u16) -> Screen {
@@ -379,7 +408,10 @@ fn view() -> View {
             Pane {
                 id: "code".to_string(),
                 title: "the window".to_string(),
-                body: Body::Code(span("fn window")),
+                body: Body::Code(Excerpt {
+                    span: span("fn window"),
+                    delta: Delta::Unchanged,
+                }),
             },
             pane("plan", Body::Items(plan())),
             pane("batch", Body::Items(batch())),

@@ -50,9 +50,37 @@ interface session {
     verbs: list<string>,
   }
 
+  /// Lines a change put in a file, with the lines they took the place of.
+  record hunk {
+    /// The first line put in; when none was, the line the removed ones stood before, which is
+    /// one past the last when they ended the file.
+    first: u32,
+    /// How many lines were put in.
+    added: u32,
+    removed: list<string>,
+  }
+
+  /// How a file differs from its version before the change under review.
+  variant delta {
+    /// It does not, or it is compared with nothing.
+    unchanged,
+    /// The change edited it here, in the order of the file.
+    edited(list<hunk>),
+    /// The change made the whole file.
+    created,
+    /// The change deleted it; carries the lines it had.
+    deleted(list<string>),
+  }
+
+  record excerpt {
+    span: span,
+    delta: delta,
+  }
+
   variant body {
-    /// The host reads the span from the workspace and shows it.
-    code(span),
+    /// The host reads the span from the workspace and shows it, with what changed in its file. The
+    /// span of a deleted file is in the lines the delta carries.
+    code(excerpt),
     items(list<item>),
     prose(string),
   }

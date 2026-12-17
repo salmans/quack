@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use crate::bindings::exports::quack::walk::walker::{
-    Guest, Outline, Piece, Plan, Position, Reference, Refusal,
+    Guest, Outline, Piece, Plan, Position, Reference, Refusal, Whereabouts,
 };
 use crate::bindings::quack::workspace::files::{self, Failure, Span};
 use crate::proposal::{self, Files};
@@ -44,8 +44,8 @@ impl Guest for Component {
         STATE.with_borrow_mut(|w| w.skip(span, hint))
     }
 
-    async fn refer(reference: Reference) -> Result<(), Refusal> {
-        let request = STATE.with_borrow(|w| w.request(reference))?;
+    async fn refer(reference: Reference, whereabouts: Whereabouts) -> Result<(), Refusal> {
+        let request = STATE.with_borrow(|w| w.request(reference, whereabouts))?;
         let reference = reference::measure(&Workspace, request).await?;
         STATE.with_borrow_mut(|w| w.refer(reference))
     }

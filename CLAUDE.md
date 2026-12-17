@@ -37,7 +37,8 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   each piece shown, what reviewers wrote on the forge, and what the owner made of each observation (a recommendation reaches the batch only once the
   owner confirms it), `github` knows GitHub (a pull request's reference, its API paths and answers, the ref
   its head is kept under) and is the only component that imports `forge`, `review` is the skill: it maps tools, commands and verbs onto the other four and renders
-  the view. Each has `bindings.rs` (the only declaration of
+  the view. Its `change.rs` reads the diff of the file on screen, through `history`, from the base the plan or the
+  pull request gives; the agent never marks a change. Each has `bindings.rs` (the only declaration of
   contract types), logic modules that take imports as traits, and a thin `glue.rs`.
 - `crates/host` runs a skill with wasmtime. A `Session` is an event log: every `call` and `act` is written
   with its outcome AND every read the skill made from the host during it. Opening a session replays the log
@@ -51,6 +52,8 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   serves both the handler and the hint line. `cue.rs` is the one table of the marks a line opens with, and
   `message.rs` draws the agent's text with them and its folds; `skill/review.md` tells the agent of the same
   marks, so change them together. `diagram.rs` is the only place that knows the crate that draws Mermaid.
+  `sheet.rs` lays a file's lines and the lines a change removed out as rows: the pane scrolls by row, the
+  cursor and a marked range stay lines of the file.
 - `crates/quack` wires them. `core.rs` is the single owner of the session, the screen and the agent's turns;
   everything reaches it as one ordered stream of inputs. `notes.rs` alone knows where the owner's notes live
   (`.quack/<skill>.md`, self-ignoring, and `<config>/quack/<skill>.md`) and appends them to the skill's prompt.
@@ -58,8 +61,8 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   variable, `config.rs`'s `<config>/quack/config.toml`, default); `highlight.rs` is the highlight.
 - `follow.rs` in `crates/quack` is the editor that follows the code: `Emacs` (all its elisp is in
   `follow/emacs.rs`, including the `quack-piece` face it defines for the `highlight` setting unless
-  the owner defined it), a command `Template`, or a test `Script`, run on a task of its own. The core decides
-  when to send (in `refresh`, by comparing the view's code span with the one last sent) and takes the
+  the owner defined it, and the overlays that mark a change under the piece), a command `Template`, or a test `Script`, run on a task of its own. The core decides
+  when to send (in `refresh`, by comparing the view's code and its changes with what was last sent) and takes the
   editor's answers as `Input::Follow`; the screen learns only a `Reading` (pane, editor, or both).
 - `skill/review.md` is the agent's prompt, embedded in the review component at build time. After changing it,
   rebuild the components.

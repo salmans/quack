@@ -1,4 +1,4 @@
-use host::{Body, Command, Item, Manifest, Pane, Span, Tone, View};
+use host::{Body, Command, Delta, Excerpt, Item, Manifest, Pane, Span, Tone, View};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -30,7 +30,21 @@ impl Views {
             first,
             last,
         };
-        self.pane("piece", "piece", Body::Code(span))
+        self.excerpt(span, Delta::Unchanged)
+    }
+
+    /// Lines of a file that the change did this to.
+    pub(crate) fn changed(self, first: u32, last: u32, delta: Delta) -> Self {
+        let span = Span {
+            path: PATH.to_string(),
+            first,
+            last,
+        };
+        self.excerpt(span, delta)
+    }
+
+    fn excerpt(self, span: Span, delta: Delta) -> Self {
+        self.pane("piece", "piece", Body::Code(Excerpt { span, delta }))
     }
 
     pub(crate) fn items(self, id: &str, items: Vec<Item>) -> Self {
@@ -273,7 +287,7 @@ pub(crate) fn top(screen: &Screen) -> usize {
     let n = 0;
     let height = usize::from(screen.body(crate::layout::Stop::Pane(n)).height);
     match &screen.panes[n].board {
-        Board::Code(code) => code.window(screen.lines(PATH, 0), height),
+        Board::Code(code) => code.window(&code.sheet(screen.old, screen.lines(PATH, 0)), height),
         Board::Items(_) | Board::Prose(_) => panic!("pane {n} is not code"),
     }
 }

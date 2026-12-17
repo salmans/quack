@@ -1,5 +1,6 @@
 mod arranging;
 mod capping;
+mod changing;
 mod drawing;
 mod fixture;
 mod homing;

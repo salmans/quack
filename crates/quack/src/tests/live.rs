@@ -126,6 +126,7 @@ async fn the_agent_plans_a_branch_from_git_and_shows_what_changed() {
     assert!(paths.contains(&"lib.rs"), "{paths:?}");
     assert!(paths.contains(&"kelvin.rs"), "{paths:?}");
     assert!(!paths.contains(&"scale.rs"), "{paths:?}");
+    assert_eq!(plan["compared_with"], "main", "{plan}");
 
     turn(&mut bench, &calls, "/begin").await;
     let inside = shown(&calls)

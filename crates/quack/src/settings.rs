@@ -1,16 +1,17 @@
 //! The owner's standing settings and the one order in which they are settled. Each setting is
 //! taken from the first of these that gives it, most specific first:
 //!
-//! 1. the command-line flag (`--model`, `--follow`, `--theme`, `--highlight`, `--zoom`);
+//! 1. the command-line flag (`--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
+//!    `--changes`);
 //! 2. what is remembered with the session, on resume (the model and the follow choice only: the
-//!    theme, the highlight and the zoom belong to the terminal and the editor, not to the
-//!    session);
+//!    theme, the highlight, the zoom and the marks on changes belong to the terminal and the
+//!    editor, not to the session);
 //! 3. the environment variable (`QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-//!    `QUACK_ZOOM`);
+//!    `QUACK_ZOOM`, `QUACK_CHANGES`);
 //! 4. the config file, `<config>/quack/config.toml`;
 //! 5. the built-in default: the agent's own model, Emacs when its server answers, the theme
-//!    `COLORFGBG` suggests, a highlight derived from the editor's own colours, and a zoom on the
-//!    feedback and the batch panes.
+//!    `COLORFGBG` suggests, a highlight derived from the editor's own colours, a zoom on the
+//!    feedback and the batch panes, and marks on what a change under review altered.
 
 use std::fmt;
 
@@ -28,6 +29,15 @@ pub(crate) enum Key {
     Theme,
     Highlight,
     Zoom,
+    Changes,
+}
+
+/// Whether what the change under review altered is marked in the code.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Changes {
+    #[default]
+    On,
+    Off,
 }
 
 /// The panes that are zoomed on for as long as they have focus, by id.
@@ -42,6 +52,7 @@ pub(crate) struct Values {
     pub(crate) theme: Option<Theme>,
     pub(crate) highlight: Option<Highlight>,
     pub(crate) zoom: Option<Zooms>,
+    pub(crate) changes: Option<Changes>,
 }
 
 /// Where a setting in force came from.
@@ -79,6 +90,7 @@ pub(crate) struct Settings {
     pub(crate) theme: Setting<Theme>,
     pub(crate) highlight: Setting<Highlight>,
     pub(crate) zoom: Setting<Zooms>,
+    pub(crate) changes: Setting<Changes>,
 }
 
 impl Zooms {
@@ -113,12 +125,13 @@ impl Default for Zooms {
 }
 
 impl Key {
-    pub(crate) const ALL: [Key; 5] = [
+    pub(crate) const ALL: [Key; 6] = [
         Key::Model,
         Key::Follow,
         Key::Theme,
         Key::Highlight,
         Key::Zoom,
+        Key::Changes,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -128,6 +141,7 @@ impl Key {
             Key::Theme => "theme",
             Key::Highlight => "highlight",
             Key::Zoom => "zoom",
+            Key::Changes => "changes",
         }
     }
 
@@ -144,6 +158,7 @@ impl Key {
             Key::Theme => "QUACK_THEME",
             Key::Highlight => "QUACK_HIGHLIGHT",
             Key::Zoom => "QUACK_ZOOM",
+            Key::Changes => "QUACK_CHANGES",
         }
     }
 
@@ -165,6 +180,10 @@ impl Key {
                  separated by commas, as the review's code, plan, synopsis, feedback and batch, \
                  or none."
             }
+            Key::Changes => {
+                "Whether a review of a change marks the lines it changed, in Emacs and the code \
+                 pane, and shows the lines it removed: on or off."
+            }
         }
     }
 
@@ -176,6 +195,7 @@ impl Key {
             Key::Theme => "dark",
             Key::Highlight => "#2a3340",
             Key::Zoom => "feedback, batch",
+            Key::Changes => "off",
         }
     }
 
@@ -210,6 +230,17 @@ impl Values {
             }
             Key::Highlight => self.highlight = Some(Highlight::parse(text)?),
             Key::Zoom => self.zoom = Some(Zooms::parse(text)?),
+            Key::Changes => {
+                self.changes = Some(match text {
+                    "on" => Changes::On,
+                    "off" => Changes::Off,
+                    _ => {
+                        return Err(format!(
+                            "The changes must be on or off, and \"{text}\" is neither."
+                        ));
+                    }
+                });
+            }
         }
         Ok(())
     }
@@ -251,6 +282,7 @@ impl Levels {
             theme: settle(each(&levels, |v| v.theme), guess),
             highlight: settle(each(&levels, |v| v.highlight.clone()), Highlight::Derived),
             zoom: settle(each(&levels, |v| v.zoom.clone()), Zooms::default()),
+            changes: settle(each(&levels, |v| v.changes), Changes::default()),
         }
     }
 }
@@ -302,6 +334,7 @@ mod tests {
             ["dark", "light", "dark", "light"],
             ["#111111", "#222222", "face:region", "navy"],
             ["none", "plan", "feedback", "plan, batch"],
+            ["off", "on", "off", "on"],
         ];
         for (key, values_of) in Key::ALL.iter().zip(spelled) {
             values.set(*key, values_of[level]).unwrap();
@@ -340,12 +373,14 @@ mod tests {
             assert_eq!(Some(settings.theme.value), expected.theme, "{source:?}");
             assert_eq!(Some(settings.highlight.value), expected.highlight);
             assert_eq!(Some(settings.zoom.value), expected.zoom, "{source:?}");
+            assert_eq!(Some(settings.changes.value), expected.changes);
             for found in [
                 settings.model.source,
                 settings.follow.source,
                 settings.theme.source,
                 settings.highlight.source,
                 settings.zoom.source,
+                settings.changes.source,
             ] {
                 assert_eq!(found, source);
             }
@@ -372,6 +407,10 @@ mod tests {
                 },
                 zoom: Setting {
                     value: Zooms::default(),
+                    source: Source::Default
+                },
+                changes: Setting {
+                    value: Changes::On,
                     source: Source::Default
                 },
             }
@@ -424,7 +463,10 @@ mod tests {
         assert_eq!(Key::find("--highlight"), Some(Key::Highlight));
         assert_eq!(Key::find("theme"), Some(Key::Theme));
         assert_eq!(Key::find("--colour"), None);
-        assert_eq!(Key::names(), "model, follow, theme, highlight and zoom");
+        assert_eq!(
+            Key::names(),
+            "model, follow, theme, highlight, zoom and changes"
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use host::{Pick, Remark, Span};
+use host::{Delta, Pick, Remark, Span};
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
@@ -14,6 +14,7 @@ use crate::message;
 use crate::rearrange::Toward;
 use crate::screen::Screen;
 use crate::select::Selection;
+use crate::sheet::Sheet;
 
 /// What the owner asked for that the caller must carry out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +32,9 @@ pub enum Intent {
     Selection,
     /// Show the code pane if it is hidden while the code is read in the editor, or hide it.
     Toggle,
+    /// The owner chose which removed lines are shown, as [`Screen::old`] says, for the caller to
+    /// show the same in the owner's editor.
+    Old,
     /// The owner changed the arrangement of the screen; this is the arrangement now, for the
     /// caller to keep and give back with [`Screen::arrange`] next time.
     Arranged(Arrangement),
@@ -140,8 +144,8 @@ impl Screen {
     fn wheel(&mut self, op: Op) {
         let rows = distance(op, 0) * WHEEL;
         match self.focus {
-            Focus::Code { .. } => self.with_code(self.focused(), |code, lines, height| {
-                code.page(rows, lines, height);
+            Focus::Code { .. } => self.with_code(self.focused(), |code, pane| {
+                code.page(rows, &pane.sheet, pane.height);
             }),
             Focus::Items { .. } => self.scroll(op),
             Focus::Prose { .. } | Focus::Conversation => {
@@ -182,7 +186,7 @@ impl Screen {
             Op::Attach => self.take_mark(),
             Op::Ask => self.home(),
             Op::Choose => self.choose(),
-            Op::Piece => self.with_code(self.focused(), |code, _, _| code.recenter()),
+            Op::Piece => self.with_code(self.focused(), |code, _| code.recenter()),
             Op::Complete => {
                 let names = self.commands.iter().map(|c| c.name.as_str());
                 self.draft.complete(names);
@@ -215,6 +219,10 @@ impl Screen {
                 let area = self.body(Stop::Conversation);
                 let (width, height) = (usize::from(area.width), usize::from(area.height));
                 self.conversation.dig(width, height);
+            }
+            Op::Old => {
+                self.reveal_old();
+                return Some(Intent::Old);
             }
             Op::Jump | Op::Prefix => {}
         }
@@ -285,8 +293,8 @@ impl Screen {
         }
     }
 
-    /// Opens the marked lines, or the cursor's line, in the editor.
-    fn edit(&self) -> Option<Intent> {
+    /// Opens the marked lines, or the cursor's line, in the editor, unless the file is deleted.
+    fn edit(&mut self) -> Option<Intent> {
         let Focus::Code { mark, .. } = &self.focus else {
             return None;
         };
@@ -295,6 +303,10 @@ impl Screen {
             Mark::From(from) => code.range(*from),
             Mark::Off => code.range(code.cursor),
         };
+        if let Delta::Deleted(_) = code.excerpt.delta {
+            self.notice("The change deletes this file, so there is nothing to open in the editor.");
+            return None;
+        }
         Some(Intent::Edit(span))
     }
 
@@ -362,9 +374,11 @@ impl Screen {
         let height = usize::from(area.height).max(1);
         let delta = distance(op, height);
         match self.focus {
-            Focus::Code { .. } => self.with_code(self.focused(), |code, lines, height| match op {
-                Op::PageDown | Op::PageUp => code.page(distance(op, height), lines, height),
-                _ => code.step(delta, lines, height),
+            Focus::Code { .. } => self.with_code(self.focused(), |code, pane| match op {
+                Op::PageDown | Op::PageUp => {
+                    code.page(distance(op, pane.height), &pane.sheet, pane.height);
+                }
+                _ => code.step(delta, pane.lines, &pane.sheet, pane.height),
             }),
             Focus::Items { ref mut verbs, .. } => {
                 *verbs = Verbs::Closed;
@@ -404,8 +418,8 @@ impl Screen {
                         .panes
                         .iter()
                         .position(|p| matches!(p.board, Board::Code(_)));
-                    self.with_code(first, |code, lines, height| {
-                        code.page(distance(op, height), lines, height);
+                    self.with_code(first, |code, pane| {
+                        code.page(distance(op, pane.height), &pane.sheet, pane.height);
                     });
                 }
             },
@@ -423,9 +437,7 @@ impl Screen {
             .and_then(Items::current)
             .map_or(0, |i| i.verbs.len());
         match self.focus {
-            Focus::Code { .. } => {
-                self.with_code(self.focused(), |code, _, _| code.shift(delta * 8))
-            }
+            Focus::Code { .. } => self.with_code(self.focused(), |code, _| code.shift(delta * 8)),
             Focus::Items {
                 verbs: Verbs::Open(ref mut n),
                 ..
@@ -479,18 +491,44 @@ impl Screen {
         }
     }
 
-    /// Runs `change` on code pane `n` with its file's line count and its height.
-    fn with_code(&mut self, n: Option<usize>, change: impl FnOnce(&mut Code, usize, usize)) {
+    /// Runs `change` on code pane `n` with what it is drawn from.
+    fn with_code(&mut self, n: Option<usize>, change: impl FnOnce(&mut Code, &Drawn)) {
         let Some(n) = n else { return };
         let height = usize::from(self.body(Stop::Pane(n)).height).max(1);
         let Some(Board::Code(code)) = self.panes.get(n).map(|p| &p.board) else {
             return;
         };
-        let lines = self.lines(&code.span.path, row(code.span.last) + 1);
+        let span = &code.excerpt.span;
+        let lines = self.lines(&span.path, row(span.last) + 1);
+        let drawn = Drawn {
+            lines,
+            sheet: code.sheet(self.old, lines),
+            height,
+        };
         if let Some(Board::Code(code)) = self.panes.get_mut(n).map(|p| &mut p.board) {
-            change(code, lines, height);
+            change(code, &drawn);
         }
     }
+
+    /// Shows every removed line of the file, or only the piece's again, each code pane staying
+    /// at the line it is scrolled to.
+    fn reveal_old(&mut self) {
+        let old = self.old.toggled();
+        for n in 0..self.panes.len() {
+            self.with_code(Some(n), |code, pane| {
+                let after = code.sheet(old, pane.lines);
+                code.refit(&pane.sheet, &after, pane.height);
+            });
+        }
+        self.old = old;
+    }
+}
+
+/// What a code pane is drawn from: its file's line count, its rows and its height.
+struct Drawn {
+    lines: usize,
+    sheet: Sheet,
+    height: usize,
 }
 
 /// The rows one notch of the wheel scrolls.

@@ -1,7 +1,7 @@
 use std::{iter, mem};
 
 use crate::bindings::exports::quack::walk::walker::{
-    self as contract, Omission, Piece, Place, Position, Progress, Refusal, Stage,
+    self as contract, Omission, Piece, Place, Position, Progress, Refusal, Stage, Whereabouts,
 };
 use crate::bindings::quack::workspace::files::Span;
 use crate::lines::Site;
@@ -109,10 +109,14 @@ impl Walker {
     }
 
     /// Takes a reference before its file is measured, in a stage that allows one.
-    pub(crate) fn request(&self, reference: contract::Reference) -> Result<Request, Refusal> {
+    pub(crate) fn request(
+        &self,
+        reference: contract::Reference,
+        whereabouts: Whereabouts,
+    ) -> Result<Request, Refusal> {
         match self {
             Self::Planning(_) => Err(self.refuse()),
-            Self::Walking(_) | Self::Finished { .. } => Ok(Request::new(reference)),
+            Self::Walking(_) | Self::Finished { .. } => Ok(Request::new(reference, whereabouts)),
         }
     }
 
@@ -1223,7 +1227,7 @@ mod tests {
     }
 
     fn refer(walker: &mut Walker, files: &Tree, asked: contract::Reference) -> Result<(), Refusal> {
-        let request = walker.request(asked)?;
+        let request = walker.request(asked, Whereabouts::Workspace)?;
         let reference = ready(crate::reference::measure(files, request))?;
         walker.refer(reference)
     }
@@ -1244,7 +1248,7 @@ mod tests {
         );
         assert_eq!(
             Walker::default()
-                .request(reference("a.rs", 1, 3))
+                .request(reference("a.rs", 1, 3), Whereabouts::Workspace)
                 .unwrap_err(),
             Refusal::WrongStage(Stage::Planning)
         );
@@ -1365,6 +1369,24 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_to_a_deleted_file_is_held_to_the_lines_it_had() {
+        let mut walker = walking();
+        let gone = reference("./old.rs", 2, 3);
+        let request = walker
+            .request(gone.clone(), Whereabouts::Deleted(3))
+            .unwrap();
+        walker
+            .refer(ready(crate::reference::measure(&tree(), request)).unwrap())
+            .unwrap();
+        assert_eq!(screen(&walker), on_screen("old.rs", 2, 3));
+        let request = walker.request(gone, Whereabouts::Deleted(2)).unwrap();
+        assert_eq!(
+            ready(crate::reference::measure(&tree(), request)),
+            Err(Refusal::OutOfRange(2))
+        );
+    }
+
+    #[test]
     fn a_reference_has_the_length_limit_of_a_piece() {
         assert_eq!(
             refer(&mut walking(), &tree(), reference("b.rs", 1, 80)),
@@ -1422,7 +1444,9 @@ mod tests {
     #[test]
     fn a_reference_measured_while_the_walk_finished_is_held_by_the_finished_walk() {
         let mut walker = walking();
-        let request = walker.request(reference("c.rs", 1, 3)).unwrap();
+        let request = walker
+            .request(reference("c.rs", 1, 3), Whereabouts::Workspace)
+            .unwrap();
         let measured = ready(crate::reference::measure(&tree(), request)).unwrap();
         for index in 0..3 {
             walker.delegate(index).unwrap();

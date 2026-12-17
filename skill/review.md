@@ -128,6 +128,17 @@ For a change, a file is in the plan for its changed places; its unchanged remain
 with one line saying it is unchanged. Say which change you are reviewing by its range (`main...HEAD`), or, for
 a pull request, by its number and title.
 
+The owner sees what the change did to each file they are shown: the lines it added and modified are marked, and
+the lines it removed are shown where they stood. The tool does that from the diff; you give it what to compare
+with, as `compared_with` in `propose_plan`: the branch the change is to be merged into ("main"), the commit before
+the first one under review ("abc123^"), or "HEAD" for what is not committed. Leave it out for a pull request, whose
+base the tool knows, and when the code under review is not a change. The marks describe the files as they are on
+disk, so when the change is not checked out, leave it out and tell the owner why nothing is marked. As the owner
+sees the old and the new, do not recite what a line was: say what the difference means.
+
+A file the change deletes is not walked. Name it in what is left out, and where what went matters, put it in front
+of the owner with `refer`, which shows it as it was.
+
 Before the plan comes the synopsis: the big picture a reader needs before going part by part. It says what
 the main things are and what each is for; how they fit together (who calls whom, what flows where, what
 depends on what); the few terms the walk will use, each said once in plain words; and then where each part of

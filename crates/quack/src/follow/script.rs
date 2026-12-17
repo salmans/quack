@@ -1,5 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
+use host::Delta;
+
 use super::{Fault, Kind, Order, Report, Selected};
 
 /// A follower for tests: it records each order, as a line, and answers as it is told to.
@@ -65,7 +67,7 @@ impl Script {
             }
             Ok(match order {
                 Order::Select => Report::Selected(state.selected.clone()),
-                Order::Show(_) | Order::Clear | Order::Visit(_) => Report::Done,
+                Order::Show(..) | Order::Mark(..) | Order::Clear | Order::Visit(_) => Report::Done,
             })
         })
     }
@@ -77,10 +79,17 @@ impl Script {
 
 fn line(order: &Order) -> String {
     match order {
-        Order::Show(piece) => format!(
-            "show {}:{}-{} {}",
-            piece.span.path, piece.span.first, piece.span.last, piece.title
-        ),
+        Order::Show(piece, marks) => {
+            let changed = match marks.delta {
+                Delta::Unchanged => "",
+                _ => ", changed",
+            };
+            format!(
+                "show {}:{}-{} {}{changed}",
+                piece.span.path, piece.span.first, piece.span.last, piece.title
+            )
+        }
+        Order::Mark(piece, marks) => format!("mark {} {:?}", piece.span.path, marks.old),
         Order::Clear => "clear".into(),
         Order::Visit(piece) => format!("visit {}:{}", piece.span.path, piece.span.first),
         Order::Select => "select".into(),

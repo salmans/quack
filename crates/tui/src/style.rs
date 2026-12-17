@@ -48,12 +48,13 @@
 //! down the owner's remark and beside the span's line numbers, `…` the end of clipped text,
 //! `·` a tool line, `•` a notice, `✗` an error, `▸` the selected item and the code cursor, `•` `?`
 //! `✓` `–` the tones plain, pending, settled and muted, `↑` `↓` more above and below, `─` `│` the
-//! rules, `╭╮╰╯` box corners, `━` a settled share of a header's meter, `+` and `*` a hidden
+//! rules, `┃` `┇` `-` `▔` `▁` a line the change added, modified or removed, and where it removed
+//! lines that are not shown, `╭╮╰╯` box corners, `━` a settled share of a header's meter, `+` and `*` a hidden
 //! pane's new items and changed text, the braille spinner, and `▸` `▾` a fold, closed and open. The
 //! opening mark is plain ASCII.
 //!
-//! The code pane. Syntax colours, the span's background and the marked lines' background are the
-//! one place that needs 256 colours, so they come in two sets, [`Theme::Dark`] and
+//! The code pane. Syntax colours and the backgrounds of the span, the marked lines and the changed
+//! lines are the one place that needs 256 colours, so they come in two sets, [`Theme::Dark`] and
 //! [`Theme::Light`], chosen by the caller with [`Look`]. The caller may give the span a [`Tint`]
 //! of the owner's own in place of the theme's.
 
@@ -131,7 +132,18 @@ impl Role {
 pub struct Look {
     pub theme: Theme,
     pub colour: Colour,
+    pub depth: Depth,
     pub tint: Tint,
+}
+
+/// How many colours the terminal shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Depth {
+    /// Any colour given as red, green and blue.
+    True,
+    /// The 256 indexed colours.
+    #[default]
+    Indexed,
 }
 
 /// The background of the lines inside the code pane's span: the theme's, or one the owner chose.
@@ -175,6 +187,16 @@ impl Theme {
     /// it (rxvt, Konsole, iTerm2), and dark otherwise.
     pub fn guess() -> Self {
         env::var("COLORFGBG").map_or(Theme::Dark, |pair| background(&pair))
+    }
+}
+
+impl Depth {
+    /// Every colour where `COLORTERM` says `truecolor` or `24bit`, else the 256.
+    pub fn detect() -> Self {
+        match env::var("COLORTERM").as_deref() {
+            Ok("truecolor" | "24bit") => Self::True,
+            _ => Self::Indexed,
+        }
     }
 }
 
@@ -233,6 +255,14 @@ pub(crate) const RULE: &str = "─";
 pub(crate) const DIVIDER: &str = "│";
 /// The bar beside the line numbers of the view's span.
 pub(crate) const BAR: &str = "▌";
+/// Beside the number of a line the change added, and of one it modified.
+pub(crate) const ADDED: &str = "┃";
+pub(crate) const MODIFIED: &str = "┇";
+/// Beside a line the change removed.
+pub(crate) const REMOVED: &str = "-";
+/// Beside a line that lines not shown were removed before, and after.
+pub(crate) const GONE_ABOVE: &str = "▔";
+pub(crate) const GONE_BELOW: &str = "▁";
 /// Before the line number of a marked line.
 pub(crate) const MARKING: &str = "│";
 /// Heads a fold that is closed, and one that is open.
@@ -249,19 +279,30 @@ pub(crate) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴"
 /// The opening mark: a small duck, in ASCII so that every font draws it.
 pub(crate) const DUCK: [&str; 4] = ["   __", " <(o )___", "  ( ._> /", "   `---'"];
 
-/// The code pane's colours in one theme.
+/// The syntect theme the code is highlighted with.
+pub(crate) fn syntax(theme: Theme) -> &'static str {
+    match theme {
+        Theme::Dark => "base16-eighties.dark",
+        Theme::Light => "InspiredGitHub",
+    }
+}
+
+/// The code pane's backgrounds in one theme.
 pub(crate) struct Code {
-    /// The syntect theme the code is highlighted with.
-    pub(crate) syntax: &'static str,
     /// Lines inside the view's span.
     pub(crate) span: Style,
     /// Lines being marked or attached to the next remark.
     pub(crate) marked: Style,
+    /// Lines outside the span that the change added, and that it modified.
+    pub(crate) added: Style,
+    pub(crate) modified: Style,
+    /// Lines the change removed.
+    pub(crate) removed: Style,
 }
 
 /// The code pane's colours in the look's theme, with its span in the look's tint.
 pub(crate) fn code(look: Look) -> Code {
-    let mut code = scheme(look.theme);
+    let mut code = scheme(look.theme, look.depth);
     match look.tint {
         Tint::Theme => {}
         Tint::Rgb(r, g, b) => code.span = Style::new().bg(Color::Rgb(r, g, b)),
@@ -270,19 +311,49 @@ pub(crate) fn code(look: Look) -> Code {
     code
 }
 
-/// The code pane's colours in a theme as it gives them.
-pub(crate) fn scheme(theme: Theme) -> Code {
+/// The code pane's colours in a theme as it gives them. The changed lines' backgrounds are faint,
+/// which the 256 colours have no dark ones for, so there only the removed lines have one.
+pub(crate) fn scheme(theme: Theme, depth: Depth) -> Code {
+    let on = |colour| Style::new().bg(colour);
     match theme {
-        Theme::Dark => Code {
-            syntax: "base16-eighties.dark",
-            span: Style::new().bg(Color::Indexed(236)),
-            marked: Style::new().bg(Color::Indexed(24)),
-        },
-        Theme::Light => Code {
-            syntax: "InspiredGitHub",
-            span: Style::new().bg(Color::Indexed(254)),
-            marked: Style::new().bg(Color::Indexed(153)),
-        },
+        Theme::Dark => {
+            let (added, modified, removed) = match depth {
+                Depth::True => (
+                    on(Color::Rgb(0x14, 0x2b, 0x1c)),
+                    on(Color::Rgb(0x2e, 0x28, 0x14)),
+                    on(Color::Rgb(0x3a, 0x1d, 0x20)),
+                ),
+                Depth::Indexed => (Style::new(), Style::new(), on(Color::Indexed(52))),
+            };
+            Code {
+                span: on(Color::Indexed(236)),
+                marked: on(Color::Indexed(24)),
+                added,
+                modified,
+                removed,
+            }
+        }
+        Theme::Light => {
+            let (added, modified, removed) = match depth {
+                Depth::True => (
+                    on(Color::Rgb(0xe6, 0xff, 0xec)),
+                    on(Color::Rgb(0xff, 0xf8, 0xdc)),
+                    on(Color::Rgb(0xff, 0xe4, 0xe1)),
+                ),
+                Depth::Indexed => (
+                    on(Color::Indexed(194)),
+                    on(Color::Indexed(230)),
+                    on(Color::Indexed(224)),
+                ),
+            };
+            Code {
+                span: on(Color::Indexed(254)),
+                marked: on(Color::Indexed(153)),
+                added,
+                modified,
+                removed,
+            }
+        }
     }
 }
 

@@ -4,7 +4,10 @@ use std::path::Path;
 use std::process::ExitStatus;
 
 use agent::{Builtin, Event, Handler, Outcome, ToolName};
-use host::{Action, Body, Document, Effect, Error, Failure, Manifest, Remark, Session, Span, View};
+use host::{
+    Action, Body, Delta, Document, Effect, Error, Excerpt, Failure, Manifest, Remark, Session,
+    Span, View,
+};
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use tokio::sync::{mpsc, oneshot};
 use tui::{Intent, Look, Reading, Screen, Transcript};
@@ -13,10 +16,10 @@ use crate::arrangement::Place;
 use crate::clipboard;
 use crate::closing::Closing;
 use crate::editor::{Edit, Editor};
-use crate::follow::{Errand, Fault, Follow, Found, Kind, Order, Piece, Report, Trouble};
+use crate::follow::{Errand, Fault, Follow, Found, Kind, Marks, Order, Piece, Report, Trouble};
 use crate::gist::gist;
 use crate::notes::Notes;
-use crate::settings::Zooms;
+use crate::settings::{Changes, Zooms};
 use crate::store::{self, Refusal};
 use crate::talk::{Heard, Talk};
 
@@ -129,8 +132,8 @@ struct Following {
     follow: Follow,
     reach: Reach,
     pane: Pane,
-    /// The span of the piece the editor was last told to show, until it was told to clear it.
-    sent: Option<Span>,
+    /// The lines the editor was last told to show, until it was told to clear them.
+    sent: Option<Excerpt>,
 }
 
 /// Whether the editor answers: it did last time, or it failed and these kinds of fault have
@@ -157,6 +160,9 @@ pub(crate) struct Core {
     editor: Editor,
     reader: Reader,
     loaded: HashSet<String>,
+    changes: Changes,
+    /// The code the view shows, with its pane's title.
+    shown: Option<(Excerpt, String)>,
     /// The status line this run last recorded beside the session, for `quack list`.
     recorded: Option<String>,
     kept: Kept,
@@ -178,11 +184,13 @@ pub(crate) fn serve(inbox: mpsc::UnboundedSender<Input>) -> impl Handler {
     }
 }
 
-/// How the screen starts: the terminal's size, its colours, and the panes that zoom with focus.
+/// How the screen starts: the terminal's size, its colours, the panes that zoom with focus, and
+/// whether changes are marked.
 pub(crate) struct Canvas {
     pub(crate) size: (u16, u16),
     pub(crate) look: Look,
     pub(crate) zooms: Zooms,
+    pub(crate) changes: Changes,
 }
 
 impl Core {
@@ -206,6 +214,8 @@ impl Core {
             editor,
             reader: Reader::Pane,
             loaded: HashSet::new(),
+            changes: canvas.changes,
+            shown: None,
             recorded: None,
             kept: Kept::Nothing,
             place,
@@ -364,6 +374,10 @@ impl Core {
                     };
                 }
                 self.screen.read(self.reading());
+                Flow::Go
+            }
+            Intent::Old => {
+                self.remark();
                 Flow::Go
             }
             Intent::Arranged(arrangement) => {
@@ -544,43 +558,64 @@ impl Core {
         }
     }
 
-    /// Where the screen reads code, from whether an editor follows, answers, and the toggle.
+    /// Where the screen reads code, from whether an editor follows, answers, and the toggle; a
+    /// deleted file, which no editor can open, is read in the pane.
     fn reading(&self) -> Reading {
         match &self.reader {
             Reader::Editor(Following {
                 reach: Reach::Live,
                 pane,
                 ..
-            }) => match pane {
-                Pane::Hidden => Reading::Editor,
-                Pane::Shown => Reading::Both,
+            }) => match (pane, &self.shown) {
+                (Pane::Shown, _) => Reading::Both,
+                (Pane::Hidden, Some((shown, _))) if gone(shown) => Reading::Both,
+                (Pane::Hidden, _) => Reading::Editor,
             },
             Reader::Editor(_) | Reader::Pane => Reading::Pane,
         }
     }
 
-    /// Tells the editor about the view's piece when its span differs from the one last sent,
-    /// and to clear it when the view has none.
-    fn pursue(&mut self, shown: Option<(Span, String)>) {
-        let root = self.session.header().workspace().to_owned();
-        let Reader::Editor(following) = &mut self.reader else {
-            return;
+    /// Tells the editor about the code shown when it differs from what was last sent, and to
+    /// clear it when there is none, or none an editor can open.
+    fn pursue(&mut self) {
+        let shown = self.shown.clone().filter(|(shown, _)| !gone(shown));
+        let order = match (&self.reader, &shown) {
+            (Reader::Pane, _) => return,
+            (Reader::Editor(following), Some((shown, _)))
+                if following.sent.as_ref() == Some(shown) =>
+            {
+                return;
+            }
+            (Reader::Editor(Following { sent: None, .. }), None) => return,
+            (Reader::Editor(_), Some((shown, title))) => Order::Show(
+                self.piece(shown.span.clone(), title.clone()),
+                self.marks(shown),
+            ),
+            (Reader::Editor(_), None) => Order::Clear,
         };
-        match (shown, &following.sent) {
-            (Some((span, _)), Some(sent)) if span == *sent => {}
-            (Some((span, title)), _) => {
-                following.follow.order(Order::Show(Piece {
-                    root,
-                    span: span.clone(),
-                    title,
-                }));
-                following.sent = Some(span);
-            }
-            (None, Some(_)) => {
-                following.follow.order(Order::Clear);
-                following.sent = None;
-            }
-            (None, None) => {}
+        if let Reader::Editor(following) = &mut self.reader {
+            following.follow.order(order);
+            following.sent = shown.map(|(shown, _)| shown);
+        }
+    }
+
+    /// Has the editor mark the changes again, as after the owner chose which removed lines show.
+    fn remark(&self) {
+        if let Reader::Editor(following) = &self.reader
+            && let Some((shown, title)) = &self.shown
+            && !gone(shown)
+        {
+            let piece = self.piece(shown.span.clone(), title.clone());
+            following
+                .follow
+                .order(Order::Mark(piece, self.marks(shown)));
+        }
+    }
+
+    fn marks(&self, shown: &Excerpt) -> Marks {
+        Marks {
+            delta: shown.delta.clone(),
+            old: self.screen.old(),
         }
     }
 
@@ -708,15 +743,19 @@ impl Core {
             rendered => rendered,
         };
         match rendered {
-            Ok(view) => {
+            Ok(mut view) => {
+                if self.changes == Changes::Off {
+                    unmark(&mut view);
+                }
                 self.record(&view.status).await;
                 self.load(&view).await;
-                let shown = view.panes.iter().find_map(|pane| match &pane.body {
-                    Body::Code(span) => Some((span.clone(), pane.title.clone())),
+                self.shown = view.panes.iter().find_map(|pane| match &pane.body {
+                    Body::Code(excerpt) => Some((excerpt.clone(), pane.title.clone())),
                     Body::Items(_) | Body::Prose(_) => None,
                 });
                 self.screen.show(view);
-                self.pursue(shown);
+                self.screen.read(self.reading());
+                self.pursue();
                 Flow::Go
             }
             Err(error) => self.fault(error),
@@ -755,12 +794,17 @@ impl Core {
         self.recorded = Some(status.to_owned());
     }
 
-    /// Reads each file a code pane shows, once; the reviewed tree does not change in a session.
+    /// Reads each file a code pane shows, once; the reviewed tree does not change in a session. A
+    /// deleted file's lines come with the view.
     async fn load(&mut self, view: &View) {
         for pane in &view.panes {
-            if let Body::Code(span) = &pane.body
+            if let Body::Code(Excerpt { span, delta }) = &pane.body
                 && self.loaded.insert(span.path.clone())
             {
+                if let Delta::Deleted(lines) = delta {
+                    self.screen.load(&span.path, lines);
+                    continue;
+                }
                 match self.session.workspace().lines(&span.path).await {
                     Ok(lines) => self.screen.load(&span.path, &lines),
                     Err(failure) => self.screen.error(&unread(&span.path, &failure)),
@@ -792,6 +836,22 @@ impl Following {
             "{name} stopped following the code, so it is shown in the pane: {fault} The next \
              piece is sent to {name} again."
         ))
+    }
+}
+
+/// Whether the lines are of a file the change deleted.
+fn gone(shown: &Excerpt) -> bool {
+    matches!(shown.delta, Delta::Deleted(_))
+}
+
+/// Takes from the view what the change did to each file it shows, but that one is deleted.
+pub(crate) fn unmark(view: &mut View) {
+    for pane in &mut view.panes {
+        if let Body::Code(Excerpt { delta, .. }) = &mut pane.body
+            && matches!(delta, Delta::Edited(_) | Delta::Created)
+        {
+            *delta = Delta::Unchanged;
+        }
     }
 }
 

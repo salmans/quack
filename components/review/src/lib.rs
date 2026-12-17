@@ -1,4 +1,5 @@
 mod bindings;
+mod change;
 mod command;
 #[cfg(test)]
 mod fake;

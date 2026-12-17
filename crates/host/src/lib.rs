@@ -10,7 +10,8 @@ mod session;
 mod skill;
 
 pub use bindings::exports::quack::skill::session::{
-    Action, Body, Command, Document, Effect, Item, Manifest, Pane, Pick, Remark, Tone, Tool, View,
+    Action, Body, Command, Delta, Document, Effect, Excerpt, Hunk, Item, Manifest, Pane, Pick,
+    Remark, Tone, Tool, View,
 };
 pub use bindings::quack::workspace::files::{Failure, Span};
 pub use error::Error;

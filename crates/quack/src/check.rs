@@ -39,7 +39,7 @@ fn stands(view: &View) -> String {
     for pane in &view.panes {
         text.push_str(&format!("\n\n{}", pane.title));
         match &pane.body {
-            Body::Code(span) => text.push_str(&format!(": {}", place(span))),
+            Body::Code(excerpt) => text.push_str(&format!(": {}", place(&excerpt.span))),
             Body::Items(items) if items.is_empty() => {
                 text.push_str("\n  There is nothing here yet.")
             }

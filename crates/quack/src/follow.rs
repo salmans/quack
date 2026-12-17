@@ -10,8 +10,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use host::Span;
+use host::{Delta, Span};
 use tokio::sync::mpsc;
+use tui::Old;
 
 use crate::closing::Closing;
 use crate::highlight::Highlight;
@@ -75,11 +76,20 @@ impl Piece {
     }
 }
 
+/// What the change under review did to a piece's file, and which of the lines it removed show.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Marks {
+    pub(crate) delta: Delta,
+    pub(crate) old: Old,
+}
+
 /// What the core asks of the follower.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Order {
-    /// Show this piece, highlighted, in place of the one before.
-    Show(Piece),
+    /// Show this piece, highlighted and with its file's changes marked, in place of the one before.
+    Show(Piece, Marks),
+    /// Mark the changes in the file of the piece on screen again, leaving the window where it is.
+    Mark(Piece, Marks),
     /// No piece is shown any more.
     Clear,
     /// Open the piece's first line for the owner to work at, without a highlight.
@@ -292,16 +302,17 @@ impl Follower {
 
     async fn carry(&self, order: &Order) -> Result<Report, Fault> {
         match (self, order) {
-            (Self::Emacs(server), Order::Show(piece)) => server.show(piece).await,
+            (Self::Emacs(server), Order::Show(piece, marks)) => server.show(piece, marks).await,
+            (Self::Emacs(server), Order::Mark(piece, marks)) => server.mark(piece, marks).await,
             (Self::Emacs(server), Order::Clear) => server.clear().await,
             (Self::Emacs(server), Order::Visit(piece)) => server.visit(piece).await,
             (Self::Emacs(server), Order::Select) => {
                 return server.selection().await.map(Report::Selected);
             }
-            (Self::Template(template), Order::Show(piece) | Order::Visit(piece)) => {
+            (Self::Template(template), Order::Show(piece, _) | Order::Visit(piece)) => {
                 template.show(piece).await
             }
-            (Self::Template(_), Order::Clear) => Ok(()),
+            (Self::Template(_), Order::Clear | Order::Mark(..)) => Ok(()),
             (Self::Template(_), Order::Select) => return Ok(Report::Selected(Selected::Nothing)),
             #[cfg(test)]
             (Self::Script(script), order) => return script.carry(order),
@@ -329,7 +340,9 @@ impl Follow {
             while let Some(order) = waiting.recv().await {
                 let errand = match order {
                     Order::Select => Errand::Select,
-                    Order::Show(_) | Order::Clear | Order::Visit(_) => Errand::Follow,
+                    Order::Show(..) | Order::Mark(..) | Order::Clear | Order::Visit(_) => {
+                        Errand::Follow
+                    }
                 };
                 let carried = tokio::time::timeout(ORDER, follower.carry(&order)).await;
                 report(match carried {

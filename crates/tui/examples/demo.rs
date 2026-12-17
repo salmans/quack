@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
 
-use host::{Body, Command, Item, Manifest, Pane, Span, Tone, View};
+use host::{Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Pane, Span, Tone, View};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
@@ -110,12 +110,28 @@ impl Script {
         View {
             status,
             panes: vec![
-                pane("piece", Body::Code(self.span(name))),
+                pane("piece", Body::Code(self.excerpt(name))),
                 pane("plan", Body::Items(plan(self.piece))),
                 pane("batch", Body::Items(self.findings.clone())),
                 pane("notes", Body::Prose(NOTES.to_string())),
             ],
         }
+    }
+
+    /// The function whose signature contains `needle`, as if a change had just rewritten the line
+    /// after its signature and dropped one above it.
+    fn excerpt(&self, needle: &str) -> Excerpt {
+        let span = self.span(needle);
+        let hunk = |first, added, removed: &[&str]| Hunk {
+            first,
+            added,
+            removed: removed.iter().map(|line| line.to_string()).collect(),
+        };
+        let delta = Delta::Edited(vec![
+            hunk(span.first, 0, &["    #[inline]"]),
+            hunk(span.first + 1, 1, &["        todo!()"]),
+        ]);
+        Excerpt { span, delta }
     }
 
     /// The lines of the function whose signature contains `needle`, up to its closing brace.
@@ -227,7 +243,7 @@ impl Script {
                 screen.notice("No editor follows the code in this demo.");
             }
             // The demo keeps the arrangement only for as long as it runs.
-            Intent::Arranged(_) => {}
+            Intent::Arranged(_) | Intent::Old => {}
             Intent::Copy(text) => {
                 screen.notice(&format!("would copy {} characters", text.chars().count()));
             }

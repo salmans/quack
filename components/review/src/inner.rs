@@ -1,9 +1,10 @@
 use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
-use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position};
+use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
 use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
+use crate::change::Comparison;
 
 /// The walker as the review reaches it.
 pub(crate) trait Walk {
@@ -11,7 +12,11 @@ pub(crate) trait Walk {
     fn begin(&self) -> Result<(), walker::Refusal>;
     fn show(&self, piece: Piece) -> Result<(), walker::Refusal>;
     fn skip(&self, span: Span, hint: Option<String>) -> Result<(), walker::Refusal>;
-    async fn refer(&self, reference: walker::Reference) -> Result<(), walker::Refusal>;
+    async fn refer(
+        &self,
+        reference: walker::Reference,
+        whereabouts: Whereabouts,
+    ) -> Result<(), walker::Refusal>;
     fn advance(&self) -> Result<(), walker::Refusal>;
     fn delegate(&self, section: u32) -> Result<(), walker::Refusal>;
     fn delegate_part(&self, part: u32) -> Result<(), walker::Refusal>;
@@ -62,7 +67,12 @@ pub(crate) trait Pulls {
     fn opened(&self) -> Option<Pull>;
 }
 
-/// The four inner components, and the history.
-pub(crate) trait Inner: Walk + Batch + Reads + History + Pulls {}
+/// What the code under review is compared with, which the review keeps itself.
+pub(crate) trait Compared {
+    fn comparison<T>(&self, with: impl FnOnce(&mut Comparison) -> T) -> T;
+}
 
-impl<T: Walk + Batch + Reads + History + Pulls> Inner for T {}
+/// The four inner components, the history and the comparison.
+pub(crate) trait Inner: Walk + Batch + Reads + History + Pulls + Compared {}
+
+impl<T: Walk + Batch + Reads + History + Pulls + Compared> Inner for T {}

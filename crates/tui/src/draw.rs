@@ -1,6 +1,6 @@
 use std::iter;
 
-use host::{Item, Tone};
+use host::{Delta, Item, Tone};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Widget};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::Column;
-use crate::board::{self, Board, Code, Items, News, Prose, Shown, row};
+use crate::board::{self, Board, Code, Items, News, Prose, Shown, line, row};
 use crate::conversation::{Agent, Scroll, place};
 use crate::cue;
 use crate::draft::PROMPT;
@@ -22,7 +22,8 @@ use crate::layout::{
 use crate::message;
 use crate::screen::{Reading, Screen};
 use crate::select::Selection;
-use crate::source::Source;
+use crate::sheet::{self, Old, Row, Sheet, Touch};
+use crate::source::{self, Source};
 use crate::style::{self, Colour, Role};
 use crate::wrap::{clip, ellipsis, shorten};
 
@@ -83,7 +84,7 @@ pub(crate) fn text_area(areas: &Areas, stop: Stop, screen: &Screen) -> Option<Re
             };
             let lines = screen
                 .sources
-                .get(&code.span.path)
+                .get(&code.excerpt.span.path)
                 .map_or(0, |s| s.lines.len());
             let gutter = u16::try_from(gutter(lines)).unwrap_or(body.width);
             Some(Rect {
@@ -313,7 +314,7 @@ fn status(buf: &mut Buffer, area: Rect, screen: &Screen) {
 /// fit, the piece's place while the code pane is hidden, whether the editor follows, and the model.
 fn facts(screen: &Screen, room: usize) -> Vec<Span<'static>> {
     let piece = screen.panes.iter().find_map(|shown| match &shown.board {
-        Board::Code(code) if screen.reading == Reading::Editor => Some(place(&code.span)),
+        Board::Code(code) if screen.reading == Reading::Editor => Some(place(&code.excerpt.span)),
         Board::Code(_) | Board::Items(_) | Board::Prose(_) => None,
     });
     let following = match screen.reading {
@@ -487,12 +488,20 @@ fn pane(
     };
     match &shown.board {
         Board::Code(code) => {
-            let source = screen.sources.get(&code.span.path);
+            let source = screen.sources.get(&code.excerpt.span.path);
             let lines = source.map_or(0, |s| s.lines.len());
-            let top = code.window(lines, usize::from(body.height));
-            let bottom = (top + usize::from(body.height)).min(lines);
-            title.place = Some(place(&code.span));
-            title.note = format!("{}-{} of {lines}", top + 1, bottom);
+            let sheet = code.sheet(screen.old, lines);
+            let height = usize::from(body.height);
+            let (first, last) = sheet
+                .lines(code.window(&sheet, height), height)
+                .unwrap_or_default();
+            title.place = Some(place(&code.excerpt.span));
+            title.note = format!("{first}-{last} of {lines}");
+            match code.excerpt.delta {
+                Delta::Created => title.note.push_str(" · new file"),
+                Delta::Deleted(_) => title.note.push_str(" · deleted file"),
+                Delta::Unchanged | Delta::Edited(_) => {}
+            }
             frame(buf, area, chrome, &title, focused);
             let marked = match (&screen.focus, focused) {
                 (
@@ -506,7 +515,16 @@ fn pane(
             };
             let cursor = focused.then_some(code.cursor);
             let colours = style::code(screen.look);
-            code_body(buf, body, code, source, (marked.as_ref(), cursor), &colours);
+            let owner = (marked.as_ref(), cursor);
+            code_body(
+                buf,
+                body,
+                code,
+                (source, &sheet),
+                owner,
+                screen.old,
+                &colours,
+            );
         }
         Board::Items(items) => {
             title.note = items.items.len().to_string();
@@ -528,18 +546,21 @@ fn pane(
 }
 
 /// The code with a gutter of line numbers: the span's numbers strong beside the accent's bar and
-/// on its background, marked lines on theirs, the cursor's number as a chip.
+/// on its background, marked lines on theirs, the cursor's number as a chip, and after the bar the
+/// mark of what the change did to the line. A removed line has no number.
 fn code_body(
     buf: &mut Buffer,
     area: Rect,
     code: &Code,
-    source: Option<&Source>,
+    (source, sheet): (Option<&Source>, &Sheet),
     (marked, cursor): (Option<&host::Span>, Option<usize>),
+    old: Old,
     colours: &style::Code,
 ) {
+    let span = &code.excerpt.span;
     let Some(source) = source else {
         let line = Line::from(Span::styled(
-            format!(" {} is loading.", code.span.path),
+            format!(" {} is loading.", span.path),
             Role::Quiet.style(),
         ));
         line.render(area, buf);
@@ -547,31 +568,80 @@ fn code_body(
     };
     let lines = source.lines.len();
     let digits = lines.to_string().len().max(3);
-    let gutter = gutter(lines);
-    let text_width = usize::from(area.width).saturating_sub(gutter);
-    let top = code.window(lines, usize::from(area.height));
+    let text_width = usize::from(area.width).saturating_sub(gutter(lines));
+    let top = code.window(sheet, usize::from(area.height));
     let within = |span: &host::Span, r: usize| (row(span.first)..=row(span.last)).contains(&r);
-    for (y, r) in (area.top()..area.bottom()).zip(top..lines) {
+    let hunks = sheet::hunks(&code.excerpt.delta);
+    let bar = |shown: bool| {
+        let bar = if shown { style::BAR } else { " " };
+        Span::styled(bar, Role::Accent.style())
+    };
+    for (y, &shown) in (area.top()..area.bottom()).zip(sheet.rows().iter().skip(top)) {
         let rect = row_of(area, y);
-        let in_span = within(&code.span, r);
-        let in_mark = marked.is_some_and(|m| m.path == code.span.path && within(m, r));
-        if in_mark {
-            buf.set_style(rect, colours.marked);
-        } else if in_span {
-            buf.set_style(rect, colours.span);
-        }
+        let Row::Line(r) = shown else {
+            buf.set_style(rect, colours.removed);
+            let (hunk, text) = match shown {
+                Row::Cut(hunk, rest) => {
+                    let noun = if rest == 1 { "line" } else { "lines" };
+                    let note = format!("{} {rest} more removed {noun}", style::MORE);
+                    (hunk, Line::from(Span::styled(note, Role::Hushed.style())))
+                }
+                Row::Old(hunk, n) => {
+                    let line = hunks.get(hunk).and_then(|hunk| hunk.removed.get(n));
+                    let text = line.map_or(String::new(), |line| source::plain(line));
+                    (hunk, clip(&Line::from(text), code.left, text_width))
+                }
+                Row::Line(_) => continue,
+            };
+            let inside = hunks
+                .get(hunk)
+                .is_some_and(|hunk| sheet::touches(hunk, span));
+            let mut spans = vec![
+                Span::raw(" ".repeat(digits + 1)),
+                bar(inside),
+                Span::styled(style::REMOVED, Role::Bad.style()),
+            ];
+            spans.extend(text.spans);
+            Line::from(spans).render(rect, buf);
+            continue;
+        };
+        let in_span = within(span, r);
+        let in_mark = marked.is_some_and(|m| m.path == span.path && within(m, r));
+        let mark = sheet::mark(&code.excerpt, old, line(r), lines);
+        // A file that is new or deleted as a whole has no lines to tell from the others.
+        let wash = match (mark, hunks) {
+            (_, []) => Style::new(),
+            (Some(Touch::Added), _) => colours.added,
+            (Some(Touch::Modified), _) => colours.modified,
+            _ => Style::new(),
+        };
+        buf.set_style(
+            rect,
+            match (in_mark, in_span) {
+                (true, _) => colours.marked,
+                (false, true) => colours.span,
+                (false, false) => wash,
+            },
+        );
         let (lead, number) = match (cursor == Some(r), in_mark, in_span) {
             (true, _, _) => (style::SELECTED, Role::Chip),
             (false, true, _) => (style::MARKING, Role::Strong),
             (false, false, true) => (" ", Role::Strong),
             (false, false, false) => (" ", Role::Quiet),
         };
-        let bar = if in_span { style::BAR } else { " " };
+        let (stripe, role) = match mark {
+            None => (" ", Role::Text),
+            Some(Touch::Added) => (style::ADDED, Role::Good),
+            Some(Touch::Modified) => (style::MODIFIED, Role::Warning),
+            Some(Touch::Deleted) => (style::REMOVED, Role::Bad),
+            Some(Touch::GoneAbove) => (style::GONE_ABOVE, Role::Bad),
+            Some(Touch::GoneBelow) => (style::GONE_BELOW, Role::Bad),
+        };
         let mut spans = vec![
             Span::styled(lead, Role::Accent.style()),
             Span::styled(format!("{:>digits$}", r + 1), number.style()),
-            Span::styled(bar, Role::Accent.style()),
-            Span::raw(" "),
+            bar(in_span),
+            Span::styled(stripe, role.style()),
         ];
         if let Some(text) = source.lines.get(r) {
             spans.extend(clip(text, code.left, text_width).spans);

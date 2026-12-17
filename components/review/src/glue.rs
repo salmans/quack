@@ -4,10 +4,11 @@ use crate::bindings::exports::quack::skill::session::{Action, Effect, Guest, Man
 use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
-use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position};
+use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
 use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
-use crate::inner::{Batch, History, Pulls, Reads, Walk};
+use crate::change::Comparison;
+use crate::inner::{Batch, Compared, History, Pulls, Reads, Walk};
 use crate::refusal::Reader;
 use crate::review::{self, Review};
 use crate::{tools, view};
@@ -15,6 +16,7 @@ use crate::{tools, view};
 // Reached only through `with_borrow*`, whose closures are sync, so no borrow outlives an await.
 thread_local! {
     static STATE: RefCell<Review> = RefCell::new(Review::default());
+    static COMPARISON: RefCell<Comparison> = RefCell::new(Comparison::default());
 }
 
 struct Component;
@@ -62,8 +64,12 @@ impl Walk for Imports {
         walker::skip(&span, hint.as_deref())
     }
 
-    async fn refer(&self, reference: walker::Reference) -> Result<(), walker::Refusal> {
-        walker::refer(reference).await
+    async fn refer(
+        &self,
+        reference: walker::Reference,
+        whereabouts: Whereabouts,
+    ) -> Result<(), walker::Refusal> {
+        walker::refer(reference, whereabouts).await
     }
 
     fn advance(&self) -> Result<(), walker::Refusal> {
@@ -175,6 +181,12 @@ impl Reads for Imports {
 impl History for Imports {
     async fn git(&self, args: Vec<String>) -> Result<String, history::Refusal> {
         history::git(args).await
+    }
+}
+
+impl Compared for Imports {
+    fn comparison<T>(&self, with: impl FnOnce(&mut Comparison) -> T) -> T {
+        COMPARISON.with_borrow_mut(with)
     }
 }
 

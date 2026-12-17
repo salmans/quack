@@ -2,6 +2,7 @@
 //! `review.wasm` (built by `just components`), and the screen drawn to ratatui's test backend.
 
 mod arranging;
+mod changing;
 mod check;
 mod following;
 mod handover;
@@ -131,6 +132,7 @@ impl Bench {
             crate::core::Canvas {
                 size: (WIDTH, HEIGHT),
                 look,
+                changes: crate::settings::Changes::On,
                 zooms: crate::settings::Zooms::default(),
             },
         );

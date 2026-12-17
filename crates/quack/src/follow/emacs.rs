@@ -1,7 +1,7 @@
 //! Emacs as the follower, through `emacsclient --eval`. Every form quack sends Emacs is in this
 //! file: the definitions in [`DEFINITIONS`], sent with each call so that a restarted server needs
-//! nothing else, the face `quack-piece` defined for the owner's highlight, and the calls that use
-//! them.
+//! nothing else, the face `quack-piece` defined for the owner's highlight, the faces of the lines a
+//! change added, modified and removed, and the calls that use them.
 //!
 //! The face. quack defines `quack-piece` through its defface spec, and records the spec it set
 //! and the face's attributes after in the symbol's properties `quack-spec` and
@@ -16,9 +16,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use host::{Delta, Span};
 use tokio::process::Command;
+use tui::Old;
 
-use super::{Fault, Paint, Piece, Selected};
+use super::{Fault, Marks, Paint, Piece, Selected};
 use crate::highlight::Highlight;
 
 const PROGRAM: &str = "emacsclient";
@@ -153,10 +155,121 @@ does not know, else `quack-defined'."
           (message "quack: %s, lines %d to %d" title first last)))
       'quack-shown))
 
+  (require 'diff-mode)
+
+  (defface quack-added '((t :inherit diff-added :extend t))
+    "Lines the change under review added.")
+
+  (defface quack-modified '((t :inherit diff-changed :extend t))
+    "Lines the change under review modified.")
+
+  (defface quack-removed '((t :inherit diff-removed :extend t))
+    "Lines the change under review removed, shown where they stood.")
+
+  (defvar quack--marks nil
+    "The overlays that mark what the change under review did to the file quack is showing.")
+
+  (defvar quack--margin nil
+    "The buffer whose left margin quack widened for the marks and the width it had, or nil.")
+
+  (when (fboundp 'define-fringe-bitmap)
+    (define-fringe-bitmap 'quack-bar [224] nil nil '(center t))
+    (define-fringe-bitmap 'quack-dashes [224 224 224 0 0] nil nil '(center t))
+    (define-fringe-bitmap 'quack-above [255 255] nil nil 'top)
+    (define-fringe-bitmap 'quack-below [255 255] nil nil 'bottom))
+
+  (defun quack--widen (buffer width)
+    "Gives BUFFER and the windows that show it a left margin of WIDTH columns."
+    (with-current-buffer buffer
+      (setq-local left-margin-width width))
+    (dolist (window (get-buffer-window-list buffer nil t))
+      (set-window-margins window width (cdr (window-margins window)))))
+
+  (defun quack--unmark ()
+    "Removes every mark of a change, and the margin made for them."
+    (mapc #'delete-overlay quack--marks)
+    (setq quack--marks nil)
+    (when (buffer-live-p (car quack--margin))
+      (quack--widen (car quack--margin) (cdr quack--margin)))
+    (setq quack--margin nil))
+
+  (defun quack--sign (bitmap character face)
+    "A string that puts BITMAP in the left fringe, or CHARACTER in the margin of a terminal."
+    (propertize " " 'display
+                (if (display-graphic-p (window-frame (quack--window)))
+                    (list 'left-fringe bitmap face)
+                  (list '(margin left-margin) (propertize character 'face face)))))
+
+  (defun quack--mark (start end face text)
+    "Marks START to END of the current buffer with FACE, under the piece, after TEXT."
+    (let ((overlay (make-overlay start end)))
+      (overlay-put overlay 'priority -60)
+      (overlay-put overlay 'face face)
+      (overlay-put overlay 'before-string text)
+      (overlay-put overlay 'quack-change t)
+      (push overlay quack--marks)))
+
+  (defun quack--old (lines rest)
+    "LINES the change removed as text to show, and how many more there are when REST is not 0."
+    (let ((sign (quack--sign 'quack-bar "-" 'error)))
+      (concat
+       (mapconcat (lambda (line)
+                    (concat sign (propertize (concat line "\n") 'face 'quack-removed)))
+                  lines "")
+       (if (or (null lines) (zerop rest))
+           ""
+         (concat sign
+                 (propertize (format "\u2026 %d more removed lines\n" rest)
+                             'face '(italic quack-removed)))))))
+
+  (defun quack-mark (file hunks)
+    "Marks HUNKS in FILE, each (KIND FIRST ADDED REST LINE...), in place of the marks before.
+KIND is `made' for a whole new file, `added', `modified', or `gone' when only lines were removed.
+ADDED lines start at line FIRST; the LINEs, and REST more, were removed before it."
+    (quack--unmark)
+    (when hunks
+      (let ((buffer (quack--visit file)))
+        (unless (or (display-graphic-p (window-frame (quack--window)))
+                    (> (buffer-local-value 'left-margin-width buffer) 0))
+          (setq quack--margin
+                (cons buffer (buffer-local-value 'left-margin-width buffer)))
+          (quack--widen buffer 1))
+        (with-current-buffer buffer
+          (save-excursion
+            (save-restriction
+              (widen)
+              (pcase-dolist (`(,kind ,first ,added ,rest . ,lines) hunks)
+                (goto-char (quack--line buffer first))
+                (let ((old (quack--old lines rest)))
+                  (if (eq kind 'gone)
+                      (cond (lines
+                             (quack--mark (point) (point) nil
+                                          (if (bolp) old (concat "\n" old))))
+                            ((and (eobp) (not (bobp)))
+                             (forward-line (if (bolp) -1 0))
+                             (quack--mark (point) (point) nil
+                                          (quack--sign 'quack-below "_" 'error)))
+                            (t
+                             (quack--mark (point) (point) nil
+                                          (quack--sign 'quack-above "^" 'error))))
+                    (let ((sign (if (eq kind 'modified)
+                                    (quack--sign 'quack-dashes "~" 'warning)
+                                  (quack--sign 'quack-bar "+" 'success)))
+                          (face (pcase kind
+                                  ('added 'quack-added)
+                                  ('modified 'quack-modified))))
+                      (while (and (> added 0) (not (eobp)))
+                        (let ((start (point)))
+                          (forward-line 1)
+                          (quack--mark start (point) face (concat old sign))
+                          (setq old nil added (1- added)))))))))))))
+    'quack-marked)
+
   (defun quack-clear ()
-    "Removes the highlight of the piece quack was showing."
+    "Removes the highlight of the piece quack was showing, and the marks of the change."
     (when (overlayp quack--overlay)
       (delete-overlay quack--overlay))
+    (quack--unmark)
     'quack-cleared)
 
   (defun quack-visit (file line)
@@ -227,15 +340,20 @@ impl Emacs {
         }
     }
 
-    pub(super) async fn show(&self, piece: &Piece) -> Result<(), Fault> {
+    pub(super) async fn show(&self, piece: &Piece, marks: &Marks) -> Result<(), Fault> {
         let call = format!(
-            "(quack-show {} {} {} {})",
+            "(quack-show {} {} {} {}) {}",
             lisp(&path(&piece.file())),
             piece.span.first,
             piece.span.last,
-            lisp(&piece.title)
+            lisp(&piece.title),
+            marking(piece, marks)
         );
         self.eval(&call).await.map(drop)
+    }
+
+    pub(super) async fn mark(&self, piece: &Piece, marks: &Marks) -> Result<(), Fault> {
+        self.eval(&marking(piece, marks)).await.map(drop)
     }
 
     pub(super) async fn clear(&self) -> Result<(), Fault> {
@@ -302,6 +420,51 @@ impl Emacs {
             first.replace("*ERROR*: ", "Emacs signalled an error: "),
         ))
     }
+}
+
+/// The most bytes of marks one call carries: the system bounds how long an argument may be.
+const MOST: usize = 96 * 1024;
+
+/// The call that marks what the change did to the piece's file, with the removed lines that are to
+/// show, or fewer of them when they are too many for one call.
+fn marking(piece: &Piece, marks: &Marks) -> String {
+    let call = |shown| {
+        format!(
+            "(quack-mark {} '({}))",
+            lisp(&path(&piece.file())),
+            hunks(&marks.delta, shown, &piece.span)
+        )
+    };
+    [Some(marks.old), Some(Old::Brief)]
+        .into_iter()
+        .map(call)
+        .find(|call| call.len() <= MOST)
+        .unwrap_or_else(|| call(None))
+}
+
+/// What the change did, as `quack-mark` reads it, with the removed lines that `shown` says, if any.
+fn hunks(delta: &Delta, shown: Option<Old>, span: &Span) -> String {
+    let edited = match delta {
+        // The marks of a new file stop where the file does.
+        Delta::Created => return format!("(made 1 {} 0)", u32::MAX),
+        Delta::Unchanged | Delta::Deleted(_) => return String::new(),
+        Delta::Edited(hunks) => hunks,
+    };
+    let hunks = edited.iter().map(|hunk| {
+        let kind = match (hunk.added, hunk.removed.is_empty()) {
+            (0, _) => "gone",
+            (_, true) => "added",
+            (_, false) => "modified",
+        };
+        let held = shown.map(|old| old.held(hunk, span));
+        let (lines, rest) = held.map_or((&[][..], 0), |held| (held.lines, held.rest));
+        let lines: String = lines
+            .iter()
+            .map(|line| format!(" {}", lisp(line)))
+            .collect();
+        format!("({kind} {} {} {rest}{lines})", hunk.first, hunk.added)
+    });
+    hunks.collect::<Vec<_>>().join(" ")
 }
 
 /// `text` as an Emacs Lisp string literal in plain ASCII: what is not printable ASCII is escaped

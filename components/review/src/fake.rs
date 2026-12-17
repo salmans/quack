@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
@@ -9,11 +10,12 @@ use crate::bindings::quack::change::pulls::{self, Note, Pull, Touched};
 use crate::bindings::quack::feedback::reads::{self, Account, Author, Kind, Observation, State};
 use crate::bindings::quack::walk::walker::{
     self, Obstacle, Omission, Outline, Part, Piece, Place, Plan, Position, Progress, Proposal,
-    ProposedPart, Reference, Screen, Section, Stage,
+    ProposedPart, Reference, Screen, Section, Stage, Whereabouts,
 };
 use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::bindings::quack::workspace::history;
-use crate::inner::{Batch, History, Pulls, Reads, Walk};
+use crate::change::Comparison;
+use crate::inner::{Batch, Compared, History, Pulls, Reads, Walk};
 
 /// The longest piece the fake walker accepts.
 const LONGEST: u32 = 80;
@@ -37,7 +39,10 @@ pub(crate) struct Fake {
     heard: RefCell<Vec<Observation>>,
     issued: Cell<reads::Number>,
     refusal: RefCell<Option<findings::Refusal>>,
-    git: RefCell<Option<Result<String, history::Refusal>>>,
+    git: RefCell<VecDeque<Result<String, history::Refusal>>>,
+    /// The arguments of the last git command.
+    asked: RefCell<Vec<String>>,
+    comparison: RefCell<Comparison>,
     forge: RefCell<Option<Result<Pull, pulls::Refusal>>>,
     opened: RefCell<Option<Pull>>,
 }
@@ -193,11 +198,11 @@ impl Fake {
 
     /// With these lines on screen for reference, titled "the caller".
     pub(crate) fn referred(self, path: &str, first: u32, last: u32) -> Self {
-        ready(self.refer(Reference {
+        let reference = Reference {
             span: span(path, first, last),
             title: "the caller".into(),
-        }))
-        .unwrap();
+        };
+        ready(self.refer(reference, Whereabouts::Workspace)).unwrap();
         self
     }
 
@@ -212,10 +217,14 @@ impl Fake {
         self
     }
 
-    /// The next git command answers so.
+    /// The next git command not yet given an answer answers so.
     pub(crate) fn answering(self, answer: Result<String, history::Refusal>) -> Self {
-        self.git.replace(Some(answer));
+        self.git.borrow_mut().push_back(answer);
         self
+    }
+
+    pub(crate) fn asked(&self) -> Vec<String> {
+        self.asked.borrow().clone()
     }
 
     /// The next pull request opened answers so.
@@ -451,13 +460,21 @@ impl Walk for Fake {
         Ok(())
     }
 
-    async fn refer(&self, reference: Reference) -> Result<(), walker::Refusal> {
+    async fn refer(
+        &self,
+        reference: Reference,
+        whereabouts: Whereabouts,
+    ) -> Result<(), walker::Refusal> {
         let mut walk = self.walk.borrow_mut();
         if walk.stage == Stage::Planning {
             return Err(walker::Refusal::WrongStage(Stage::Planning));
         }
         let span = &reference.span;
-        let Some(lines) = lines(&span.path) else {
+        let lines = match whereabouts {
+            Whereabouts::Workspace => lines(&span.path),
+            Whereabouts::Deleted(lines) => Some(lines),
+        };
+        let Some(lines) = lines else {
             return Err(walker::Refusal::UnreadableReference(Obstacle {
                 path: span.path.clone(),
                 failure: Failure::Missing,
@@ -777,10 +794,18 @@ pub(crate) fn pull() -> Pull {
     }
 }
 
+impl Compared for Fake {
+    fn comparison<T>(&self, with: impl FnOnce(&mut Comparison) -> T) -> T {
+        with(&mut self.comparison.borrow_mut())
+    }
+}
+
 impl History for Fake {
     async fn git(&self, args: Vec<String>) -> Result<String, history::Refusal> {
+        self.asked.replace(args.clone());
         self.git
-            .take()
+            .borrow_mut()
+            .pop_front()
             .unwrap_or_else(|| Ok(format!("git {}\n", args.join(" "))))
     }
 }

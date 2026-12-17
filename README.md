@@ -62,7 +62,7 @@ quack check [<session id>] [--accept-divergence]
 ```
 
 - `quack` starts a new session over the directory, the current one by default. The setting flags are
-  `--model`, `--follow`, `--theme` and `--highlight` (see [Settings](#settings)); `--model` is passed to
+  `--model`, `--follow`, `--theme`, `--highlight`, `--zoom` and `--changes` (see [Settings](#settings)); `--model` is passed to
   the agent (`haiku`, `sonnet`, ...).
 - A review is one of two kinds. A code review is of your own code, and its batch is your action items. A PR
   review is of someone else's change, and its batch is feedback for its author: the agent gives each finding a
@@ -97,18 +97,20 @@ quack check [<session id>] [--accept-divergence]
 
 ### Settings
 
-Five settings stand from session to session: `model`, `follow`, `theme`, `highlight` and `zoom`.
-Each is taken from the first of these that gives it, most specific first:
+Six settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom` and
+`changes`. Each is taken from the first of these that gives it, most specific first:
 
-1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`;
+1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
+   `--changes`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
-   whenever a flag gives them (the theme, the highlight and the zoom belong to your terminal and
-   your editor, not to the session, so they are not remembered);
+   whenever a flag gives them (the other four belong to your terminal and your editor, not to the
+   session, so they are not remembered);
 3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-   `QUACK_ZOOM` (one set to nothing counts as unset);
+   `QUACK_ZOOM`, `QUACK_CHANGES` (one set to nothing counts as unset);
 4. the config file, `$XDG_CONFIG_HOME/quack/config.toml` (by default `~/.config/quack/config.toml`);
 5. quack's default: the agent's own model, Emacs when its server answers, the theme `COLORFGBG`
-   suggests, a highlight derived from your Emacs theme, and a zoom on the feedback and the batch.
+   suggests, a highlight derived from your Emacs theme, a zoom on the feedback and the batch,
+   and marks on what a change altered.
 
 Every place spells a value the same way. `quack config` opens the file in `$VISUAL` or `$EDITOR`,
 making it first when it is missing, with every setting commented out under a line saying what it
@@ -132,9 +134,12 @@ does and the values it takes, and prints its path when the editor exits:
 
 # The panes that fill the screen for as long as they have focus: pane ids separated by commas, as the review's code, plan, synopsis, feedback and batch, or none.
 # zoom = "feedback, batch"
+
+# Whether a review of a change marks the lines it changed, in Emacs and the code pane, and shows the lines it removed: on or off.
+# changes = "off"
 ```
 
-The file is the flat subset of TOML those five need: one `key = "value"` per line (double quotes
+The file is the flat subset of TOML those six need: one `key = "value"` per line (double quotes
 with TOML's escapes, or single quotes taken as they are), `#` comments and blank lines. A mistake
 in it stops quack at start with one sentence naming the file, the line and what is wrong, an
 unknown key included; a missing file is no mistake. A variable holding a value quack cannot use
@@ -155,6 +160,30 @@ it, and the opening notice names the files in force. They live in two places, bo
 the project's own files are untouched. A session only reads notes; a file that cannot be read, or one over
 16 KiB, stops the session from starting with a message naming it.
 
+### What a change did
+
+When the review is of a change (a pull request, a branch, a commit, or what you have not committed),
+the code shows what the change did underneath what the agent points at. Nobody marks it by hand:
+the skill reads the diff itself, from where the change left its base to the files as they are now.
+
+| beside the line numbers | the change |
+|---|---|
+| `┃` green | added the line |
+| `┇` amber | modified the line |
+| `-` red | removed the line, shown where it stood, with no number |
+| `▔` red (`▁` at the end of the file) | removed lines here that are not shown |
+
+The agent's piece keeps its own shade, and changed lines outside it get a faint one of theirs. Inside the
+piece the removed lines show by themselves, the first ten of each place; `C-x C-d` shows every line
+the change removed from the file, and again hides them. A new file is marked throughout, and a
+deleted file is shown from git as it was, in the code pane even while your editor follows.
+`changes = "off"` turns the marks off (see [Settings](#settings)).
+
+- The marks describe the files on disk, so the change has to be checked out. quack sees to that for a
+  pull request; for a branch or an older commit, check it out first. Changes made after that commit are marked
+  too.
+- A renamed file shows as new, and of a single file's diff only the first 64 KiB is marked.
+
 ### Reading the code in your editor
 
 Each time the review shows a piece of code, quack sends it to your running editor, which opens the file,
@@ -164,7 +193,10 @@ code pane is not drawn. The status line keeps the piece's file and lines on its 
 Emacs needs only its server. Put `(server-start)` in your init file, or type `M-x server-start` once; quack
 asks it at start and the opening notice says whether Emacs follows. quack visits the file in the selected
 window without raising or focusing the frame, puts the piece's first line near the top third, and marks the
-piece with one overlay in the face `quack-piece`. It never edits, saves or reverts a buffer: a buffer with
+piece with one overlay in the face `quack-piece`. In a review of a change it marks
+[what the change did](#what-a-change-did) under the piece, with stripes in the left fringe (the margin, in a
+terminal frame) and the faces `quack-added`, `quack-modified` and `quack-removed`, which inherit your
+theme's diff colours; removed lines are only displayed, never put in the buffer. It never edits, saves or reverts a buffer: a buffer with
 unsaved changes keeps them.
 
 The highlight is calm by default: quack takes your frame's default background and moves it 15% of
@@ -209,7 +241,7 @@ quack --follow 'code --goto {file}:{first}'     # Visual Studio Code: -g file:li
 quack --follow 'subl {file}:{first}'            # Sublime Text: a :line or :line:column suffix
 ```
 
-A template has no highlight to clear and no selection to give: `C-x a` says so.
+A template has no highlight to clear, no marks on a change, and no selection to give: `C-x a` says so.
 
 When the editor stops answering, quack says so once, shows the code pane, and sends the next piece to the
 editor again; once it answers, the pane is hidden again. With following off, or no editor found, the code
@@ -253,7 +285,7 @@ All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table
 |---|---|
 | input line | `RET` send · `M-RET` `C-j` newline · `C-b` `C-f` `←` `→` a character · `M-b` `M-f` `M-←` `M-→` `C-←` `C-→` a word · `C-a` `Home` start of the row, again for the start of the line · `C-e` `End` end of the row, again for the end of the line · `M-<` `M->` start and end of the text · `↑` `↓` `C-p` `C-n` a row, past the first or last row the history · `M-p` `M-n` history · `DEL` `C-h` erase back · `C-d` `Del` erase forward · `M-DEL` `C-w` the word back · `M-d` `M-Del` the word forward · `C-k` to the end of the line · `C-u` to its start · `C-g` detaches attached lines · `PgDn` `PgUp` `C-v` `M-v` page the code · `M-{` (or `M-↑`) scrolls the conversation to the start of the latest turn, focus staying here |
 | `/` command line | `Tab` completes, `RET` runs |
-| code pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` `PgDn` `PgUp` a page · `M-<` `M->` `Home` `End` top and bottom · `C-b` `C-f` `←` `→` sideways · `C-l` back to the piece · `C-SPC` or `C-x SPC` mark · `RET` ask · `C-x C-f` editor |
+| code pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` `PgDn` `PgUp` a page · `M-<` `M->` `Home` `End` top and bottom · `C-b` `C-f` `←` `→` sideways · `C-l` back to the piece · `C-SPC` or `C-x SPC` mark · `RET` ask · `C-x C-f` editor · `C-x C-d` show or hide the lines a change removed |
 | marking | `RET`, `C-SPC`, `M-w` or `C-x SPC` attach · `C-g` `Esc` drop |
 | items pane | `C-n` `C-p` `↓` `↑` select · `M-<` `M->` first and last · `C-v` `M-v` `PgDn` `PgUp` page through a long detail · `RET` verbs |
 | verbs open | `C-f` `C-b` `→` `←` choose · `RET` apply · `C-g` `Esc` close |

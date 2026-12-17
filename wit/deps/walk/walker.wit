@@ -90,6 +90,13 @@ interface walker {
     title: string,
   }
 
+  /// Where the file of a reference is.
+  variant whereabouts {
+    workspace,
+    /// The change under review deleted it; carries how many lines it had.
+    deleted(u32),
+  }
+
   /// What the code pane shows.
   variant screen {
     /// The walk's piece, when there is one.
@@ -176,7 +183,7 @@ interface walker {
   show: func(piece: piece) -> result<_, refusal>;
   /// Puts a reference in front of the owner, replacing an earlier one; it changes nothing in the
   /// walk. While walking or finished.
-  refer: async func(reference: reference) -> result<_, refusal>;
+  refer: async func(reference: reference, whereabouts: whereabouts) -> result<_, refusal>;
   /// Covers lines of the current section without showing them, with what they hold.
   skip: func(span: span, hint: option<string>) -> result<_, refusal>;
   /// Closes the current section as walked and makes the next pending one current.

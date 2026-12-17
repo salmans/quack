@@ -5,6 +5,7 @@ use crate::bindings::quack::walk::walker::{self, Stage};
 use crate::bindings::quack::workspace::files::Failure;
 use crate::bindings::quack::workspace::forge;
 use crate::bindings::quack::workspace::history;
+use crate::change::Baseless;
 use crate::command::{self, Spec};
 use crate::kind;
 use crate::text::{Asked, Closing, Known, Ordinal, Reference};
@@ -56,6 +57,8 @@ pub(crate) enum Refusal {
     Unplaced(Unplaced),
     /// The kind of review was asked to change after the walk started; carries the kind it is.
     KindFixed(kind::Kind),
+    /// The plan's change is compared with something it cannot be.
+    Base(Baseless),
     /// A finding of a PR review without the comment its author is to read.
     NoComment,
 }
@@ -109,6 +112,12 @@ impl From<history::Refusal> for Refusal {
     }
 }
 
+impl From<Baseless> for Refusal {
+    fn from(baseless: Baseless) -> Self {
+        Self::Base(baseless)
+    }
+}
+
 impl From<pulls::Refusal> for Refusal {
     fn from(refusal: pulls::Refusal) -> Self {
         Self::Pull(refusal)
@@ -123,6 +132,7 @@ impl Refusal {
             Self::Feedback(refusal) => feedback(refusal, reader),
             Self::History(refusal) => git(refusal),
             Self::Pull(refusal) => pull(refusal),
+            Self::Base(baseless) => base(baseless),
             Self::UnknownTool { name, known } => format!(
                 "There is no review tool named \"{name}\". The review tools are {}.",
                 known.join(", ")
@@ -407,6 +417,22 @@ fn git(refusal: history::Refusal) -> String {
         R::TooSlow(seconds) => format!(
             "The git command ran longer than {seconds} seconds and was stopped. Narrow it: name \
              a path, give a smaller range, or limit the count with -n."
+        ),
+    }
+}
+
+fn base(baseless: Baseless) -> String {
+    match baseless {
+        Baseless::NotOne(name) => format!(
+            "compared_with takes one branch, tag or commit, the one the change started from, and \
+             \"{name}\" is not one. For main...HEAD give main, for a single commit that is \
+             checked out give HEAD~1, and for uncommitted work give HEAD; then propose the plan \
+             again."
+        ),
+        Baseless::Unrelated(name) => format!(
+            "{name} and what is checked out share no history, so the change cannot be compared \
+             with it. Give the branch, tag or commit the change started from, or leave \
+             compared_with out, and propose the plan again."
         ),
     }
 }

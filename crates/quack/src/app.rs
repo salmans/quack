@@ -15,7 +15,6 @@ use crate::core::{self, Canvas, Core, End, Input, Opening, Parting};
 use crate::editor::Editor;
 use crate::failure::Failure;
 use crate::follow;
-use crate::highlight::Depth;
 use crate::invocation::{Invocation, Target, USAGE};
 use crate::notes::{Places, Prepared, Scope};
 use crate::settings::{Levels, Values};
@@ -23,7 +22,7 @@ use crate::shell::{self, Interrupt};
 use crate::store::{self, Store};
 use crate::talk::Talk;
 use crate::terms::Terms;
-use tui::{Colour, Look, Theme};
+use tui::{Colour, Depth, Look, Theme};
 
 /// Carries out the command line and says what to tell the owner at the end.
 pub(crate) async fn run(args: impl IntoIterator<Item = String>) -> Result<Parting, Failure> {
@@ -143,10 +142,12 @@ async fn start(
         let _reported = reports.send(Input::Follow(report));
     });
     let size = crossterm::terminal::size().map_err(Failure::Terminal)?;
+    let depth = Depth::detect();
     let look = Look {
         theme: settings.theme.value,
         colour: Colour::detect(),
-        tint: settings.highlight.value.tint(Depth::detect()),
+        depth,
+        tint: settings.highlight.value.tint(depth),
     };
     let place = Place::locate()?;
     let mut core = Core::new(
@@ -159,6 +160,7 @@ async fn start(
             size,
             look,
             zooms: settings.zoom.value,
+            changes: settings.changes.value,
         },
     );
     let ended = shell::run(&mut core, &mut inputs, opening, &notes, found).await;

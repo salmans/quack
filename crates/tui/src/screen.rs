@@ -11,6 +11,7 @@ use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
 use crate::keymap::{self, Context, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::select::Selection;
+use crate::sheet::{self, Old};
 use crate::source::Source;
 use crate::style::{Look, SPINNER};
 
@@ -32,6 +33,8 @@ pub struct Screen {
     /// The panes that are zoomed on while they have focus.
     pub(crate) zooming: Vec<PaneId>,
     pub(crate) look: Look,
+    /// Which of the lines a change removed the code pane shows.
+    pub(crate) old: Old,
     /// The model the agent runs, once it has said.
     pub(crate) model: Option<String>,
     /// The spinner's frame, which [`Screen::tick`] advances while the agent works.
@@ -69,6 +72,7 @@ impl Screen {
             zoom: Zoom::Off,
             zooming: Vec::new(),
             look: Look::default(),
+            old: Old::default(),
             model: None,
             spin: 0,
             selection: None,
@@ -78,6 +82,11 @@ impl Screen {
     /// How the screen is coloured. Files loaded after it are highlighted in its theme.
     pub fn look(&mut self, look: Look) {
         self.look = look;
+    }
+
+    /// Which of the lines a change removed are shown, as the owner last chose.
+    pub fn old(&self) -> Old {
+        self.old
     }
 
     /// The panes, by id, that are zoomed on for as long as they have focus.
@@ -348,12 +357,25 @@ impl Screen {
         if self.reading != Reading::Pane {
             contexts.push(Context::Following);
         }
+        if self.changed() {
+            contexts.push(Context::Changed);
+        }
         if self.conversation.folded() {
             contexts.push(Context::Folded);
         }
         contexts.push(Context::Arrange);
         contexts.push(Context::Global);
         contexts
+    }
+
+    /// Whether the code shown is from a file the change removed lines of.
+    fn changed(&self) -> bool {
+        self.panes.iter().any(|pane| match &pane.board {
+            Board::Code(code) => sheet::hunks(&code.excerpt.delta)
+                .iter()
+                .any(|hunk| !hunk.removed.is_empty()),
+            Board::Items(_) | Board::Prose(_) => false,
+        })
     }
 
     /// Where a stop is drawn at the current size, without its frame.

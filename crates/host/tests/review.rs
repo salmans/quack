@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use host::{
-    Action, Body, Divergence, Document, Effect, Pick, Remark, Runtime, Session, Span, Tone, View,
-    Workspace,
+    Action, Body, Delta, Divergence, Document, Effect, Excerpt, Hunk, Pick, Remark, Runtime,
+    Session, Span, Tone, View, Workspace,
 };
 use tempfile::TempDir;
 
@@ -271,10 +271,13 @@ async fn a_whole_short_session() -> Outcome {
     );
     assert_eq!(
         view.panes[0].body,
-        Body::Code(Span {
-            path: "lib.rs".into(),
-            first: 1,
-            last: 8
+        Body::Code(Excerpt {
+            span: Span {
+                path: "lib.rs".into(),
+                first: 1,
+                last: 8
+            },
+            delta: Delta::Unchanged,
         })
     );
 
@@ -682,10 +685,13 @@ async fn a_reference_shows_a_walked_file_without_walking_it() -> Outcome {
     assert_eq!(view.panes[0].title, "Reference: the conversion to f64");
     assert_eq!(
         view.panes[0].body,
-        Body::Code(Span {
-            path: "lib.rs".into(),
-            first: 10,
-            last: 14
+        Body::Code(Excerpt {
+            span: Span {
+                path: "lib.rs".into(),
+                first: 10,
+                last: 14
+            },
+            delta: Delta::Unchanged,
         })
     );
     assert_eq!(items(&view, "plan"), plan);
@@ -716,10 +722,13 @@ async fn a_reference_shows_a_walked_file_without_walking_it() -> Outcome {
     assert_eq!(view.panes[0].title, "the next rows");
     assert_eq!(
         view.panes[0].body,
-        Body::Code(Span {
-            path: "table.rs".into(),
-            first: 11,
-            last: 20
+        Body::Code(Excerpt {
+            span: Span {
+                path: "table.rs".into(),
+                first: 11,
+                last: 20
+            },
+            delta: Delta::Unchanged,
         })
     );
     assert_eq!(
@@ -1244,6 +1253,80 @@ async fn a_resume_does_not_read_the_changed_repository() -> Outcome {
         Err(NOT_A_REPOSITORY.into())
     );
 
+    fs::remove_dir_all(&root)?;
+    let mut skill = skill.reopen().await?;
+    assert_eq!(skill.render().await?, before);
+    Ok(())
+}
+
+/// The code pane's file and what changed in it.
+fn delta(view: &View) -> (&str, &Delta) {
+    match &view.panes[0].body {
+        Body::Code(excerpt) => (&excerpt.span.path, &excerpt.delta),
+        other => panic!("no code is shown but {other:?}"),
+    }
+}
+
+// A branch's change is marked against where it left main, not against what main became; work not
+// committed and a file not tracked count, a deleted file is shown as it was, and a resumed
+// session marks the same without the repository.
+#[tokio::test]
+async fn a_change_is_marked_from_where_it_left_its_base_and_replays_without_the_repository()
+-> Outcome {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("repository");
+    fs::create_dir(&root)?;
+    setup(&root, &["init", "-q", "-b", "main"])?;
+    fs::write(root.join("a.rs"), "one\ntwo\nthree\nfour\n")?;
+    fs::write(root.join("old.rs"), "x\n-y\n")?;
+    setup(&root, &["add", "."])?;
+    setup(&root, &["commit", "-q", "-m", "first"])?;
+    setup(&root, &["checkout", "-q", "-b", "topic"])?;
+    fs::write(root.join("a.rs"), "one\n2\n2.5\nthree\nfour\n")?;
+    fs::write(root.join("made.rs"), "new\n")?;
+    setup(&root, &["rm", "-q", "old.rs"])?;
+    setup(&root, &["add", "."])?;
+    setup(&root, &["commit", "-q", "-m", "second"])?;
+    setup(&root, &["checkout", "-q", "main"])?;
+    fs::write(root.join("a.rs"), "main moved on\none\ntwo\nthree\nfour\n")?;
+    setup(&root, &["commit", "-q", "-a", "-m", "third"])?;
+    setup(&root, &["checkout", "-q", "topic"])?;
+    fs::write(root.join("a.rs"), "one\n2\n2.5\nthree\n")?;
+    fs::write(root.join("untracked.rs"), "newer\n")?;
+
+    let mut skill = Review::over(&root).await?;
+    let plan = r#"{"synopsis": "It.", "compared_with": "main", "parts": [{"title": "all",
+                   "about": "It.", "sections": [{"path": "a.rs", "decisions": 1}]}]}"#;
+    let planned = skill.call("propose_plan", plan).await??;
+    assert!(
+        planned.contains(
+            "\nThe lines changed since main are marked for the owner, with the lines they replaced."
+        ),
+        "{planned}"
+    );
+    skill.act(command("begin")).await??;
+    skill
+        .call("show", &piece("a.rs", 1, 4, "the numbers"))
+        .await??;
+    let hunk = |first, added, removed: &str| Hunk {
+        first,
+        added,
+        removed: vec![removed.into()],
+    };
+    let edited = Delta::Edited(vec![hunk(2, 2, "two"), hunk(5, 0, "four")]);
+    assert_eq!(delta(&skill.render().await?), ("a.rs", &edited));
+    for (path, expected) in [
+        ("made.rs", Delta::Created),
+        ("untracked.rs", Delta::Created),
+        ("old.rs", Delta::Deleted(vec!["x".into(), "-y".into()])),
+    ] {
+        skill.call("refer", &piece(path, 1, 1, "another")).await??;
+        assert_eq!(delta(&skill.render().await?), (path, &expected));
+    }
+    let missing = skill.call("refer", &piece("no.rs", 1, 1, "none")).await?;
+    assert!(missing.is_err(), "{missing:?}");
+
+    let before = skill.render().await?;
     fs::remove_dir_all(&root)?;
     let mut skill = skill.reopen().await?;
     assert_eq!(skill.render().await?, before);

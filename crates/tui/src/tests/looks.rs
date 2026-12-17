@@ -118,7 +118,7 @@ fn scenes(width: u16, height: u16) -> Vec<(&'static str, Screen)> {
     ]
 }
 
-fn drawn(screen: &Screen) -> Buffer {
+pub(super) fn drawn(screen: &Screen) -> Buffer {
     let (width, height) = (screen.area.width, screen.area.height);
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| draw(frame, screen)).unwrap();

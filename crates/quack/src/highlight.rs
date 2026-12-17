@@ -1,4 +1,4 @@
-use tui::Tint;
+use tui::{Depth, Tint};
 
 /// How the piece is highlighted in the owner's editor and, where it can be, in the code pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,15 +21,6 @@ pub(crate) enum Colour {
 /// The name of an Emacs face: letters, digits and `-_/+.:`. Only [`Highlight::parse`] makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Face(String);
-
-/// How many colours the terminal shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Depth {
-    /// Any colour given as red, green and blue.
-    True,
-    /// The 256 indexed colours.
-    Indexed,
-}
 
 const FACE: &str = "face:";
 
@@ -96,16 +87,6 @@ impl Colour {
 impl Face {
     pub(crate) fn name(&self) -> &str {
         &self.0
-    }
-}
-
-impl Depth {
-    /// Every colour where `COLORTERM` says `truecolor` or `24bit`, else the 256.
-    pub(crate) fn detect() -> Self {
-        match std::env::var("COLORTERM").as_deref() {
-            Ok("truecolor" | "24bit") => Self::True,
-            _ => Self::Indexed,
-        }
     }
 }
 

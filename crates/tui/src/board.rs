@@ -1,6 +1,7 @@
-use host::{Body, Item, Pane, Span, Tone};
+use host::{Body, Excerpt, Item, Pane, Span, Tone};
 
 use crate::layout;
+use crate::sheet::{Old, Sheet};
 use crate::wrap::wrap_styled;
 use crate::{cue, markup, message};
 use ratatui::text::{Line, Span as Run};
@@ -34,11 +35,12 @@ pub(crate) enum Board {
     Prose(Prose),
 }
 
-/// A file shown whole, with the view's span marked. Rows are 0-based file lines.
+/// A file shown whole, with the view's span and what changed in the file marked.
 pub(crate) struct Code {
-    pub(crate) span: Span,
+    pub(crate) excerpt: Excerpt,
     top: Top,
     pub(crate) left: usize,
+    /// The 0-based line the cursor is on.
     pub(crate) cursor: usize,
 }
 
@@ -46,6 +48,7 @@ pub(crate) struct Code {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Top {
     Span,
+    /// The row of its sheet that is drawn first.
     Row(usize),
 }
 
@@ -78,8 +81,10 @@ impl Shown {
             None => (None, pane.body.clone()),
         };
         let board = match (pane.body, board) {
-            (Body::Code(span), Some(Board::Code(code))) if code.span == span => Board::Code(code),
-            (Body::Code(span), _) => Board::Code(Code::new(span)),
+            (Body::Code(excerpt), Some(Board::Code(code))) if code.excerpt == excerpt => {
+                Board::Code(code)
+            }
+            (Body::Code(excerpt), _) => Board::Code(Code::new(excerpt)),
             (Body::Items(items), Some(Board::Items(old))) => Board::Items(old.carry(items)),
             (Body::Items(items), _) => Board::Items(Items::new(items)),
             (Body::Prose(text), Some(Board::Prose(old))) => {
@@ -98,7 +103,7 @@ impl Shown {
     /// The pane as the skill last sent it.
     fn body(&self) -> Body {
         match &self.board {
-            Board::Code(code) => Body::Code(code.span.clone()),
+            Board::Code(code) => Body::Code(code.excerpt.clone()),
             Board::Items(items) => Body::Items(items.items.clone()),
             Board::Prose(prose) => Body::Prose(prose.text.clone()),
         }
@@ -118,7 +123,7 @@ impl Shown {
                     count => News::Items(count),
                 }
             }
-            (Board::Code(code), Body::Code(span)) if code.span == *span => News::Nothing,
+            (Board::Code(code), Body::Code(seen)) if code.excerpt == *seen => News::Nothing,
             (Board::Prose(prose), Body::Prose(text)) if prose.text == *text => News::Nothing,
             _ => News::Changed,
         }
@@ -126,57 +131,87 @@ impl Shown {
 }
 
 impl Code {
-    fn new(span: Span) -> Self {
-        let cursor = row(span.first);
+    fn new(excerpt: Excerpt) -> Self {
+        let cursor = row(excerpt.span.first);
         Self {
-            span,
+            excerpt,
             top: Top::Span,
             left: 0,
             cursor,
         }
     }
 
+    /// The rows of the pane over a file of `lines` lines.
+    pub(crate) fn sheet(&self, old: Old, lines: usize) -> Sheet {
+        Sheet::new(&self.excerpt, old, lines)
+    }
+
     /// Scrolls back to the span and puts the cursor on its first line.
     pub(crate) fn recenter(&mut self) {
         self.top = Top::Span;
-        self.cursor = row(self.span.first);
+        self.cursor = row(self.excerpt.span.first);
     }
 
-    /// The first row shown in a pane `height` rows tall over a file of `lines` lines.
-    /// A span sits a third of the way down, or at the top when it is taller than the pane.
-    pub(crate) fn window(&self, lines: usize, height: usize) -> usize {
+    /// The first row shown in a pane `height` rows tall.
+    /// A span, with the removed lines before it, sits a third of the way down, or at the top when
+    /// it is taller than the pane; removed lines never push it below the middle.
+    pub(crate) fn window(&self, sheet: &Sheet, height: usize) -> usize {
         let top = match self.top {
             Top::Span => {
-                let first = row(self.span.first);
-                let length = row(self.span.last).saturating_sub(first) + 1;
-                first.saturating_sub(height.saturating_sub(length) / 3)
+                let first = sheet.at(row(self.excerpt.span.first));
+                let lead = sheet.lead(first).max(first.saturating_sub(height / 2));
+                let last = sheet.at(row(self.excerpt.span.last));
+                let length = last.saturating_sub(lead) + 1;
+                lead.saturating_sub(height.saturating_sub(length) / 3)
             }
             Top::Row(top) => top,
         };
-        top.min(lines.saturating_sub(height))
+        top.min(sheet.len().saturating_sub(height))
     }
 
-    /// Moves the cursor, scrolling only as far as needed to keep it shown.
-    pub(crate) fn step(&mut self, delta: isize, lines: usize, height: usize) {
-        let top = self.window(lines, height);
+    /// Moves the cursor by `delta` lines, scrolling only as far as needed to keep it shown with
+    /// the removed lines beside it, as far as they fit.
+    pub(crate) fn step(&mut self, delta: isize, lines: usize, sheet: &Sheet, height: usize) {
+        let top = self.window(sheet, height);
         self.cursor = self
             .cursor
             .saturating_add_signed(delta)
             .min(lines.saturating_sub(1));
-        self.top = Top::Row(if self.cursor < top {
-            self.cursor
-        } else if self.cursor >= top + height {
-            self.cursor + 1 - height
+        let at = sheet.at(self.cursor);
+        let lead = sheet.lead(at).max((at + 1).saturating_sub(height));
+        let tail = sheet.tail(at).min(at + height.saturating_sub(1));
+        self.top = Top::Row(if lead < top {
+            lead
+        } else if tail >= top + height {
+            tail + 1 - height
         } else {
             top
         });
     }
 
-    /// Scrolls by `delta` rows and moves the cursor with the text.
-    pub(crate) fn page(&mut self, delta: isize, lines: usize, height: usize) {
-        let top = self.window(lines, height).saturating_add_signed(delta);
-        self.top = Top::Row(top.min(lines.saturating_sub(height)));
-        self.step(delta, lines, height);
+    /// Scrolls by `delta` rows and moves the cursor with the text, to a line that is shown.
+    pub(crate) fn page(&mut self, delta: isize, sheet: &Sheet, height: usize) {
+        let last = sheet.len().saturating_sub(height);
+        let top = self.window(sheet, height).saturating_add_signed(delta);
+        let top = top.min(last);
+        self.top = Top::Row(top);
+        let at = sheet.at(self.cursor).saturating_add_signed(delta);
+        if let Some(line) = sheet.nearest(at, top, height) {
+            self.cursor = line;
+        }
+    }
+
+    /// Keeps the first line shown where it is while the rows change from `before` to `after`.
+    pub(crate) fn refit(&mut self, before: &Sheet, after: &Sheet, height: usize) {
+        if let Top::Row(top) = self.top
+            && let Some((line, _)) = before.lines(top, before.len())
+        {
+            let at = after.at(line - 1);
+            self.top = Top::Row(after.lead(at));
+            if let Some(line) = after.nearest(after.at(self.cursor), after.lead(at), height) {
+                self.cursor = line;
+            }
+        }
     }
 
     pub(crate) fn shift(&mut self, delta: isize) {
@@ -186,7 +221,7 @@ impl Code {
     /// The lines from `mark` to the cursor, in the span's file.
     pub(crate) fn range(&self, mark: usize) -> Span {
         Span {
-            path: self.span.path.clone(),
+            path: self.excerpt.span.path.clone(),
             first: line(self.cursor.min(mark)),
             last: line(self.cursor.max(mark)),
         }

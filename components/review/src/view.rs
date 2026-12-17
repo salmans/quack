@@ -69,6 +69,14 @@ impl Spot {
         }
     }
 
+    /// The lines the code pane shows: the reference's, else the piece's.
+    pub(crate) fn on_screen(&self) -> Option<&Span> {
+        match self.reference() {
+            Some(reference) => Some(&reference.span),
+            None => self.position.piece.as_ref().map(|piece| &piece.span),
+        }
+    }
+
     pub(crate) fn parts(&self) -> &[Part] {
         self.plan.as_ref().map_or(&[], |plan| plan.parts.as_slice())
     }
@@ -252,19 +260,15 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
             panes: vec![waiting],
         };
     };
-    let code = match (spot.reference(), &spot.position.piece) {
-        (Some(reference), _) => Some(Pane {
-            id: "code".into(),
-            title: format!("Reference: {}", reference.title),
-            body: Body::Code(reference.span.clone()),
-        }),
-        (None, Some(piece)) => Some(Pane {
-            id: "code".into(),
-            title: piece.title.clone(),
-            body: Body::Code(piece.span.clone()),
-        }),
-        (None, None) => None,
-    };
+    let code = spot.on_screen().map(|span| Pane {
+        id: "code".into(),
+        title: match (spot.reference(), &spot.position.piece) {
+            (Some(reference), _) => format!("Reference: {}", reference.title),
+            (None, Some(piece)) => piece.title.clone(),
+            (None, None) => String::new(),
+        },
+        body: Body::Code(inner.comparison(|comparison| comparison.excerpt(span))),
+    });
     let synopsis = Pane {
         id: "synopsis".into(),
         title: "Synopsis".into(),
@@ -997,6 +1001,7 @@ pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bindings::exports::quack::skill::session::{Delta, Excerpt};
     use crate::bindings::quack::batch::findings::Check;
     use crate::bindings::quack::feedback::reads::Kind;
     use crate::fake::{Fake, SYNOPSIS, ready, sketch, span};
@@ -1004,6 +1009,13 @@ mod tests {
 
     fn status_of(fake: &Fake) -> String {
         render(fake, Choice::Unsaid).status
+    }
+
+    fn unchanged(path: &str, first: u32, last: u32) -> Excerpt {
+        Excerpt {
+            span: span(path, first, last),
+            delta: Delta::Unchanged,
+        }
     }
 
     fn ids(view: &View) -> Vec<&str> {
@@ -1218,7 +1230,7 @@ mod tests {
             ["code", "plan", "synopsis", "feedback", "batch"]
         );
         assert_eq!(view.panes[0].title, "the fold");
-        assert_eq!(view.panes[0].body, Body::Code(span("a.rs", 4, 9)));
+        assert_eq!(view.panes[0].body, Body::Code(unchanged("a.rs", 4, 9)));
         assert_eq!(view.panes[4].title, "Batch");
     }
 
@@ -1233,7 +1245,7 @@ mod tests {
             ["code", "plan", "synopsis", "feedback", "batch"]
         );
         assert_eq!(view.panes[0].title, "Reference: the caller");
-        assert_eq!(view.panes[0].body, Body::Code(span("c.rs", 2, 6)));
+        assert_eq!(view.panes[0].body, Body::Code(unchanged("c.rs", 2, 6)));
     }
 
     #[test]
@@ -1243,7 +1255,7 @@ mod tests {
             ids(&view),
             ["code", "plan", "synopsis", "feedback", "batch"]
         );
-        assert_eq!(view.panes[0].body, Body::Code(span("b.rs", 1, 3)));
+        assert_eq!(view.panes[0].body, Body::Code(unchanged("b.rs", 1, 3)));
     }
 
     #[test]
@@ -1253,7 +1265,7 @@ mod tests {
             Choice::Unsaid,
         );
         assert_eq!(view.panes[0].title, "the fold");
-        assert_eq!(view.panes[0].body, Body::Code(span("a.rs", 4, 9)));
+        assert_eq!(view.panes[0].body, Body::Code(unchanged("a.rs", 4, 9)));
     }
 
     #[test]

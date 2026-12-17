@@ -7,10 +7,11 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use host::Span;
+use host::{Delta, Hunk, Span};
 use tempfile::TempDir;
+use tui::Old;
 
-use super::{Emacs, Follower, Order, Paint, Piece, Report, Selected, Server, Trouble};
+use super::{Emacs, Follower, Marks, Order, Paint, Piece, Report, Selected, Server, Trouble};
 use crate::follow::emacs::lisp;
 use crate::highlight::Highlight;
 
@@ -226,6 +227,14 @@ impl Drop for Daemon {
     }
 }
 
+/// No change to mark.
+fn plain() -> Marks {
+    Marks {
+        delta: Delta::Unchanged,
+        old: Old::Brief,
+    }
+}
+
 async fn carry(daemon: &Daemon, order: Order) -> Report {
     daemon.follower().carry(&order).await.unwrap()
 }
@@ -244,7 +253,7 @@ async fn a_piece_is_shown_in_the_selected_window_under_one_overlay() {
     assert!(done(
         &carry(
             &daemon,
-            Order::Show(daemon.piece("a.rs", 40, 45, "the piece"))
+            Order::Show(daemon.piece("a.rs", 40, 45, "the piece"), plain())
         )
         .await
     ));
@@ -260,7 +269,7 @@ async fn a_piece_is_shown_in_the_selected_window_under_one_overlay() {
     assert!(done(
         &carry(
             &daemon,
-            Order::Show(daemon.piece("a.rs", 40, 45, "the piece"))
+            Order::Show(daemon.piece("a.rs", 40, 45, "the piece"), plain())
         )
         .await
     ));
@@ -279,10 +288,18 @@ async fn a_piece_in_another_file_moves_the_overlay_and_clearing_removes_it() {
         std::fs::read(&second).unwrap(),
     );
     assert!(done(
-        &carry(&daemon, Order::Show(daemon.piece("a.rs", 3, 4, "one"))).await
+        &carry(
+            &daemon,
+            Order::Show(daemon.piece("a.rs", 3, 4, "one"), plain())
+        )
+        .await
     ));
     assert!(done(
-        &carry(&daemon, Order::Show(daemon.piece("b.rs", 1, 9, "two"))).await
+        &carry(
+            &daemon,
+            Order::Show(daemon.piece("b.rs", 1, 9, "two"), plain())
+        )
+        .await
     ));
     assert_eq!(daemon.overlays(), "\"b.rs 1 9 \\\"two\\\"\"");
     assert_eq!(daemon.window(), format!("{} 1 1", second.display()));
@@ -316,7 +333,11 @@ async fn a_modified_buffer_is_not_reverted_and_still_goes_to_the_lines() {
     assert_eq!(daemon.eval(&form), "t");
     std::fs::write(&file, "changed on disk\n").unwrap();
     assert!(done(
-        &carry(&daemon, Order::Show(daemon.piece("a.rs", 20, 22, "kept"))).await
+        &carry(
+            &daemon,
+            Order::Show(daemon.piece("a.rs", 20, 22, "kept"), plain())
+        )
+        .await
     ));
     assert_eq!(
         daemon.eval(
@@ -341,7 +362,11 @@ async fn hostile_file_names_and_titles_arrive_whole() {
     let file = daemon.file(name, 10);
     let title = "a \"quoted\" \\ title\nwith ünïcode and (parens)";
     assert!(done(
-        &carry(&daemon, Order::Show(daemon.piece(name, 2, 3, title))).await
+        &carry(
+            &daemon,
+            Order::Show(daemon.piece(name, 2, 3, title), plain())
+        )
+        .await
     ));
     assert_eq!(
         daemon.eval("(let ((w (frame-selected-window))) (buffer-file-name (window-buffer w)))"),
@@ -364,7 +389,11 @@ async fn the_selection_is_the_active_region_or_points_line() {
     std::fs::create_dir(daemon.root.join("dir")).unwrap();
     let file = daemon.file(name, 30);
     assert!(done(
-        &carry(&daemon, Order::Show(daemon.piece(name, 12, 14, "t"))).await
+        &carry(
+            &daemon,
+            Order::Show(daemon.piece(name, 12, 14, "t"), plain())
+        )
+        .await
     ));
     let Report::Selected(selected) = carry(&daemon, Order::Select).await else {
         panic!("no selection");
@@ -407,7 +436,7 @@ async fn a_missing_file_is_refused_and_visiting_goes_to_the_line() {
     };
     let fault = daemon
         .follower()
-        .carry(&Order::Show(daemon.piece("gone.rs", 1, 2, "t")))
+        .carry(&Order::Show(daemon.piece("gone.rs", 1, 2, "t"), plain()))
         .await
         .unwrap_err();
     assert_eq!(fault.trouble, Trouble::Refused);
@@ -456,7 +485,11 @@ async fn sending_the_definitions_again_and_again_changes_nothing() {
     daemon.file("a.rs", 10);
     for _ in 0..3 {
         assert!(done(
-            &carry(&daemon, Order::Show(daemon.piece("a.rs", 2, 3, "t"))).await
+            &carry(
+                &daemon,
+                Order::Show(daemon.piece("a.rs", 2, 3, "t"), plain())
+            )
+            .await
         ));
     }
     assert_eq!(daemon.overlays(), "\"a.rs 2 3 \\\"t\\\"\"");
@@ -580,7 +613,11 @@ async fn the_owners_own_face_is_never_replaced() {
     assert_eq!(daemon.face(":background"), "\"dark red\"");
     daemon.file("a.rs", 10);
     assert!(done(
-        &carry(&daemon, Order::Show(daemon.piece("a.rs", 2, 3, "t"))).await
+        &carry(
+            &daemon,
+            Order::Show(daemon.piece("a.rs", 2, 3, "t"), plain())
+        )
+        .await
     ));
     assert_eq!(daemon.face(":background"), "\"dark red\"");
 }
@@ -620,7 +657,7 @@ async fn an_unknown_colour_is_reported_by_the_probe_alone_and_derived_meanwhile(
     let emacs = Follower::Emacs(daemon.emacs(Highlight::parse("notacolour").unwrap()));
     for _ in 0..2 {
         let shown = emacs
-            .carry(&Order::Show(daemon.piece("a.rs", 2, 3, "t")))
+            .carry(&Order::Show(daemon.piece("a.rs", 2, 3, "t"), plain()))
             .await;
         assert!(matches!(shown, Ok(Report::Done)), "{shown:?}");
     }
@@ -637,5 +674,138 @@ async fn an_unknown_colour_is_reported_by_the_probe_alone_and_derived_meanwhile(
         note,
         "Emacs does not know the colour \"notacolour\" that the config file gives for the \
          highlight, so the piece is shaded from your Emacs theme instead."
+    );
+}
+
+/// The marks of the change in the buffer visiting `name`, first to last: each one's lines, its
+/// face, and the text before it, signs in the margin as `<sign>`.
+fn marks(daemon: &Daemon, name: &str) -> String {
+    daemon.text(&format!(
+        r#"(with-current-buffer {}
+             (mapconcat
+              (lambda (o)
+                (let ((s (overlay-get o 'before-string)) (out ""))
+                  (dotimes (n (length s))
+                    (let ((sign (cadr (get-text-property n 'display s))) (c (aref s n)))
+                      (setq out (concat out (cond (sign (format "<%s>" (substring-no-properties sign)))
+                                                  ((eq c 10) "/")
+                                                  (t (string c)))))))
+                  (format "%d-%d %s %s" (line-number-at-pos (overlay-start o))
+                          (line-number-at-pos (overlay-end o)) (overlay-get o 'face) out)))
+              (seq-sort-by #'overlay-start #'<
+                           (seq-filter (lambda (o) (overlay-get o 'quack-change))
+                                       (overlays-in (point-min) (point-max))))
+              " | "))"#,
+        lisp(name)
+    ))
+}
+
+#[tokio::test]
+async fn a_change_is_marked_under_the_piece_and_clearing_removes_the_marks() {
+    let Some(daemon) = Daemon::start() else {
+        return;
+    };
+    let path = daemon.file("a.rs", 20);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let hunk = |first, added, removed: &[&str]| Hunk {
+        first,
+        added,
+        removed: removed.iter().map(|line| (*line).into()).collect(),
+    };
+    let edited = |old| Marks {
+        delta: Delta::Edited(vec![
+            hunk(2, 2, &[]),
+            hunk(5, 1, &["old é"]),
+            hunk(9, 0, &["far"]),
+            hunk(21, 0, &["end"]),
+        ]),
+        old,
+    };
+    let piece = daemon.piece("a.rs", 4, 6, "the piece");
+    let shown = Order::Show(piece.clone(), edited(Old::Brief));
+    assert!(done(&carry(&daemon, shown).await));
+    assert_eq!(
+        marks(&daemon, "a.rs"),
+        "2-3 quack-added <+> | 3-4 quack-added <+> | 5-6 quack-modified <->old é/<~> | \
+         9-9 nil <^> | 20-20 nil <_>"
+    );
+    assert_eq!(daemon.eval("(car (window-margins))"), "1");
+    let whole = Order::Mark(piece, edited(Old::Whole));
+    assert!(done(&carry(&daemon, whole).await));
+    assert_eq!(
+        marks(&daemon, "a.rs"),
+        "2-3 quack-added <+> | 3-4 quack-added <+> | 5-6 quack-modified <->old é/<~> | \
+         9-9 nil <->far/ | 21-21 nil <->end/"
+    );
+    assert!(done(&carry(&daemon, Order::Clear).await));
+    assert_eq!(marks(&daemon, "a.rs"), "");
+    assert_eq!(daemon.eval("(or (car (window-margins)) 0)"), "0");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    let modified = daemon.eval("(buffer-modified-p (get-buffer \"a.rs\"))");
+    assert_eq!(modified, "nil");
+}
+
+#[tokio::test]
+async fn a_new_file_is_marked_to_its_end_and_the_next_piece_takes_the_marks_away() {
+    let Some(daemon) = Daemon::start() else {
+        return;
+    };
+    daemon.file("a.rs", 3);
+    daemon.file("b.rs", 3);
+    let made = Marks {
+        delta: Delta::Created,
+        old: Old::Brief,
+    };
+    let first = Order::Show(daemon.piece("a.rs", 1, 2, "new"), made);
+    assert!(done(&carry(&daemon, first).await));
+    assert_eq!(
+        marks(&daemon, "a.rs"),
+        "1-2 nil <+> | 2-3 nil <+> | 3-4 nil <+>"
+    );
+    let next = Order::Show(daemon.piece("b.rs", 1, 2, "as it was"), plain());
+    assert!(done(&carry(&daemon, next).await));
+    assert_eq!(marks(&daemon, "a.rs"), "");
+}
+
+#[tokio::test]
+async fn more_removed_lines_than_one_call_carries_are_shown_in_brief() {
+    let Some(daemon) = Daemon::start() else {
+        return;
+    };
+    daemon.file("a.rs", 5);
+    let marks = |removed| Marks {
+        delta: Delta::Edited(vec![Hunk {
+            first: 2,
+            added: 1,
+            removed,
+        }]),
+        old: Old::Whole,
+    };
+    for removed in [vec!["x".repeat(100); 9000], vec!["x".repeat(900_000)]] {
+        let show = Order::Show(daemon.piece("a.rs", 1, 3, "long"), marks(removed));
+        assert!(done(&carry(&daemon, show).await));
+    }
+}
+
+#[tokio::test]
+async fn a_graphical_frame_has_the_marks_in_the_fringe_and_keeps_its_margin() {
+    let Some(daemon) = Daemon::start() else {
+        return;
+    };
+    daemon.file("a.rs", 5);
+    let first = Order::Show(daemon.piece("a.rs", 1, 2, "t"), plain());
+    assert!(done(&carry(&daemon, first).await));
+    let file = lisp(daemon.root.join("a.rs").to_str().unwrap());
+    let signs = daemon.eval(&format!(
+        "(cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))) \
+         (quack-mark {file} '((added 1 1 0) (modified 2 1 0 \"old\") (gone 4 0 1))) \
+         (list (car (window-margins)) (mapcar (lambda (o) (get-text-property 0 'display \
+         (overlay-get o 'before-string))) (reverse quack--marks))))"
+    ));
+    let signs: Vec<&str> = signs.split_whitespace().collect();
+    assert_eq!(
+        signs.join(" "),
+        "(nil ((left-fringe quack-bar success) (left-fringe quack-bar error) \
+         (left-fringe quack-above error)))"
     );
 }

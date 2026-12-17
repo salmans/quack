@@ -10,9 +10,10 @@ use crate::bindings::exports::quack::skill::session;
 use crate::bindings::quack::batch::findings::{Check, Draft, Number, Status};
 use crate::bindings::quack::feedback::reads::{self, State};
 use crate::bindings::quack::walk::walker::{
-    self, Omission, Outline, Piece, Proposal, ProposedPart, Stage,
+    self, Obstacle, Omission, Outline, Piece, Proposal, ProposedPart, Stage, Whereabouts,
 };
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::files::{Failure, Span};
+use crate::change::{self, Base};
 use crate::inner::Inner;
 use crate::kind;
 use crate::refusal::Refusal;
@@ -214,6 +215,13 @@ struct ProposePlan {
     /// give theirs.
     #[serde(default)]
     kind: Option<kind::Kind>,
+    /// When the review is of a change that is checked out: the one branch, tag or commit the
+    /// change started from, such as "main" for a branch, "HEAD~1" for its last commit, or "HEAD"
+    /// for uncommitted work. The owner then sees the lines changed since then marked, and the
+    /// lines they replaced. Leave it out for a pull request you opened, whose base is known, for a
+    /// change that is not what is checked out, and when the review is not of a change.
+    #[serde(default)]
+    compared_with: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -283,6 +291,10 @@ impl Tool for ProposePlan {
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         let kind = self.kind;
+        let base = match &self.compared_with {
+            Some(name) => Some(Base::find(inner, name).await?),
+            None => None,
+        };
         let plan = inner.propose(self.into()).await?;
         let mut text = format!(
             "The plan of {} awaits the owner's acceptance:",
@@ -309,6 +321,14 @@ impl Tool for ProposePlan {
             1 => "\n1 thing is left out.".to_owned(),
             n => format!("\n{n} things are left out."),
         });
+        if let Some(base) = &base {
+            text.push_str(&format!(
+                "\nThe lines changed since {} are marked for the owner, with the lines they \
+                 replaced.",
+                base.name()
+            ));
+        }
+        inner.comparison(|comparison| comparison.start(base));
         text.push_str(
             "\nThe owner sees the plan and the synopsis in their own boxes, so do not say them \
              again: give the point on a ◆ line, what is left out, if anything, and why, ask \
@@ -363,6 +383,7 @@ impl Tool for Show {
             view::count(planned as usize, "place", "places")
         );
         text.extend(unread(inner, left));
+        text.extend(change::mark(inner).await);
         Ok(text.into())
     }
 }
@@ -386,7 +407,7 @@ fn unread(inner: &impl Inner, left: Option<Piece>) -> Option<String> {
 /// Puts lines of any file of the workspace in front of the owner, in the code pane, for
 /// reference. Use it when your answer rests on code that is not on screen (a caller, a
 /// definition, another file, a file already walked), to support a finding, or when the owner
-/// asks to see something; call it before you speak about those lines, and never tell the owner
+/// asks to see something; a file the change deletes is shown as it was. Call it before you speak about those lines, and never tell the owner
 /// to open a file themselves. A reference does not count as walked: it changes neither the
 /// coverage, nor the walk's piece, nor the section. The next show takes the screen back for the
 /// walk. It is allowed while walking and after the walk has finished, and has the length limit
@@ -411,12 +432,27 @@ impl Tool for Refer {
              as walked.",
             self.title, span.first, span.last, span.path
         );
-        inner
-            .refer(walker::Reference {
-                span,
-                title: self.title.to_string(),
-            })
-            .await?;
+        let reference = walker::Reference {
+            span,
+            title: self.title.to_string(),
+        };
+        let mut gone = "";
+        match inner.refer(reference.clone(), Whereabouts::Workspace).await {
+            Ok(()) => {}
+            Err(refusal) => {
+                let lines = match &refusal {
+                    walker::Refusal::UnreadableReference(Obstacle {
+                        path,
+                        failure: Failure::Missing,
+                    }) => change::deleted(inner, path).await,
+                    _ => None,
+                };
+                let lines = lines.ok_or(refusal)?;
+                inner.refer(reference, Whereabouts::Deleted(lines)).await?;
+                gone = " The change deletes this file, so they see it as it was.";
+            }
+        }
+        let unmarked = change::mark(inner).await.unwrap_or_default();
         let position = inner.position();
         let walk = match (position.piece, position.stage) {
             (Some(piece), _) => format!(
@@ -430,7 +466,7 @@ impl Tool for Refer {
                 "The walk is unchanged, and the next show puts its piece on screen.".into()
             }
         };
-        Ok(format!("{seen} {walk}").into())
+        Ok(format!("{seen}{gone} {walk}{unmarked}").into())
     }
 }
 
@@ -956,6 +992,7 @@ impl Tool for OpenPullRequest {
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         let pull = inner.open(self.reference).await?;
+        inner.comparison(change::Comparison::forget);
         // A comment's lines are in the checkout, where the walk shows them.
         let comments = pull.comments.iter().map(|comment| reads::Comment {
             reviewer: comment.reviewer.clone(),
