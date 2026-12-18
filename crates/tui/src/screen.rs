@@ -217,8 +217,14 @@ impl Screen {
 
     /// The whole text of a file a code pane may show, highlighted by its extension.
     pub fn load(&mut self, path: &str, lines: &[String]) {
-        self.sources
-            .insert(path.to_string(), Source::new(path, lines, self.look.theme));
+        let source = Source::new(path, lines, self.look.theme);
+        if let Some(line) = source.stalled {
+            self.notice(&format!(
+                "The colours of {path} stop at line {line}: its syntax took too long to read \
+                 there, so the rest of the file shows plain."
+            ));
+        }
+        self.sources.insert(path.to_string(), source);
     }
 
     /// A chunk of the agent's reply.

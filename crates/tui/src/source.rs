@@ -1,5 +1,7 @@
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -12,9 +14,15 @@ use crate::style::{self, Theme};
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_nonewlines);
 static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
+/// How long one line may take to highlight before the rest of its file is left plain: a syntax's
+/// rules can backtrack without end on some lines, as the JavaScript ones do under deep nesting.
+const STALL: Duration = Duration::from_millis(500);
+
 /// A file's lines, highlighted once when the caller supplies them.
 pub(crate) struct Source {
     pub(crate) lines: Vec<Line<'static>>,
+    /// The line, counted from 1, where highlighting took too long and stopped.
+    pub(crate) stalled: Option<usize>,
 }
 
 impl Source {
@@ -25,30 +33,69 @@ impl Source {
             .and_then(|e| e.to_str())
             .and_then(|e| SYNTAXES.find_syntax_by_extension(e));
         let colours = THEMES.themes.get(style::syntax(theme));
-        let lines = match (syntax, colours) {
+        match (syntax, colours) {
             (Some(syntax), Some(theme)) => {
                 let mut highlighter = HighlightLines::new(syntax, theme);
-                lines
-                    .into_iter()
-                    .map(|line| match highlighter.highlight_line(&line, &SYNTAXES) {
-                        Ok(pieces) => Line::from(
-                            pieces
-                                .into_iter()
-                                .map(|(style, text)| {
-                                    Span::styled(
-                                        text.to_string(),
-                                        Style::new().fg(quantize(style.foreground)),
-                                    )
-                                })
-                                .collect::<Vec<_>>(),
-                        ),
-                        Err(_) => Line::from(line),
-                    })
-                    .collect()
+                guarded(lines, STALL, move |line| coloured(&mut highlighter, line))
             }
-            _ => lines.into_iter().map(Line::from).collect(),
-        };
-        Self { lines }
+            _ => Self {
+                lines: lines.into_iter().map(Line::from).collect(),
+                stalled: None,
+            },
+        }
+    }
+}
+
+fn coloured(highlighter: &mut HighlightLines<'static>, line: &str) -> Line<'static> {
+    match highlighter.highlight_line(line, &SYNTAXES) {
+        Ok(pieces) => Line::from(
+            pieces
+                .into_iter()
+                .map(|(style, text)| {
+                    Span::styled(
+                        text.to_string(),
+                        Style::new().fg(quantize(style.foreground)),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Err(_) => Line::from(line.to_string()),
+    }
+}
+
+/// Each line through `colour`, in order, on a thread of its own. When one line takes longer than
+/// `stall`, it and the lines after it stay plain, and the thread stops after the line it is on.
+fn guarded(
+    lines: Vec<String>,
+    stall: Duration,
+    mut colour: impl FnMut(&str) -> Line<'static> + Send + 'static,
+) -> Source {
+    let (send, receive) = mpsc::channel();
+    let todo = lines.clone();
+    let spawned = thread::Builder::new()
+        .name("highlight".into())
+        .spawn(move || {
+            for line in &todo {
+                // The receiver is gone once it gave up waiting.
+                if send.send(colour(line)).is_err() {
+                    return;
+                }
+            }
+        });
+    let mut done = Vec::with_capacity(lines.len());
+    if spawned.is_ok() {
+        while done.len() < lines.len() {
+            match receive.recv_timeout(stall) {
+                Ok(line) => done.push(line),
+                Err(_) => break,
+            }
+        }
+    }
+    let stalled = (done.len() < lines.len()).then_some(done.len() + 1);
+    done.extend(lines.into_iter().skip(done.len()).map(Line::from));
+    Source {
+        lines: done,
+        stalled,
     }
 }
 
@@ -85,6 +132,72 @@ mod tests {
     fn unknown_extensions_stay_plain() {
         let source = Source::new("a.wit", &["record span {".to_string()], Theme::Light);
         assert_eq!(source.lines[0].spans.len(), 1);
+    }
+
+    #[test]
+    fn a_file_is_highlighted_exactly_as_one_highlighter_on_this_thread_would() {
+        let lines: Vec<String> = include_str!("source.rs").lines().map(plain).collect();
+        let source = Source::new("source.rs", &lines, Theme::Dark);
+        assert_eq!(source.stalled, None);
+        let syntax = SYNTAXES.find_syntax_by_extension("rs").unwrap();
+        let theme = &THEMES.themes[style::syntax(Theme::Dark)];
+        let mut highlighter = HighlightLines::new(syntax, theme);
+        let direct: Vec<Line<'static>> = lines
+            .iter()
+            .map(|line| coloured(&mut highlighter, line))
+            .collect();
+        assert_eq!(source.lines, direct);
+        assert!(source.lines.iter().any(|line| line.spans.len() > 1));
+    }
+
+    #[test]
+    fn a_line_that_stalls_leaves_it_and_the_rest_plain_and_says_where() {
+        let lines: Vec<String> = ["one", "two", "three"].map(String::from).to_vec();
+        let source = guarded(lines, Duration::from_millis(50), |line| {
+            if line == "two" {
+                thread::sleep(Duration::from_secs(5));
+            }
+            Line::from(vec![Span::raw(line.to_owned()), Span::raw("!")])
+        });
+        assert_eq!(source.stalled, Some(2));
+        let drawn: Vec<String> = source.lines.iter().map(Line::to_string).collect();
+        assert_eq!(drawn, ["one!", "two", "three"]);
+    }
+
+    #[test]
+    fn javascript_that_backtracks_without_end_does_not_hang_the_screen() {
+        let nested = [
+            "    lambda_signature: $ => seq(",
+            "    lambda_param: $ => seq(",
+            "    _results: $ => choice(",
+            "    named_results: $ => seq(",
+            "    named_result_field: $ => seq(",
+            "    _type: $ => choice(",
+            "    primitive_type: $ => choice(",
+            "    tuple_type: $ => seq(",
+            "    map_type: $ => prec(1, seq(",
+            "      \">\",",
+            "    )),",
+            "    result_type: $ => prec.left(1, seq(",
+            "    stream_type: $ => prec.left(1, seq(",
+            "      optional(seq(\"<\", field(\"payload\", $._type), \">\")),",
+            "    )),",
+            "    future_type: $ => prec.left(1, seq(",
+            "    _expression: $ => choice(",
+            "    seq_expression: $ => prec.right(0, seq(",
+            "    let_expression: $ => prec(0, seq(",
+            "    binary_expression: $ => choice(",
+            "      ].map(([op, p]) =>",
+        ];
+        let lines: Vec<String> = nested.map(String::from).to_vec();
+        let source = Source::new("grammar.js", &lines, Theme::Dark);
+        assert_eq!(source.stalled, Some(21));
+        assert_eq!(source.lines.len(), 21);
+        assert!(
+            source.lines[0].spans.len() > 1,
+            "the lines before it keep their colours"
+        );
+        assert_eq!(source.lines[20].to_string(), "      ].map(([op, p]) =>");
     }
 
     #[test]
