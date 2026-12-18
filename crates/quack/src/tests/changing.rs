@@ -69,7 +69,7 @@ async fn the_editor_marks_the_change_and_a_deleted_file_is_read_in_the_pane() {
         mpsc::unbounded_channel(),
         Agent::scripted(script),
         Editor::Unset,
-        (Opening::New(None), &notes, found),
+        (Opening::New(Vec::new()), &notes, found),
     )
     .await;
     bench.line("Review what is not committed.").await;

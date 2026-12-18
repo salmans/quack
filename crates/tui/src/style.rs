@@ -46,7 +46,7 @@
 //!
 //! Glyphs, each one column wide and in every common terminal font: `›` the prompt, `▌` the bar
 //! down the owner's remark and beside the span's line numbers, `…` the end of clipped text,
-//! `·` a tool line, `•` a notice, `✗` an error, `▸` the selected item and the code cursor, `•` `?`
+//! `·` a tool line, `🦆` a notice (`>(')` where the terminal shows no emoji), `✗` an error, `▸` the selected item and the code cursor, `•` `?`
 //! `✓` `–` the tones plain, pending, settled and muted, `↑` `↓` more above and below, `─` `│` the
 //! rules, `┃` `┇` `-` `▔` `▁` a line the change added, modified or removed, and where it removed
 //! lines that are not shown, `╭╮╰╯` box corners, `━` a settled share of a header's meter, `+` and `*` a hidden
@@ -134,6 +134,42 @@ pub struct Look {
     pub colour: Colour,
     pub depth: Depth,
     pub tint: Tint,
+    pub duck: Duck,
+}
+
+/// How quack's own lines open: with the duck, or with one drawn in ASCII where the terminal
+/// shows no emoji.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Duck {
+    #[default]
+    Emoji,
+    Ascii,
+}
+
+impl Duck {
+    /// ASCII on the Linux console, on a dumb terminal and where the locale is not UTF-8.
+    pub fn detect() -> Self {
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .into_iter()
+            .find_map(|name| env::var(name).ok().filter(|value| !value.is_empty()));
+        let utf8 = locale.is_some_and(|locale| {
+            let locale = locale.to_lowercase();
+            locale.contains("utf-8") || locale.contains("utf8")
+        });
+        match env::var("TERM").as_deref() {
+            Ok("linux" | "dumb") => Self::Ascii,
+            _ if utf8 => Self::Emoji,
+            _ => Self::Ascii,
+        }
+    }
+
+    /// The mark a notice opens with.
+    pub(crate) fn mark(self) -> &'static str {
+        match self {
+            Self::Emoji => "🦆",
+            Self::Ascii => ">(')",
+        }
+    }
 }
 
 /// How many colours the terminal shows.
@@ -246,7 +282,6 @@ pub(crate) const REMARK: &str = "▌";
 /// The end of text clipped short.
 pub(crate) const MORE: &str = "…";
 pub(crate) const TOOL: &str = "·";
-pub(crate) const NOTICE: &str = "•";
 pub(crate) const ERROR: &str = "✗";
 pub(crate) const SELECTED: &str = "▸";
 pub(crate) const ABOVE: &str = "↑";

@@ -177,7 +177,7 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
         commands,
         [
             "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
-            "dismiss", "restore", "kind", "end"
+            "dismiss", "restore", "kind", "skim", "standard", "thorough", "end"
         ]
     );
     assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
@@ -1072,14 +1072,27 @@ async fn malformed_arguments_name_the_field() -> Outcome {
             .call(
                 "propose_plan",
                 r#"{"synopsis": "s",
-                    "parts": [{"title": "t", "about": "a", "sections": [{"path": "lib.rs"}]}]}"#
+                    "parts": [{"title": "t", "about": "a", "sections": [{"decisions": 1}]}]}"#
             )
             .await?,
         Err(
             "The arguments to propose_plan do not fit its schema: parts[0].sections[0]: missing \
-             field `decisions`. Call propose_plan again with each field as its schema describes \
-             it."
-            .into()
+             field `path`. Call propose_plan again with each field as its schema describes it."
+                .into()
+        )
+    );
+    assert_eq!(
+        skill
+            .call(
+                "propose_plan",
+                r#"{"synopsis": "s",
+                    "parts": [{"title": "t", "about": "a", "sections": [{"path": "lib.rs"}]}]}"#
+            )
+            .await?,
+        Err(
+            "The plan names no place in lib.rs. Give in places each place of it you picked for \
+             the owner, or name the file in left_out with the reason."
+                .into()
         )
     );
     Ok(())

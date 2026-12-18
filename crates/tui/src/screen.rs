@@ -82,6 +82,7 @@ impl Screen {
     /// How the screen is coloured. Files loaded after it are highlighted in its theme.
     pub fn look(&mut self, look: Look) {
         self.look = look;
+        self.conversation.duck = look.duck;
     }
 
     /// Which of the lines a change removed are shown, as the owner last chose.

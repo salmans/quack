@@ -2,12 +2,12 @@
 //! taken from the first of these that gives it, most specific first:
 //!
 //! 1. the command-line flag (`--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
-//!    `--changes`);
+//!    `--changes`, `--depth`);
 //! 2. what is remembered with the session, on resume (the model and the follow choice only: the
 //!    theme, the highlight, the zoom and the marks on changes belong to the terminal and the
 //!    editor, not to the session);
 //! 3. the environment variable (`QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-//!    `QUACK_ZOOM`, `QUACK_CHANGES`);
+//!    `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`);
 //! 4. the config file, `<config>/quack/config.toml`;
 //! 5. the built-in default: the agent's own model, Emacs when its server answers, the theme
 //!    `COLORFGBG` suggests, a highlight derived from the editor's own colours, a zoom on the
@@ -30,6 +30,29 @@ pub(crate) enum Key {
     Highlight,
     Zoom,
     Changes,
+    Depth,
+}
+
+/// How deep a new review goes, which the skill hears as the command of that name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Depth {
+    Skim,
+    #[default]
+    Standard,
+    Thorough,
+}
+
+impl Depth {
+    const ALL: [Depth; 3] = [Depth::Skim, Depth::Standard, Depth::Thorough];
+
+    /// The word the owner gives, and the skill's command.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Depth::Skim => "skim",
+            Depth::Standard => "standard",
+            Depth::Thorough => "thorough",
+        }
+    }
 }
 
 /// Whether what the change under review altered is marked in the code.
@@ -53,6 +76,7 @@ pub(crate) struct Values {
     pub(crate) highlight: Option<Highlight>,
     pub(crate) zoom: Option<Zooms>,
     pub(crate) changes: Option<Changes>,
+    pub(crate) depth: Option<Depth>,
 }
 
 /// Where a setting in force came from.
@@ -91,6 +115,7 @@ pub(crate) struct Settings {
     pub(crate) highlight: Setting<Highlight>,
     pub(crate) zoom: Setting<Zooms>,
     pub(crate) changes: Setting<Changes>,
+    pub(crate) depth: Setting<Depth>,
 }
 
 impl Zooms {
@@ -125,13 +150,14 @@ impl Default for Zooms {
 }
 
 impl Key {
-    pub(crate) const ALL: [Key; 6] = [
+    pub(crate) const ALL: [Key; 7] = [
         Key::Model,
         Key::Follow,
         Key::Theme,
         Key::Highlight,
         Key::Zoom,
         Key::Changes,
+        Key::Depth,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -142,6 +168,7 @@ impl Key {
             Key::Highlight => "highlight",
             Key::Zoom => "zoom",
             Key::Changes => "changes",
+            Key::Depth => "depth",
         }
     }
 
@@ -159,6 +186,7 @@ impl Key {
             Key::Highlight => "QUACK_HIGHLIGHT",
             Key::Zoom => "QUACK_ZOOM",
             Key::Changes => "QUACK_CHANGES",
+            Key::Depth => "QUACK_DEPTH",
         }
     }
 
@@ -184,6 +212,10 @@ impl Key {
                 "Whether a review of a change marks the lines it changed, in Emacs and the code \
                  pane, and shows the lines it removed: on or off."
             }
+            Key::Depth => {
+                "How deep a new review goes, which /skim, /standard and /thorough change while \
+                 it runs: skim, standard or thorough."
+            }
         }
     }
 
@@ -196,6 +228,7 @@ impl Key {
             Key::Highlight => "#2a3340",
             Key::Zoom => "feedback, batch",
             Key::Changes => "off",
+            Key::Depth => "skim",
         }
     }
 
@@ -241,6 +274,15 @@ impl Values {
                     }
                 });
             }
+            Key::Depth => {
+                let depth = Depth::ALL.into_iter().find(|depth| depth.word() == text);
+                self.depth = Some(depth.ok_or_else(|| {
+                    format!(
+                        "The depth must be skim, standard or thorough, and \"{text}\" is none \
+                         of them."
+                    )
+                })?);
+            }
         }
         Ok(())
     }
@@ -283,6 +325,7 @@ impl Levels {
             highlight: settle(each(&levels, |v| v.highlight.clone()), Highlight::Derived),
             zoom: settle(each(&levels, |v| v.zoom.clone()), Zooms::default()),
             changes: settle(each(&levels, |v| v.changes), Changes::default()),
+            depth: settle(each(&levels, |v| v.depth), Depth::default()),
         }
     }
 }
@@ -335,6 +378,7 @@ mod tests {
             ["#111111", "#222222", "face:region", "navy"],
             ["none", "plan", "feedback", "plan, batch"],
             ["off", "on", "off", "on"],
+            ["skim", "thorough", "standard", "skim"],
         ];
         for (key, values_of) in Key::ALL.iter().zip(spelled) {
             values.set(*key, values_of[level]).unwrap();
@@ -374,6 +418,7 @@ mod tests {
             assert_eq!(Some(settings.highlight.value), expected.highlight);
             assert_eq!(Some(settings.zoom.value), expected.zoom, "{source:?}");
             assert_eq!(Some(settings.changes.value), expected.changes);
+            assert_eq!(Some(settings.depth.value), expected.depth);
             for found in [
                 settings.model.source,
                 settings.follow.source,
@@ -381,6 +426,7 @@ mod tests {
                 settings.highlight.source,
                 settings.zoom.source,
                 settings.changes.source,
+                settings.depth.source,
             ] {
                 assert_eq!(found, source);
             }
@@ -411,6 +457,10 @@ mod tests {
                 },
                 changes: Setting {
                     value: Changes::On,
+                    source: Source::Default
+                },
+                depth: Setting {
+                    value: Depth::Standard,
                     source: Source::Default
                 },
             }
@@ -465,7 +515,7 @@ mod tests {
         assert_eq!(Key::find("--colour"), None);
         assert_eq!(
             Key::names(),
-            "model, follow, theme, highlight, zoom and changes"
+            "model, follow, theme, highlight, zoom, changes and depth"
         );
     }
 

@@ -458,6 +458,7 @@ fn look() -> Look {
             .and_then(Theme::parse)
             .unwrap_or_else(Theme::guess),
         colour: Colour::detect(),
+        duck: tui::Duck::detect(),
         ..Look::default()
     }
 }

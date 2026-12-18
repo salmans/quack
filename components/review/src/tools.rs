@@ -14,10 +14,12 @@ use crate::bindings::quack::walk::walker::{
 };
 use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::change::{self, Base};
+use crate::depth::Depth;
 use crate::inner::Inner;
 use crate::kind;
 use crate::refusal::Refusal;
 use crate::review::News;
+use crate::stops::{Stop, Weight};
 use crate::text::{Closing, Comment, Ordinal, Reference, Text};
 
 use crate::view::{self, Chapter, Spot};
@@ -27,12 +29,26 @@ use crate::view::{self, Chapter, Spot};
 pub(crate) trait Tool: DeserializeOwned + JsonSchema {
     const NAME: &'static str;
 
-    /// Refuses a call that does not fit the kind of review under way.
-    fn fit(&self, _: kind::Kind) -> Result<(), Refusal> {
+    /// Refuses a call that does not fit the review under way.
+    fn fit(&self, _: Terms) -> Result<(), Refusal> {
         Ok(())
     }
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal>;
+}
+
+/// What a call is held to: the kind of review under way and how deep it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Terms {
+    pub(crate) kind: kind::Kind,
+    pub(crate) depth: Depth,
+}
+
+/// What a call put in front of the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Made {
+    Plan,
+    Piece,
 }
 
 /// What a tool tells the agent, and what the owner's next message should carry.
@@ -42,6 +58,7 @@ pub(crate) struct Reply {
     pub(crate) news: Option<News>,
     /// The kind of review the agent proposed, which the review weighs against the owner's word.
     pub(crate) kind: Option<kind::Kind>,
+    pub(crate) made: Option<Made>,
 }
 
 impl From<String> for Reply {
@@ -50,6 +67,7 @@ impl From<String> for Reply {
             text,
             news: None,
             kind: None,
+            made: None,
         }
     }
 }
@@ -65,13 +83,13 @@ macro_rules! toolbox {
         /// Decodes one call's arguments and runs it.
         pub(crate) async fn call(
             inner: &impl Inner,
-            kind: kind::Kind,
+            terms: Terms,
             name: &str,
             args: &str,
         ) -> Result<Reply, Refusal> {
             $(if name == $tool::NAME {
                 let tool = decode::<$tool>(args)?;
-                tool.fit(kind)?;
+                tool.fit(terms)?;
                 return tool.run(inner).await;
             })+
             Err(Refusal::UnknownTool {
@@ -238,8 +256,40 @@ struct PlannedPart {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Planned {
     path: Path,
-    /// How many places in this file need the owner's eyes: the pieces you expect to show.
-    decisions: u32,
+    /// The places in this file you picked for the owner's eyes, in the order you will show them:
+    /// where a decision is made, a rule is kept or broken, an error is handled, or the change
+    /// can be wrong. Pick them; do not list the file from its top. Each becomes a piece.
+    #[serde(default)]
+    places: Vec<Place>,
+    /// Only for a plan that names no places: how many there are in this file.
+    #[serde(default)]
+    decisions: Option<u32>,
+}
+
+impl Planned {
+    /// How many places the plan counts in the file.
+    fn count(&self) -> u32 {
+        match self.places.len() {
+            0 => self.decisions.unwrap_or(0),
+            named => u32::try_from(named).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+/// One place the walk stops at.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Place {
+    first: First,
+    last: Last,
+    /// What is there, in a few words, such as "Celsius::new".
+    what: Text,
+    /// Why it deserves the owner's attention, in one sentence: what it decides, or how it could
+    /// be wrong. "It is part of the change" is no reason.
+    why: Text,
+    /// How much it matters: "key" when the review is not done without it, "notable" when it is
+    /// worth the owner's eyes if there is room, "minor" when it follows from the others. A
+    /// lighter review keeps the key ones.
+    weight: Weight,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -250,6 +300,24 @@ struct LeftOut {
     /// Why the walk leaves it out, in a few words, such as "generated code" or "a mechanical
     /// rename that follows from the second part".
     why: String,
+}
+
+impl ProposePlan {
+    /// The places the plan names, by the path of their file.
+    fn stops(&self) -> Vec<(String, Vec<Stop>)> {
+        let sections = self.parts.iter().flat_map(|part| &part.sections);
+        let named = sections.map(|section| {
+            let stops = section.places.iter().map(|place| Stop {
+                first: place.first.0,
+                last: place.last.0,
+                what: place.what.to_string(),
+                why: place.why.to_string(),
+                weight: place.weight,
+            });
+            (section.path.0.clone(), stops.collect())
+        });
+        named.collect()
+    }
 }
 
 impl From<ProposePlan> for Outline {
@@ -264,8 +332,8 @@ impl From<ProposePlan> for Outline {
                     .sections
                     .into_iter()
                     .map(|planned| Proposal {
+                        decisions: planned.count(),
                         path: planned.path.0,
-                        decisions: planned.decisions,
                     })
                     .collect(),
             })
@@ -289,13 +357,35 @@ impl From<ProposePlan> for Outline {
 impl Tool for ProposePlan {
     const NAME: &'static str = "propose_plan";
 
+    fn fit(&self, terms: Terms) -> Result<(), Refusal> {
+        let sections = self.parts.iter().flat_map(|part| &part.sections);
+        let counted = sections.clone().map(Planned::count).sum();
+        let unnamed = sections.clone().find(|section| section.places.is_empty());
+        if let Some(file) = sections.clone().find(|section| section.count() == 0) {
+            return Err(Refusal::NoPlaces(file.path.0.clone()));
+        }
+        match terms.depth.cap() {
+            Some(_) if unnamed.is_some() => Err(Refusal::Unpicked {
+                depth: terms.depth,
+                path: unnamed.map_or(String::new(), |file| file.path.0.clone()),
+            }),
+            Some(cap) if counted > cap => Err(Refusal::OverDepth {
+                depth: terms.depth,
+                counted,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         let kind = self.kind;
         let base = match &self.compared_with {
             Some(name) => Some(Base::find(inner, name).await?),
             None => None,
         };
+        let stops = self.stops();
         let plan = inner.propose(self.into()).await?;
+        inner.stops(|kept| kept.set(stops));
         let mut text = format!(
             "The plan of {} awaits the owner's acceptance:",
             view::size(&plan)
@@ -338,6 +428,7 @@ impl Tool for ProposePlan {
             text,
             news: None,
             kind,
+            made: Some(Made::Plan),
         })
     }
 }
@@ -384,7 +475,10 @@ impl Tool for Show {
         );
         text.extend(unread(inner, left));
         text.extend(change::mark(inner).await);
-        Ok(text.into())
+        Ok(Reply {
+            made: Some(Made::Piece),
+            ..text.into()
+        })
     }
 }
 
@@ -567,6 +661,7 @@ impl Tool for NextSection {
                     text,
                     news: Some(News::Finished),
                     kind: None,
+                    made: None,
                 })
             }
         }
@@ -776,8 +871,8 @@ struct Drafted {
 
 impl Drafted {
     /// In a PR review the author reads the comment and nothing else of the finding.
-    fn fit(&self, kind: kind::Kind) -> Result<(), Refusal> {
-        match (kind, &self.comment) {
+    fn fit(&self, terms: Terms) -> Result<(), Refusal> {
+        match (terms.kind, &self.comment) {
             (kind::Kind::Pr, None) => Err(Refusal::NoComment),
             (kind::Kind::Pr, Some(_)) | (kind::Kind::Code, _) => Ok(()),
         }
@@ -801,8 +896,8 @@ impl From<Drafted> for Draft {
 impl Tool for RecordFinding {
     const NAME: &'static str = "record_finding";
 
-    fn fit(&self, kind: kind::Kind) -> Result<(), Refusal> {
-        self.draft.fit(kind)
+    fn fit(&self, terms: Terms) -> Result<(), Refusal> {
+        self.draft.fit(terms)
     }
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
@@ -862,8 +957,8 @@ struct AmendFinding {
 impl Tool for AmendFinding {
     const NAME: &'static str = "amend_finding";
 
-    fn fit(&self, kind: kind::Kind) -> Result<(), Refusal> {
-        self.draft.fit(kind)
+    fn fit(&self, terms: Terms) -> Result<(), Refusal> {
+        self.draft.fit(terms)
     }
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
@@ -1020,6 +1115,15 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A thorough review of this kind, which bounds no plan.
+    fn terms(kind: kind::Kind) -> Terms {
+        Terms {
+            kind,
+            depth: Depth::Thorough,
+        }
+    }
+
     use crate::bindings::quack::batch::findings;
     use crate::bindings::quack::change::pulls;
     use crate::bindings::quack::workspace::forge;
@@ -1029,13 +1133,13 @@ mod tests {
     use crate::refusal::Reader;
 
     fn agent(fake: &Fake, tool: &str, args: Value) -> Result<String, String> {
-        ready(call(fake, kind::Kind::Code, tool, &args.to_string()))
+        ready(call(fake, terms(kind::Kind::Code), tool, &args.to_string()))
             .map(|reply| reply.text)
             .map_err(|refusal| refusal.explain(Reader::Agent))
     }
 
     fn raw(fake: &Fake, tool: &str, args: &str) -> Result<Reply, String> {
-        ready(call(fake, kind::Kind::Code, tool, args))
+        ready(call(fake, terms(kind::Kind::Code), tool, args))
             .map_err(|refusal| refusal.explain(Reader::Agent))
     }
 
@@ -1607,7 +1711,7 @@ mod tests {
         let fake = Fake::walking().shown(1, 3).shown(4, 9).read("Sound.", &[]);
         ready(call(
             &fake,
-            kind::Kind::Code,
+            terms(kind::Kind::Code),
             "skip",
             r#"{"path": "a.rs", "first": 10, "last": 100}"#,
         ))
@@ -1623,7 +1727,7 @@ mod tests {
         let fake = Fake::walking().shown(1, 3).shown(4, 9).read("Sound.", &[]);
         ready(call(
             &fake,
-            kind::Kind::Code,
+            terms(kind::Kind::Code),
             "skip",
             r#"{"path": "a.rs", "first": 10, "last": 99}"#,
         ))
@@ -1681,6 +1785,7 @@ mod tests {
                     .into(),
                 news: Some(News::Finished),
                 kind: None,
+                made: None,
             })
         );
     }
@@ -1930,7 +2035,7 @@ mod tests {
                 "rule": "r", "design": "d"});
             args["comment"] = json!(comment);
             let args = args.to_string();
-            ready(call(&fake, kind::Kind::Pr, "record_finding", &args))
+            ready(call(&fake, terms(kind::Kind::Pr), "record_finding", &args))
                 .map_err(|refusal| refusal.explain(Reader::Agent))
         };
         assert!(record(None).is_err_and(|text| text.contains("the finding needs a comment")));

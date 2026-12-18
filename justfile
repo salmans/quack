@@ -36,6 +36,12 @@ probe:
 test: components probe
     cargo test --workspace
 
+# Runs the real agent over seeded changes at each depth and prints how often it planned within
+# the depth and picked the seeded bug as a key place; it uses subscription quota. `runs` is how
+# many times each depth is tried.
+eval runs="3": components
+    QUACK_EVAL_RUNS={{runs}} cargo test -p quack evals -- --ignored --nocapture --test-threads=1
+
 # Each component imports and exports exactly what its world allows, and no wasi.
 capabilities:
     just world {{out}}/parts/batch.wasm "import quack:workspace/files@0.1.0" "export quack:batch/findings@0.1.0"

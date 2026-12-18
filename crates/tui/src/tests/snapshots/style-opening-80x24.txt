@@ -15,7 +15,7 @@
 
 
  [c] conversation ──────────────────────────────────────────────────────────────
-• Session 5534565d has started. Tell the agent below what to look at.
+🦆  Session 5534565d has started. Tell the agent below what to look at.
 
 
 
@@ -40,7 +40,7 @@
 
 
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-ww
+w.w
 
 
 

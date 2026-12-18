@@ -7,6 +7,7 @@ use crate::bindings::quack::workspace::forge;
 use crate::bindings::quack::workspace::history;
 use crate::change::Baseless;
 use crate::command::{self, Spec};
+use crate::depth::Depth;
 use crate::kind;
 use crate::text::{Asked, Closing, Known, Ordinal, Reference};
 use crate::view;
@@ -57,6 +58,18 @@ pub(crate) enum Refusal {
     Unplaced(Unplaced),
     /// The kind of review was asked to change after the walk started; carries the kind it is.
     KindFixed(kind::Kind),
+    /// A plan that counts more places than the review's depth has room for.
+    OverDepth {
+        depth: Depth,
+        counted: u32,
+    },
+    /// A plan that neither names nor counts the places of the file at this path.
+    NoPlaces(String),
+    /// A plan held to a depth that only counts the places of the file at this path.
+    Unpicked {
+        depth: Depth,
+        path: String,
+    },
     /// The plan's change is compared with something it cannot be.
     Base(Baseless),
     /// A finding of a PR review without the comment its author is to read.
@@ -175,6 +188,24 @@ impl Refusal {
             Self::KindFixed(kind) => format!(
                 "This is {} and stays one: the kind is settled once the walk starts.",
                 kind.a()
+            ),
+            Self::OverDepth { depth, counted } => format!(
+                "This is {}, whose plan has room for {} places in all, and this one counts \
+                 {counted}. Keep the places that decide the rest, name what you drop in left_out \
+                 with the reason, and propose the plan again. Only the owner makes the review \
+                 deeper.",
+                depth.a(),
+                depth.cap().unwrap_or(counted)
+            ),
+            Self::NoPlaces(path) => format!(
+                "The plan names no place in {path}. Give in places each place of it you picked \
+                 for the owner, or name the file in left_out with the reason."
+            ),
+            Self::Unpicked { depth, path } => format!(
+                "This is {}, so the plan names the places it stops at and why each deserves \
+                 the owner's attention, and it only counts those of {path}. Give them in \
+                 places, each with its lines, what is there, why, and its weight.",
+                depth.a()
             ),
             Self::NoComment => {
                 "This is a PR review, so the finding needs a comment: the words the \
@@ -766,6 +797,15 @@ mod tests {
             },
             Refusal::EmptyRemark,
             Refusal::KindFixed(kind::Kind::Pr),
+            Refusal::OverDepth {
+                depth: Depth::Skim,
+                counted: 20,
+            },
+            Refusal::NoPlaces("a.rs".into()),
+            Refusal::Unpicked {
+                depth: Depth::Skim,
+                path: "a.rs".into(),
+            },
             Refusal::NoComment,
             Refusal::NoPane("code".into()),
             Refusal::NoItem {

@@ -15,7 +15,8 @@ use crate::bindings::quack::walk::walker::{
 use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::bindings::quack::workspace::history;
 use crate::change::Comparison;
-use crate::inner::{Batch, Compared, History, Pulls, Reads, Walk};
+use crate::inner::{Batch, Compared, History, Picked, Pulls, Reads, Walk};
+use crate::stops::Stops;
 
 /// The longest piece the fake walker accepts.
 const LONGEST: u32 = 80;
@@ -43,6 +44,7 @@ pub(crate) struct Fake {
     /// The arguments of the last git command.
     asked: RefCell<Vec<String>>,
     comparison: RefCell<Comparison>,
+    stops: RefCell<Stops>,
     forge: RefCell<Option<Result<Pull, pulls::Refusal>>>,
     opened: RefCell<Option<Pull>>,
 }
@@ -791,6 +793,12 @@ pub(crate) fn pull() -> Pull {
             text: "Ship it?".into(),
         }],
         more: false,
+    }
+}
+
+impl Picked for Fake {
+    fn stops<T>(&self, with: impl FnOnce(&mut Stops) -> T) -> T {
+        with(&mut self.stops.borrow_mut())
     }
 }
 

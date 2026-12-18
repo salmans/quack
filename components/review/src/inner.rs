@@ -5,6 +5,7 @@ use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position,
 use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
 use crate::change::Comparison;
+use crate::stops::Stops;
 
 /// The walker as the review reaches it.
 pub(crate) trait Walk {
@@ -72,7 +73,12 @@ pub(crate) trait Compared {
     fn comparison<T>(&self, with: impl FnOnce(&mut Comparison) -> T) -> T;
 }
 
-/// The four inner components, the history and the comparison.
-pub(crate) trait Inner: Walk + Batch + Reads + History + Pulls + Compared {}
+/// The places the plan stops at, which the review keeps itself.
+pub(crate) trait Picked {
+    fn stops<T>(&self, with: impl FnOnce(&mut Stops) -> T) -> T;
+}
 
-impl<T: Walk + Batch + Reads + History + Pulls + Compared> Inner for T {}
+/// The four inner components, the history, the comparison and the plan's stops.
+pub(crate) trait Inner: Walk + Batch + Reads + History + Pulls + Compared + Picked {}
+
+impl<T: Walk + Batch + Reads + History + Pulls + Compared + Picked> Inner for T {}

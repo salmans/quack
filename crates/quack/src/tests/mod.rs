@@ -4,6 +4,7 @@
 mod arranging;
 mod changing;
 mod check;
+mod evals;
 mod following;
 mod handover;
 mod live;
@@ -97,7 +98,7 @@ impl Bench {
         let agent = Agent::scripted(script);
         let channel = mpsc::unbounded_channel();
         let notes = Notes::default();
-        let opening = (Opening::New(None), &notes, found);
+        let opening = (Opening::New(Vec::new()), &notes, found);
         Self::over(session, shelf, channel, agent, editor, opening).await
     }
 

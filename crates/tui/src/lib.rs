@@ -31,4 +31,4 @@ pub use draw::draw;
 pub use input::Intent;
 pub use screen::{Reading, Screen};
 pub use sheet::{Held, Old};
-pub use style::{Colour, Depth, Look, Theme, Tint, mark};
+pub use style::{Colour, Depth, Duck, Look, Theme, Tint, mark};

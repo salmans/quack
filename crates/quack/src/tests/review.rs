@@ -258,7 +258,9 @@ async fn an_action_during_a_turn_waits_with_a_notice() {
     bench.line("/begin").await;
     let screen = bench.text();
     assert!(
-        screen.contains("The agent is still on its turn. This goes to it as soon as the turn"),
+        bench
+            .said()
+            .contains("The agent is still on its turn. This goes to it as soon as the turn"),
         "{screen}"
     );
     assert!(!screen.contains("(waiting"), "{screen}");
@@ -687,7 +689,7 @@ async fn a_kind_given_at_launch_reaches_the_skill_before_anything_else() {
         Agent::scripted(Script::new()),
         Editor::Unset,
         (
-            Opening::New(Some("kind pr".into())),
+            Opening::New(vec!["kind pr".into()]),
             &Notes::default(),
             Found::Off,
         ),
@@ -700,4 +702,43 @@ async fn a_kind_given_at_launch_reaches_the_skill_before_anything_else() {
         screen.contains("This is a PR review: the batch is feedback for the change's author."),
         "{screen}"
     );
+}
+
+#[tokio::test]
+async fn a_new_review_opens_at_the_depth_set_when_the_skill_has_a_command_for_it() {
+    let shelf = Shelf::new();
+    let mut session = shelf.create(&fixture()).await;
+    let manifest = session.describe().await.unwrap();
+    let opening = Opening::New(vec!["kind pr".into()]);
+    let Opening::New(unknown) = opening.at("deep", &manifest) else {
+        panic!("a new session stays one");
+    };
+    assert_eq!(unknown, ["kind pr"]);
+    let opening = Opening::New(unknown).at("skim", &manifest);
+    let mut bench = Bench::over(
+        session,
+        shelf,
+        mpsc::unbounded_channel(),
+        Agent::scripted(Script::new()),
+        Editor::Unset,
+        (opening, &Notes::default(), Found::Off),
+    )
+    .await;
+    assert!(
+        bench
+            .said()
+            .contains("This is a skim: the plan has room for 12 stops."),
+        "{}",
+        bench.text()
+    );
+    let counted = bench.call("propose_plan", PLAN).await.unwrap_err();
+    assert!(
+        counted.starts_with("This is a skim, so the plan names the places it stops at"),
+        "{counted}"
+    );
+    let place = r#"{"first": 5, "last": 7, "what": "Celsius::new", "weight": "key",
+                    "why": "It is the only constructor, where the rule would be kept."}"#;
+    let named = PLAN.replace(r#""decisions": 2"#, &format!(r#""places": [{place}]"#));
+    bench.call("propose_plan", &named).await.unwrap();
+    assert!(bench.text().contains("Plan · skim"), "{}", bench.text());
 }

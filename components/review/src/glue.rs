@@ -8,15 +8,17 @@ use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position,
 use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
 use crate::change::Comparison;
-use crate::inner::{Batch, Compared, History, Pulls, Reads, Walk};
+use crate::inner::{Batch, Compared, History, Picked, Pulls, Reads, Walk};
 use crate::refusal::Reader;
 use crate::review::{self, Review};
-use crate::{tools, view};
+use crate::stops::Stops;
+use crate::tools;
 
 // Reached only through `with_borrow*`, whose closures are sync, so no borrow outlives an await.
 thread_local! {
     static STATE: RefCell<Review> = RefCell::new(Review::default());
     static COMPARISON: RefCell<Comparison> = RefCell::new(Comparison::default());
+    static STOPS: RefCell<Stops> = RefCell::new(Stops::default());
 }
 
 struct Component;
@@ -29,11 +31,11 @@ impl Guest for Component {
     }
 
     async fn call(tool: String, args: String) -> Result<String, String> {
-        let kind = STATE.with_borrow(|r| r.kind().kind());
-        let reply = tools::call(&Imports, kind, &tool, &args)
+        let terms = STATE.with_borrow(Review::terms);
+        let reply = tools::call(&Imports, terms, &tool, &args)
             .await
             .map_err(|refusal| refusal.explain(Reader::Agent))?;
-        Ok(STATE.with_borrow_mut(|r| r.hear(reply)))
+        Ok(STATE.with_borrow_mut(|r| r.hear(&Imports, reply)))
     }
 
     async fn act(action: Action) -> Result<Vec<Effect>, String> {
@@ -41,7 +43,7 @@ impl Guest for Component {
     }
 
     fn render() -> View {
-        STATE.with_borrow(|r| view::render(&Imports, r.kind()))
+        STATE.with_borrow(|r| r.view(&Imports))
     }
 }
 
@@ -187,6 +189,12 @@ impl History for Imports {
 impl Compared for Imports {
     fn comparison<T>(&self, with: impl FnOnce(&mut Comparison) -> T) -> T {
         COMPARISON.with_borrow_mut(with)
+    }
+}
+
+impl Picked for Imports {
+    fn stops<T>(&self, with: impl FnOnce(&mut Stops) -> T) -> T {
+        STOPS.with_borrow_mut(with)
     }
 }
 

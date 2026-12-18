@@ -1,14 +1,17 @@
-use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, Remark};
+use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, Remark, View};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
 use crate::bindings::quack::walk::walker::{Progress, Stage};
 use crate::command::{self, Command};
+use crate::depth::{Depth, Left, Room};
 use crate::inner::Inner;
 use crate::kind::{Choice, Kind};
+use crate::pace::{self, Leaning, Pace};
 use crate::pick;
 use crate::refusal::{Reader, Refusal};
+use crate::stops::{self, Stop};
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
-use crate::tools::{self, Reply};
+use crate::tools::{self, Made, Reply, Terms};
 use crate::view::{self, Spot};
 
 pub(crate) fn manifest() -> Manifest {
@@ -44,6 +47,30 @@ pub(crate) enum News {
     Restored(Observation),
     /// The owner said what kind of review this is.
     Chose(Kind),
+    /// The owner said how deep the review goes, with what that leaves of the walk.
+    Paced(Depth, Rest),
+}
+
+/// A file left of the walk, as a depth the owner chose leaves it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct File {
+    ordinal: Ordinal,
+    path: String,
+    /// The places it has room for.
+    places: u32,
+    /// The places picked in the plan that are kept, when the plan named its places.
+    picked: Vec<Stop>,
+}
+
+/// What a depth the owner chose applies to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Rest {
+    /// The plan, which is still to be accepted.
+    Plan,
+    /// The files left of the walk, and the places the plan counted in them.
+    Walk { files: Vec<File>, planned: u32 },
+    /// Nothing: the walk has finished.
+    Nothing,
 }
 
 impl News {
@@ -95,6 +122,70 @@ impl News {
                 kind.a(),
                 kind.batch()
             ),
+            Self::Paced(depth, Rest::Plan) => {
+                let room = match depth.cap() {
+                    Some(cap) => format!(
+                        "Its plan has room for {cap} places in all: keep the ones that decide \
+                         the rest and name what you drop in left_out with the reason. If the \
+                         plan you proposed counts more, propose it again within that."
+                    ),
+                    None => "Its plan stops wherever there is a decision to look at.".into(),
+                };
+                format!(
+                    "[tool] The owner chose {}. {room} {}",
+                    depth.a(),
+                    depth.writing()
+                )
+            }
+            Self::Paced(depth, Rest::Walk { files, planned }) => {
+                let room: u32 = files.iter().map(|file| file.places).sum();
+                let each: Vec<String> = files
+                    .iter()
+                    .map(|file| {
+                        let picked: Vec<String> = file
+                            .picked
+                            .iter()
+                            .map(|stop| format!("{}-{} {}", stop.first, stop.last, stop.what))
+                            .collect();
+                        let File {
+                            ordinal,
+                            path,
+                            places,
+                            ..
+                        } = file;
+                        match picked.is_empty() {
+                            true => format!("{ordinal}. {path} {places}"),
+                            false => format!("{ordinal}. {path} {places} ({})", picked.join(", ")),
+                        }
+                    })
+                    .collect();
+                let which = match files.iter().any(|file| !file.picked.is_empty()) {
+                    true => {
+                        "The places named are the weightiest of those you picked and have not \
+                         shown: show those."
+                    }
+                    false => {
+                        "Pick for them the places that decide the rest: where a decision is \
+                         made, a rule is kept or broken, an error is handled, or the change can \
+                         be wrong; not the first ones of a file."
+                    }
+                };
+                format!(
+                    "[tool] The owner switched to {} for the rest of the walk. The files left \
+                     have room for {} where the plan counted {planned}: {}. {which} Skip a file \
+                     with no room whole, with one line saying what it holds, and move on. Lines \
+                     the owner asks about are shown whatever the room. {}",
+                    depth.a(),
+                    view::count(room as usize, "place", "places"),
+                    each.join("; "),
+                    depth.writing()
+                )
+            }
+            Self::Paced(depth, Rest::Nothing) => format!(
+                "[tool] The owner switched to {}. {}",
+                depth.a(),
+                depth.writing()
+            ),
         }
     }
 }
@@ -117,19 +208,44 @@ fn whose(observation: &Observation) -> String {
     }
 }
 
-/// The review's own state: news the agent has not heard yet and the kind of review. The plan,
-/// the walk and the batch live in the inner components.
+/// The review's own state: news the agent has not heard yet, the kind of review, how deep it goes
+/// and how the owner goes through it. The plan, the walk and the batch live in the inner
+/// components.
 #[derive(Debug, Default)]
 pub(crate) struct Review {
     news: Vec<News>,
     kind: Choice,
+    depth: Depth,
+    /// The depth the plan was proposed at.
+    planned: Depth,
+    /// The room the files left have, once the owner changed the depth during the walk.
+    room: Option<Room>,
+    pace: Pace,
 }
 
 impl Review {
     /// Takes in a tool's reply and returns the text for the agent, with what became of the kind
     /// it proposed.
-    pub(crate) fn hear(&mut self, reply: Reply) -> String {
+    pub(crate) fn hear(&mut self, inner: &impl Inner, mut reply: Reply) -> String {
         self.news.extend(reply.news);
+        match reply.made {
+            Some(Made::Plan) => {
+                self.planned = self.depth;
+                self.room = None;
+                if let Some(cap) = self.depth.cap() {
+                    reply.text.push_str(&format!(
+                        "\nIt is {}, whose plan has room for {cap} places in all.",
+                        self.depth.a()
+                    ));
+                }
+            }
+            Some(Made::Piece) => {
+                self.pace.shown();
+                reply.text.extend(astray(inner));
+                reply.text.extend(self.roomy(inner));
+            }
+            None => {}
+        }
         let Some(proposed) = reply.kind else {
             return reply.text;
         };
@@ -151,8 +267,115 @@ impl Review {
         format!("{}\n{said}", reply.text)
     }
 
+    #[cfg(test)]
     pub(crate) fn kind(&self) -> Choice {
         self.kind
+    }
+
+    /// What a tool call is held to.
+    pub(crate) fn terms(&self) -> Terms {
+        Terms {
+            kind: self.kind.kind(),
+            depth: self.depth,
+        }
+    }
+
+    /// The view, its plan named for the depth when the depth bounds it.
+    pub(crate) fn view(&self, inner: &impl Inner) -> View {
+        let mut view = view::render(inner, self.kind);
+        let plan = view.panes.iter_mut().find(|pane| pane.id == "plan");
+        if let (Some(plan), Some(_)) = (plan, self.depth.cap()) {
+            plan.title = format!("{} · {}", plan.title, self.depth.word());
+        }
+        view
+    }
+
+    /// What the agent hears of the room the current file has, after the owner changed the depth:
+    /// how much, or that the piece just shown is past it.
+    fn roomy(&self, inner: &impl Inner) -> Option<String> {
+        let position = inner.position();
+        let places = self.room.as_ref()?.of(position.at?.section)?;
+        let room = view::count(places as usize, "place", "places");
+        Some(match position.pieces > places {
+            false => format!(" At {}, this file has room for {room}.", self.depth.a()),
+            true => format!(
+                " That is past the {room} {} leaves this file: unless the owner asked for this \
+                 piece, skip what is left of the file with one line and call next_section.",
+                self.depth.a()
+            ),
+        })
+    }
+
+    /// The owner says how deep the review goes, which they may do at any time: the plan is held
+    /// to it, or the files left of the walk are given the room it leaves.
+    pub(crate) fn pace(&mut self, inner: &impl Inner, depth: Depth) -> Vec<Effect> {
+        self.depth = depth;
+        self.pace.restart();
+        self.news.retain(|news| !matches!(news, News::Paced(..)));
+        let spot = Spot::read(inner);
+        let then = "The agent hears it with your next message.";
+        let (rest, said) = match spot.position.stage {
+            Stage::Planning => {
+                let room = match depth.cap() {
+                    Some(cap) => format!("the plan has room for {cap} stops"),
+                    None => "the plan stops wherever there is a decision to look at".into(),
+                };
+                (Rest::Plan, format!("This is {}: {room}.", depth.a()))
+            }
+            Stage::Walking => {
+                let left = left(&spot);
+                let planned: u32 = left.iter().map(|left| left.planned).sum();
+                let paths: Vec<&str> = spot
+                    .parts()
+                    .iter()
+                    .flat_map(|part| &part.sections)
+                    .map(|section| section.path.as_str())
+                    .collect();
+                let path = |section: u32| paths.get(section as usize).copied().unwrap_or("");
+                let (room, picked) = fit(inner, &left, path, self.planned, depth);
+                let files = left.iter().zip(picked).map(|(left, picked)| File {
+                    ordinal: Ordinal::of(left.section),
+                    path: path(left.section).to_owned(),
+                    places: room.of(left.section).unwrap_or(0),
+                    picked,
+                });
+                let rest = Rest::Walk {
+                    files: files.collect(),
+                    planned,
+                };
+                let said = format!(
+                    "This is now {}: the {} left have room for {}, where the plan counted \
+                     {planned}.",
+                    depth.a(),
+                    view::count(left.len(), "file", "files"),
+                    view::count(room.total() as usize, "stop", "stops")
+                );
+                // At the depth it was planned at, the plan's own counts stand.
+                self.room = (depth != self.planned).then_some(room);
+                (rest, said)
+            }
+            Stage::Finished => (Rest::Nothing, format!("This is now {}.", depth.a())),
+        };
+        self.news.push(News::Paced(depth, rest));
+        vec![Effect::Notice(format!("{said} {then}"))]
+    }
+
+    /// Offers the owner the next depth the way their last pieces lean, when there is one.
+    fn offer(&self, leaning: Leaning) -> Option<Effect> {
+        let (depth, seen, more) = match leaning {
+            Leaning::Lighter => (self.depth.lighter()?, "moved straight on from", "fewer"),
+            Leaning::Deeper => (
+                self.depth.deeper()?,
+                "stopped to ask about or act on each of",
+                "more",
+            ),
+        };
+        Some(Effect::Notice(format!(
+            "You {seen} the last {} pieces. Type /{} to stop at {more} places in the files \
+             left, or carry on as you are.",
+            pace::RUN,
+            depth.word()
+        )))
     }
 
     /// Keeps the batch as a document. A PR review's comments go out without saying where each
@@ -199,12 +422,32 @@ impl Review {
         inner: &impl Inner,
         action: Action,
     ) -> Result<Vec<Effect>, String> {
+        let walking = matches!(inner.position().stage, Stage::Walking);
+        let mut leaning = None;
         let acted = match action {
-            Action::Said(remark) => self.said(remark),
-            Action::Picked(chosen) => pick::act(self, inner, chosen),
-            Action::Command(line) => Command::parse(&line).and_then(|c| c.run(self, inner)),
+            Action::Said(remark) => {
+                match remark.about.is_none() && pace::passing(&remark.text) {
+                    true if walking => leaning = self.pace.pass(),
+                    true => {}
+                    false => self.pace.stop(),
+                }
+                self.said(remark)
+            }
+            Action::Picked(chosen) => {
+                self.pace.stop();
+                pick::act(self, inner, chosen)
+            }
+            Action::Command(line) => Command::parse(&line).and_then(|command| {
+                if command.dwells() {
+                    self.pace.stop();
+                }
+                command.run(self, inner)
+            }),
         };
-        acted.map_err(|refusal| refusal.explain(Reader::Owner))
+        let offer = leaning.and_then(|leaning| self.offer(leaning));
+        acted
+            .map(|effects| offer.into_iter().chain(effects).collect())
+            .map_err(|refusal| refusal.explain(Reader::Owner))
     }
 
     fn said(&mut self, remark: Remark) -> Result<Vec<Effect>, Refusal> {
@@ -368,6 +611,98 @@ impl Review {
     }
 }
 
+/// The stops picked in the file at `path` that no piece shown has met.
+fn unshown(inner: &impl Inner, path: &str) -> Vec<Stop> {
+    let shown: Vec<_> = inner.accounts().into_iter().map(|a| a.piece.span).collect();
+    let met = |stop: &Stop| {
+        shown
+            .iter()
+            .any(|span| span.path == path && stop.meets(span))
+    };
+    let stops = inner.stops(|stops| stops.of(path).to_vec());
+    stops.into_iter().filter(|stop| !met(stop)).collect()
+}
+
+/// What the agent hears when the piece just shown is none of the places it picked in the file,
+/// and some of those are still to show.
+fn astray(inner: &impl Inner) -> Option<String> {
+    let span = inner.position().piece?.span;
+    let picked = inner.stops(|stops| stops.of(&span.path).to_vec());
+    if picked.is_empty() || picked.iter().any(|stop| stop.meets(&span)) {
+        return None;
+    }
+    let waiting: Vec<String> = unshown(inner, &span.path)
+        .iter()
+        .map(|stop| format!("{}-{} {}", stop.first, stop.last, stop.what))
+        .collect();
+    (!waiting.is_empty()).then(|| {
+        format!(
+            " It is none of the places you picked in this file, of which these wait: {}. Show \
+             those next, unless the owner asked for this one.",
+            waiting.join(", ")
+        )
+    })
+}
+
+/// The room `depth` leaves the sections left of a plan made at `from`, and the stops kept in
+/// each. Where the plan named its places, the weightiest not yet shown are kept; where it only
+/// counted them, each section keeps its share.
+fn fit<'a>(
+    inner: &impl Inner,
+    left: &[Left],
+    path: impl Fn(u32) -> &'a str,
+    from: Depth,
+    depth: Depth,
+) -> (Room, Vec<Vec<Stop>>) {
+    let scaled = Room::scale(left, from, depth);
+    let named = left
+        .iter()
+        .all(|left| inner.stops(|stops| !stops.of(path(left.section)).is_empty()));
+    let waiting: Vec<Vec<Stop>> = left
+        .iter()
+        .map(|left| unshown(inner, path(left.section)))
+        .collect();
+    let shown: u32 = left.iter().map(|left| left.shown).sum();
+    let keep = scaled.total().saturating_sub(shown) as usize;
+    let all: usize = waiting.iter().map(Vec::len).sum();
+    if !named {
+        return (scaled, left.iter().map(|_| Vec::new()).collect());
+    }
+    if keep >= all {
+        return (scaled, waiting);
+    }
+    let sections: Vec<(u32, &[Stop])> = left
+        .iter()
+        .zip(&waiting)
+        .map(|(left, stops)| (left.section, stops.as_slice()))
+        .collect();
+    let kept = stops::kept(&sections, keep);
+    let room = left.iter().zip(&kept).map(|(left, (section, kept))| {
+        let kept = u32::try_from(kept.len()).unwrap_or(u32::MAX);
+        (*section, left.shown + kept)
+    });
+    let room = Room::given(room.collect());
+    (room, kept.into_iter().map(|(_, kept)| kept).collect())
+}
+
+/// The sections still to be walked, as a change of depth weighs them.
+fn left(spot: &Spot) -> Vec<Left> {
+    let sections = spot.parts().iter().flat_map(|part| &part.sections);
+    let left = (0..).zip(sections).filter_map(|(index, section)| {
+        let shown = match section.progress {
+            Progress::Current => spot.position.pieces,
+            Progress::Pending => 0,
+            Progress::Walked | Progress::Delegated => return None,
+        };
+        Some(Left {
+            section: index,
+            planned: section.decisions,
+            shown,
+        })
+    });
+    left.collect()
+}
+
 /// What the owner hands to the agent to review alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -506,7 +841,7 @@ mod tests {
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
         assert_eq!(manifest.tools.len(), 12);
-        assert_eq!(manifest.commands.len(), 12);
+        assert_eq!(manifest.commands.len(), 15);
     }
 
     #[test]
@@ -1146,11 +1481,15 @@ mod tests {
     fn news_goes_ahead_of_a_begin() {
         let fake = Fake::planned(&["a.rs"]);
         let mut review = Review::default();
-        review.hear(Reply {
-            text: String::new(),
-            news: Some(News::Reopened("a".into())),
-            kind: None,
-        });
+        review.hear(
+            &Fake::default(),
+            Reply {
+                text: String::new(),
+                news: Some(News::Reopened("a".into())),
+                kind: None,
+                made: None,
+            },
+        );
         let effects = command(&mut review, &fake, "begin").unwrap();
         let [Effect::Tell(text)] = effects.as_slice() else {
             panic!("one tell expected")
@@ -1161,11 +1500,15 @@ mod tests {
     #[test]
     fn a_finished_walk_is_told_with_the_next_remark() {
         let mut review = Review::default();
-        let text = review.hear(Reply {
-            text: "a.rs is walked.".into(),
-            news: Some(News::Finished),
-            kind: None,
-        });
+        let text = review.hear(
+            &Fake::default(),
+            Reply {
+                text: "a.rs is walked.".into(),
+                news: Some(News::Finished),
+                kind: None,
+                made: None,
+            },
+        );
         assert_eq!(text, "a.rs is walked.");
         assert_eq!(
             say(&mut review, &Fake::finished(), "and now?"),
@@ -1176,11 +1519,15 @@ mod tests {
     use crate::kind::Kind as ReviewKind;
 
     fn proposed(review: &mut Review, kind: ReviewKind) -> String {
-        review.hear(Reply {
-            text: "The plan awaits.".into(),
-            news: None,
-            kind: Some(kind),
-        })
+        review.hear(
+            &Fake::default(),
+            Reply {
+                text: "The plan awaits.".into(),
+                news: None,
+                kind: Some(kind),
+                made: Some(Made::Plan),
+            },
+        )
     }
 
     #[test]
@@ -1268,7 +1615,7 @@ mod tests {
             command(&mut Review::default(), &Fake::walking(), "go"),
             Err(
                 "There is no command \"go\". The commands are begin, delegate, adopt, reopen, \
-                 remove, aside, answer, batch, dismiss, restore, kind, end."
+                 remove, aside, answer, batch, dismiss, restore, kind, skim, standard, thorough, end."
                     .into()
             )
         );
@@ -1387,5 +1734,282 @@ mod tests {
                 && text.contains("\n[tool] The owner confirmed your recommendation 2"),
             "{text}"
         );
+    }
+}
+
+#[cfg(test)]
+mod pacing {
+    use super::*;
+    use crate::bindings::exports::quack::skill::session::Body;
+    use crate::fake::{Fake, ready};
+
+    fn act(review: &mut Review, fake: &Fake, action: Action) -> Vec<Effect> {
+        review.act(fake, action).unwrap()
+    }
+
+    fn command(review: &mut Review, fake: &Fake, line: &str) -> Vec<Effect> {
+        act(review, fake, Action::Command(line.into()))
+    }
+
+    fn say(review: &mut Review, fake: &Fake, text: &str) -> Vec<Effect> {
+        let about = None;
+        let text = text.into();
+        act(review, fake, Action::Said(Remark { text, about }))
+    }
+
+    /// The agent shows these lines of the current file, and hears this.
+    fn show(review: &mut Review, fake: &Fake, path: &str, first: u32) -> String {
+        let args = format!(
+            r#"{{"path": "{path}", "first": {first}, "last": {}, "title": "t{first}"}}"#,
+            first + 1
+        );
+        let reply = ready(tools::call(fake, review.terms(), "show", &args));
+        review.hear(fake, reply.unwrap())
+    }
+
+    /// The agent shows a piece and the owner leaves it with these words, `times` over.
+    fn leave(review: &mut Review, fake: &Fake, words: &[&str], times: u32) -> Vec<Effect> {
+        let mut last = Vec::new();
+        for n in 0..times {
+            show(review, fake, "a.rs", 1 + 2 * n);
+            for word in words {
+                last = say(review, fake, word);
+            }
+        }
+        last
+    }
+
+    #[test]
+    fn a_depth_chosen_while_planning_bounds_the_plan_and_reaches_the_agent() {
+        let fake = Fake::default();
+        let mut review = Review::default();
+        assert_eq!(
+            command(&mut review, &fake, "standard"),
+            [Effect::Notice(
+                "This is a standard review: the plan has room for 30 stops. The agent hears it \
+                 with your next message."
+                    .into()
+            )]
+        );
+        command(&mut review, &fake, "skim");
+        assert_eq!(
+            say(&mut review, &fake, "Review this."),
+            [Effect::Tell(
+                "[tool] The owner chose a skim. Its plan has room for 12 places in all: keep \
+                 the ones that decide the rest and name what you drop in left_out with the \
+                 reason. If the plan you proposed counts more, propose it again within that. \
+                 At a skim, write the ◆ line and at most one more marked line of a piece, with \
+                 no fold unless the owner asks, and give only concerns and recommendations in \
+                 your read.\nReview this."
+                    .into()
+            )]
+        );
+        let plan = |places: u32| {
+            let named: Vec<String> = (0..places)
+                .map(|n| {
+                    format!(
+                        r#"{{"first": {}, "last": {}, "what": "p{n}", "why": "It decides.",
+                            "weight": "key"}}"#,
+                        1 + 2 * n,
+                        2 + 2 * n
+                    )
+                })
+                .collect();
+            let args = format!(
+                r#"{{"synopsis": "It.", "parts": [{{"title": "all", "about": "It.",
+                    "sections": [{{"path": "a.rs", "places": [{}]}}]}}]}}"#,
+                named.join(",")
+            );
+            ready(tools::call(&fake, review.terms(), "propose_plan", &args))
+                .map_err(|refusal| refusal.explain(Reader::Agent))
+        };
+        assert_eq!(
+            plan(13).unwrap_err(),
+            "This is a skim, whose plan has room for 12 places in all, and this one counts 13. \
+             Keep the places that decide the rest, name what you drop in left_out with the \
+             reason, and propose the plan again. Only the owner makes the review deeper."
+        );
+        let counted = r#"{"synopsis": "It.", "parts": [{"title": "all", "about": "It.",
+                          "sections": [{"path": "a.rs", "decisions": 2}]}]}"#;
+        let only = ready(tools::call(&fake, review.terms(), "propose_plan", counted));
+        assert_eq!(
+            only.unwrap_err().explain(Reader::Agent),
+            "This is a skim, so the plan names the places it stops at and why each deserves the \
+             owner's attention, and it only counts those of a.rs. Give them in places, each \
+             with its lines, what is there, why, and its weight."
+        );
+        let heard = review.hear(&fake, plan(12).unwrap());
+        assert!(
+            heard.ends_with("\nIt is a skim, whose plan has room for 12 places in all."),
+            "{heard}"
+        );
+        assert_eq!(review.view(&fake).panes[0].title, "Plan · skim");
+    }
+
+    #[test]
+    fn a_review_where_nobody_said_is_thorough_and_bounds_nothing() {
+        let fake = Fake::planned(&["a.rs"]);
+        let review = Review::default();
+        assert_eq!(review.terms().depth, Depth::Thorough);
+        assert_eq!(review.view(&fake).panes[0].title, "Plan");
+    }
+
+    #[test]
+    fn a_depth_chosen_during_the_walk_gives_the_files_left_their_room() {
+        let fake = Fake::walking();
+        let mut review = Review::default();
+        show(&mut review, &fake, "a.rs", 1);
+        assert_eq!(
+            command(&mut review, &fake, "skim"),
+            [Effect::Notice(
+                "This is now a skim: the 3 files left have room for 2 stops, where the plan \
+                 counted 6. The agent hears it with your next message."
+                    .into()
+            )]
+        );
+        assert_eq!(
+            say(&mut review, &fake, "next"),
+            [Effect::Tell(
+                "[tool] The owner switched to a skim for the rest of the walk. The files left \
+                 have room for 2 places where the plan counted 6: 1. a.rs 1; 2. b.rs 1; 3. c.rs \
+                 0. Pick for them the places that decide the rest: where a decision is made, a \
+                 rule is kept or broken, an error is handled, or the change can be wrong; not \
+                 the first ones of a file. Skip a file with no room whole, with one line saying \
+                 what it holds, and move on. Lines the owner asks about are \
+                 shown whatever the room. At a skim, write the ◆ line and at most one more \
+                 marked line of a piece, with no fold unless the owner asks, and give only \
+                 concerns and recommendations in your read.\nnext"
+                    .into()
+            )]
+        );
+        let past = show(&mut review, &fake, "a.rs", 5);
+        assert!(
+            past.ends_with(
+                " That is past the 1 place a skim leaves this file: unless the owner asked for \
+                 this piece, skip what is left of the file with one line and call next_section."
+            ),
+            "{past}"
+        );
+        command(&mut review, &fake, "thorough");
+        let roomy = show(&mut review, &fake, "a.rs", 9);
+        assert!(!roomy.contains("room for"), "{roomy}");
+        command(&mut review, &fake, "standard");
+        let half = show(&mut review, &fake, "a.rs", 13);
+        assert!(
+            half.contains(" That is past the 3 places a standard review"),
+            "{half}"
+        );
+    }
+
+    #[test]
+    fn a_lighter_depth_keeps_the_weightiest_places_the_plan_picked() {
+        let fake = Fake::default();
+        let mut review = Review::default();
+        let place = |first: u32, what: &str, weight: &str| {
+            format!(
+                r#"{{"first": {first}, "last": {}, "what": "{what}", "why": "It decides.",
+                    "weight": "{weight}"}}"#,
+                first + 1
+            )
+        };
+        let args = format!(
+            r#"{{"synopsis": "It.", "parts": [{{"title": "all", "about": "It.", "sections": [
+                {{"path": "a.rs", "places": [{}, {}, {}]}},
+                {{"path": "b.rs", "places": [{}, {}]}}]}}]}}"#,
+            place(1, "the type", "notable"),
+            place(11, "the check", "key"),
+            place(21, "the getter", "minor"),
+            place(1, "the caller", "minor"),
+            place(11, "the retry", "key"),
+        );
+        let reply = ready(tools::call(&fake, review.terms(), "propose_plan", &args));
+        review.hear(&fake, reply.unwrap());
+        let plan = review.view(&fake).panes.remove(0);
+        let Body::Items(outline) = plan.body else {
+            panic!("the plan is a list");
+        };
+        assert_eq!(
+            outline.items[1].detail[2..],
+            [
+                "1-2 the type (notable): It decides.",
+                "11-12 the check (key): It decides.",
+                "21-22 the getter (minor): It decides."
+            ]
+        );
+        command(&mut review, &fake, "begin");
+        assert!(!show(&mut review, &fake, "a.rs", 1).contains("none of the places"));
+        let astray = show(&mut review, &fake, "a.rs", 41);
+        assert!(
+            astray.ends_with(
+                " It is none of the places you picked in this file, of which these wait: 11-12 \
+                 the check, 21-22 the getter. Show those next, unless the owner asked for this \
+                 one."
+            ),
+            "{astray}"
+        );
+        command(&mut review, &fake, "skim");
+        let Effect::Tell(told) = say(&mut review, &fake, "next").remove(0) else {
+            panic!("the agent is told");
+        };
+        assert!(
+            told.contains(
+                "have room for 3 places where the plan counted 5: 1. a.rs 3 (11-12 the check); \
+                 2. b.rs 0. The places named are the weightiest of those you picked and have \
+                 not shown: show those."
+            ),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn pieces_passed_in_a_row_are_offered_a_lighter_depth_once_and_not_below_a_skim() {
+        let fake = Fake::walking();
+        let mut review = Review::default();
+        assert_eq!(
+            leave(&mut review, &fake, &["next"], 3),
+            [Effect::Tell("next".into())]
+        );
+        assert_eq!(
+            leave(&mut review, &fake, &["okay, next"], 1),
+            [
+                Effect::Notice(
+                    "You moved straight on from the last 4 pieces. Type /standard to stop at \
+                     fewer places in the files left, or carry on as you are."
+                        .into()
+                ),
+                Effect::Tell("okay, next".into())
+            ]
+        );
+        assert_eq!(leave(&mut review, &fake, &["next"], 4).len(), 1);
+        command(&mut review, &fake, "skim");
+        let skimmed = leave(&mut review, &fake, &["next"], 6);
+        assert!(matches!(&skimmed[..], [Effect::Tell(_)]), "{skimmed:?}");
+    }
+
+    #[test]
+    fn pieces_asked_about_in_a_row_are_offered_a_deeper_one() {
+        let fake = Fake::walking();
+        let mut review = Review::default();
+        command(&mut review, &fake, "standard");
+        let asked = leave(&mut review, &fake, &["Why a loop here?", "next"], 4);
+        assert_eq!(
+            asked[0],
+            Effect::Notice(
+                "You stopped to ask about or act on each of the last 4 pieces. Type /thorough \
+                 to stop at more places in the files left, or carry on as you are."
+                    .into()
+            )
+        );
+        let mixed = leave(&mut review, &fake, &["next"], 3);
+        assert!(matches!(&mixed[..], [Effect::Tell(_)]), "{mixed:?}");
+    }
+
+    #[test]
+    fn nothing_is_offered_before_the_walk() {
+        let fake = Fake::planned(&["a.rs"]);
+        let mut review = Review::default();
+        for _ in 0..6 {
+            assert_eq!(say(&mut review, &fake, "next").len(), 1);
+        }
     }
 }

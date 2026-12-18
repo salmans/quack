@@ -1,6 +1,7 @@
 use crate::bindings::exports::quack::skill::session::{self, Effect};
 use crate::bindings::quack::batch::findings;
 use crate::bindings::quack::feedback::reads;
+use crate::depth::Depth;
 use crate::inner::Inner;
 use crate::kind::Kind;
 use crate::pick::{self, Entry, FindingVerb, Findings, Handling, Line, Opinions, Treatment};
@@ -13,6 +14,8 @@ use crate::text::{Asked, Known, Noted, Ordinal, Reference, Text};
 pub(crate) enum Command {
     Begin,
     Kind(Kind),
+    /// How deep the review goes from here on.
+    Depth(Depth),
     Delegate(Target),
     /// A verb of the batch box, done to a finding named in the command.
     Verb(FindingVerb, Reference),
@@ -52,7 +55,7 @@ pub(crate) struct Spec {
     parse: fn(&mut Words<'_>) -> Option<Command>,
 }
 
-static SPECS: [Spec; 12] = [
+static SPECS: [Spec; 15] = [
     Spec {
         name: "begin",
         args: "",
@@ -147,6 +150,28 @@ static SPECS: [Spec; 12] = [
         parse: |words| Some(Command::Kind(Kind::find(words.word()?)?)),
     },
     Spec {
+        name: Depth::Skim.word(),
+        args: "",
+        about: "Makes the review a skim from here on: the plan, or the files left of the walk, \
+                keep about a quarter of the places a thorough review stops at, and the agent \
+                writes a line or two of each.",
+        parse: |_| Some(Command::Depth(Depth::Skim)),
+    },
+    Spec {
+        name: Depth::Standard.word(),
+        args: "",
+        about: "Makes the review a standard one from here on: the plan, or the files left of \
+                the walk, keep about half of the places a thorough review stops at.",
+        parse: |_| Some(Command::Depth(Depth::Standard)),
+    },
+    Spec {
+        name: Depth::Thorough.word(),
+        args: "",
+        about: "Makes the review thorough from here on: it stops wherever there is a decision \
+                to look at, and the agent says what each piece assumes.",
+        parse: |_| Some(Command::Depth(Depth::Thorough)),
+    },
+    Spec {
         name: "end",
         args: "",
         about: "Closes quack and erases this session for good: its log, the batch and every \
@@ -202,6 +227,15 @@ impl Command {
             .ok_or(Refusal::Usage(spec))
     }
 
+    /// Whether giving the command is the owner dwelling on the piece on screen, where one that
+    /// only steers the review is not.
+    pub(crate) fn dwells(&self) -> bool {
+        !matches!(
+            self,
+            Self::Begin | Self::Kind(_) | Self::Depth(_) | Self::Batch | Self::End
+        )
+    }
+
     pub(crate) fn run(
         self,
         review: &mut Review,
@@ -210,6 +244,7 @@ impl Command {
         match self {
             Self::Begin => review.begin(inner),
             Self::Kind(kind) => review.choose(inner, kind),
+            Self::Depth(depth) => Ok(review.pace(inner, depth)),
             Self::Delegate(target) => review.delegate(inner, target),
             Self::Verb(verb, finding) => {
                 let entry = Entry::Finding(finding.resolve(inner)?);
@@ -564,7 +599,7 @@ mod tests {
             parse("  "),
             Err(
                 "Type a command. The commands are begin, delegate, adopt, reopen, remove, aside, answer, \
-                 batch, dismiss, restore, kind, end."
+                 batch, dismiss, restore, kind, skim, standard, thorough, end."
                     .into()
             )
         );
@@ -608,7 +643,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
-                "dismiss", "restore", "kind", "end"
+                "dismiss", "restore", "kind", "skim", "standard", "thorough", "end"
             ]
         );
         assert_eq!(

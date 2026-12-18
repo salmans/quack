@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, Spacing};
 use crate::message;
-use crate::style::{CLOSED, ERROR, MORE, NOTICE, REMARK, RULE, Role, TOOL};
+use crate::style::{CLOSED, Duck, ERROR, MORE, REMARK, RULE, Role, TOOL};
 use crate::wrap::{Cell, clip, hanging, wrap_styled};
 
 /// What the agent did or quack said: a block of the agent's text, a tool line, a notice, an error.
@@ -75,6 +75,8 @@ pub(crate) struct Conversation {
     pub(crate) scroll: Scroll,
     /// The folds the owner has open; every other one is closed.
     open: BTreeSet<Fold>,
+    /// How a notice opens.
+    pub(crate) duck: Duck,
 }
 
 /// A conversation as the caller keeps it between runs: what came before the first turn and the
@@ -132,6 +134,7 @@ impl Conversation {
             agent: Agent::Idle,
             scroll: Scroll::Latest,
             open: BTreeSet::new(),
+            duck: Duck::default(),
         }
     }
 
@@ -293,7 +296,7 @@ impl Conversation {
                     continue;
                 }
                 Entry::Notice(text) => {
-                    let marker = (NOTICE, Role::Warning);
+                    let marker = (self.duck.mark(), Role::Warning);
                     rows.lines.extend(prefixed(marker, text, Role::Text, width));
                 }
                 Entry::Error(text) => {
@@ -791,7 +794,7 @@ mod tests {
         assert_eq!(
             shown(&three())[..17],
             [
-                "• Session 1 has started.",
+                "🦆 Session 1 has started.",
                 &rule,
                 "",
                 "▌ Where does it start?",
@@ -818,7 +821,7 @@ mod tests {
         assert_eq!(
             laid(&three(), Spacing::Tight)[..8],
             [
-                "• Session 1 has started.",
+                "🦆 Session 1 has started.",
                 &rule,
                 "▌ Where does it start?",
                 "In main.",
@@ -852,15 +855,39 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_opens_with_the_duck_drawn_in_ascii_where_no_emoji_shows() {
+        let mut talk = Conversation::new();
+        talk.duck = Duck::Ascii;
+        talk.push(Entry::Notice(
+            "batch.md is kept in the session's directory.".into(),
+        ));
+        assert_eq!(
+            shown(&talk),
+            [">(') batch.md is kept in the session's", "     directory."]
+        );
+        talk.duck = Duck::Emoji;
+        assert_eq!(
+            shown(&talk),
+            ["🦆 batch.md is kept in the session's", "   directory."]
+        );
+    }
+
+    #[test]
     fn a_notice_between_turns_ends_the_turn_it_follows() {
         let mut talk = three();
         talk.push(Entry::Notice("batch.md is kept.".into()));
         let rows = shown(&talk);
-        assert_eq!(rows.last().map(String::as_str), Some("• batch.md is kept."));
+        assert_eq!(
+            rows.last().map(String::as_str),
+            Some("🦆 batch.md is kept.")
+        );
         talk.open(Opener::Remark(remark("next")));
         let rows = shown(&talk);
         let n = rows.len();
-        assert_eq!(rows[n - 4..n - 2], ["• batch.md is kept.", &"─".repeat(40)]);
+        assert_eq!(
+            rows[n - 4..n - 2],
+            ["🦆 batch.md is kept.", &"─".repeat(40)]
+        );
     }
 
     #[test]

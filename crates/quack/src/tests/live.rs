@@ -19,7 +19,7 @@ use crate::talk::Heard;
 use crate::terms::Terms;
 
 /// Every skill tool call in order: the tool, its arguments, and what the skill answered.
-type Calls = Arc<Mutex<Vec<(String, String, Result<String, String>)>>>;
+pub(super) type Calls = Arc<Mutex<Vec<(String, String, Result<String, String>)>>>;
 
 const TURN: Duration = Duration::from_secs(240);
 
@@ -161,7 +161,7 @@ pub fn kelvin(celsius: Celsius) -> f64 {
 }
 ";
 
-fn git(dir: &Path, args: &[&str]) {
+pub(super) fn git(dir: &Path, args: &[&str]) {
     let status = std::process::Command::new("git")
         .args([
             "-c",
@@ -184,6 +184,12 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// A bench over `repo` with the real agent on haiku, its skill calls recorded in `calls`.
 async fn haiku(repo: &Path, calls: &Calls) -> Bench {
+    opened(repo, calls, Vec::new()).await
+}
+
+/// A bench over `repo` with the real agent on haiku, its skill calls recorded in `calls`, the
+/// skill given these commands first.
+pub(super) async fn opened(repo: &Path, calls: &Calls, commands: Vec<String>) -> Bench {
     let shelf = Shelf::new();
     let mut session = shelf.create(repo).await;
     let manifest = session.describe().await.unwrap();
@@ -208,13 +214,13 @@ async fn haiku(repo: &Path, calls: &Calls) -> Bench {
         (inbox, inputs),
         agent,
         Editor::Unset,
-        (Opening::New(None), &Notes::default(), Found::Off),
+        (Opening::New(commands), &Notes::default(), Found::Off),
     )
     .await
 }
 
 /// The arguments of the last successful call to `tool`.
-fn last_args(calls: &Calls, tool: &str) -> Option<serde_json::Value> {
+pub(super) fn last_args(calls: &Calls, tool: &str) -> Option<serde_json::Value> {
     let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
     let (_, args, _) = calls
         .iter()
@@ -242,7 +248,7 @@ fn shown(calls: &Calls) -> Vec<(String, u64, u64)> {
 
 /// Says the line as the owner and hands the core everything until the agent is idle again,
 /// printing the transcript as it goes.
-async fn turn(bench: &mut Bench, calls: &Calls, line: &str) {
+pub(super) async fn turn(bench: &mut Bench, calls: &Calls, line: &str) {
     eprintln!("\n=== owner: {line}");
     let before = calls.lock().unwrap_or_else(PoisonError::into_inner).len();
     assert!(matches!(bench.line(line).await, Flow::Go));

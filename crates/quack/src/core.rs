@@ -93,9 +93,24 @@ impl Parting {
 /// How the session came to the screen.
 #[derive(Debug, Clone)]
 pub(crate) enum Opening {
-    /// A new session, with the command the owner gave on the command line, if any.
-    New(Option<String>),
+    /// A new session, with the commands the skill is given before anything else.
+    New(Vec<String>),
     Resumed,
+}
+
+impl Opening {
+    /// A new session opens at the depth of this name, when the skill has a command for it.
+    pub(crate) fn at(self, depth: &str, manifest: &Manifest) -> Self {
+        match self {
+            Self::New(mut commands)
+                if manifest.commands.iter().any(|known| known.name == depth) =>
+            {
+                commands.insert(0, depth.to_owned());
+                Self::New(commands)
+            }
+            opening => opening,
+        }
+    }
 }
 
 /// What became of keeping the conversation with the session.
@@ -238,13 +253,13 @@ impl Core {
 
     /// Greets the owner, naming the notes in force and saying what was found of the editor, and
     /// shows the session's view, which a follower is sent to, in the arrangement kept, after
-    /// giving the skill the command the owner gave at launch.
+    /// giving the skill the commands it starts with.
     pub(crate) async fn open(&mut self, opening: Opening, notes: &Notes, found: Found) -> Flow {
         let id = self.session.id();
-        let mut launched = None;
+        let mut launched = Vec::new();
         let mut greeting = match opening {
-            Opening::New(command) => {
-                launched = command;
+            Opening::New(commands) => {
+                launched = commands;
                 format!(
                     "Session {id} has started. Tell the agent below what to review; Tab moves \
                      between panes and C-x C-c quits."
@@ -288,7 +303,7 @@ impl Core {
             Ok(arrangement) => self.screen.arrange(arrangement),
             Err(notice) => self.screen.notice(&notice),
         }
-        if let Some(line) = launched {
+        for line in launched {
             match self.act(Action::Command(line)).await {
                 Flow::Go => {}
                 flow => return flow,

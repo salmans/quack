@@ -181,7 +181,7 @@ async fn the_opening_notice_names_the_notes_in_force() {
         mpsc::unbounded_channel(),
         Agent::scripted(Script::new()),
         Editor::Unset,
-        (Opening::New(None), &notes, Found::Off),
+        (Opening::New(Vec::new()), &notes, Found::Off),
     )
     .await;
     let screen = bench.rows().join(" ");

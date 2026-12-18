@@ -34,7 +34,7 @@ async fn kept(kept: &str) -> Bench {
         mpsc::unbounded_channel(),
         Agent::scripted(script()),
         Editor::Unset,
-        (Opening::New(None), &Notes::default(), Found::Off),
+        (Opening::New(Vec::new()), &Notes::default(), Found::Off),
     )
     .await
 }

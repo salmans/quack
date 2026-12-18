@@ -18,6 +18,7 @@ cargo test -p host --test session a_trap    # tests whose name matches
 cargo run -p tui --example demo             # the interface on a scripted fixture, no agent
 cargo run -p quack -- <dir>                 # a real session (needs `just components`)
 just install                   # release binary on PATH and the skill under ~/.local/share/quack
+just eval                      # the real agent planning a seeded change at each depth, scored over runs; uses quota
 cargo test -p quack live -- --ignored --nocapture   # live tests against the real CLI; they use subscription quota
 ```
 
@@ -37,7 +38,9 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   each piece shown, what reviewers wrote on the forge, and what the owner made of each observation (a recommendation reaches the batch only once the
   owner confirms it), `github` knows GitHub (a pull request's reference, its API paths and answers, the ref
   its head is kept under) and is the only component that imports `forge`, `review` is the skill: it maps tools, commands and verbs onto the other four and renders
-  the view. Its `change.rs` reads the diff of the file on screen, through `history`, from the base the plan or the
+  the view. Its `depth.rs` is the one table of the depths (a plan's room, the share a change of depth leaves the files
+  left), `stops.rs` the places a plan picked with their weights, and `pace.rs` how the owner leaves each piece,
+  from which the review offers another depth; all three are rebuilt by replay. Its `change.rs` reads the diff of the file on screen, through `history`, from the base the plan or the
   pull request gives; the agent never marks a change. Each has `bindings.rs` (the only declaration of
   contract types), logic modules that take imports as traits, and a thin `glue.rs`.
 - `crates/host` runs a skill with wasmtime. A `Session` is an event log: every `call` and `act` is written

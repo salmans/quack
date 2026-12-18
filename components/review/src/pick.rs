@@ -9,6 +9,7 @@ use crate::command;
 use crate::inner::Inner;
 use crate::refusal::Refusal;
 use crate::review::{Review, Target};
+use crate::stops::Stop;
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
 use crate::view::{self, Chapter};
 
@@ -148,8 +149,8 @@ pub(crate) struct Parts;
 pub(crate) enum Row {
     /// A part with its place in the plan.
     Part(Ordinal, Part),
-    /// A section with its place across the plan.
-    Section(Ordinal, Section),
+    /// A section with its place across the plan and the places picked in it.
+    Section(Ordinal, Section, Vec<Stop>),
     /// Lines the agent skipped in a section, with the section's place and path.
     Skimmed(Ordinal, String, Skim),
     /// The heading over what is left out, with how many things are.
@@ -206,7 +207,8 @@ impl Listing for Parts {
         {
             rows.push(Row::Part(ordinal, part.clone()));
             for (ordinal, section) in sections {
-                rows.push(Row::Section(ordinal, section.clone()));
+                let stops = inner.stops(|stops| stops.of(&section.path).to_vec());
+                rows.push(Row::Section(ordinal, section.clone(), stops));
                 rows.extend(
                     section
                         .skims
@@ -227,7 +229,7 @@ impl Listing for Parts {
     /// The files done, of those planned.
     fn tally(rows: &[Row]) -> String {
         let sections = rows.iter().filter_map(|row| match row {
-            Row::Section(_, section) => Some(section),
+            Row::Section(_, section, _) => Some(section),
             _ => None,
         });
         let (done, all) = view::finished(sections);
@@ -238,7 +240,7 @@ impl Listing for Parts {
     fn id(row: &Row) -> String {
         match row {
             Row::Part(ordinal, _) => format!("part {ordinal}"),
-            Row::Section(ordinal, _) => ordinal.to_string(),
+            Row::Section(ordinal, ..) => ordinal.to_string(),
             Row::Skimmed(ordinal, _, skim) => {
                 format!("{ordinal} skipped {}-{}", skim.first, skim.last)
             }
@@ -250,7 +252,7 @@ impl Listing for Parts {
     fn label(row: &Row) -> String {
         match row {
             Row::Part(ordinal, part) => format!("{ordinal}. {}", part.title),
-            Row::Section(_, section) => section.path.clone(),
+            Row::Section(_, section, _) => section.path.clone(),
             Row::Skimmed(_, _, skim) => match &skim.hint {
                 Some(hint) => hint.clone(),
                 None => format!("Lines {} to {}, skipped.", skim.first, skim.last),
@@ -263,7 +265,13 @@ impl Listing for Parts {
     fn detail(row: &Row) -> Vec<String> {
         match row {
             Row::Part(_, part) => vec![part.about.clone(), view::done(part)],
-            Row::Section(_, section) => view::section_lines(section),
+            Row::Section(_, section, stops) => {
+                let picked = stops.iter().map(Stop::line);
+                view::section_lines(section)
+                    .into_iter()
+                    .chain(picked)
+                    .collect()
+            }
             Row::Skimmed(_, path, skim) => vec![format!(
                 "Lines {} to {} of {path}, skipped without a walk-through.",
                 skim.first, skim.last
@@ -288,7 +296,7 @@ impl Listing for Parts {
                     Tone::Settled
                 }
             }
-            Row::Section(_, section) => match section.progress {
+            Row::Section(_, section, _) => match section.progress {
                 Progress::Pending => Tone::Plain,
                 Progress::Current => Tone::Pending,
                 Progress::Walked => Tone::Settled,
@@ -313,7 +321,7 @@ impl Listing for Parts {
             Row::Part(ordinal, part) if part.sections.iter().any(open) => {
                 vec![PlanVerb::Delegate(Target::Part(*ordinal))]
             }
-            Row::Section(ordinal, section) if open(section) => {
+            Row::Section(ordinal, section, _) if open(section) => {
                 vec![PlanVerb::Delegate(Target::Section(*ordinal))]
             }
             Row::Skimmed(_, path, skim) => {

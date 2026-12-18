@@ -22,7 +22,7 @@ use crate::shell::{self, Interrupt};
 use crate::store::{self, Store};
 use crate::talk::Talk;
 use crate::terms::Terms;
-use tui::{Colour, Depth, Look, Theme};
+use tui::{Colour, Depth, Duck, Look, Theme};
 
 /// Carries out the command line and says what to tell the owner at the end.
 pub(crate) async fn run(args: impl IntoIterator<Item = String>) -> Result<Parting, Failure> {
@@ -52,7 +52,12 @@ pub(crate) async fn run(args: impl IntoIterator<Item = String>) -> Result<Partin
             let store = Store::locate()?;
             let session = store.create(&runtime()?, &component, &review.dir).await?;
             let launched = review.kind.map(|kind| format!("kind {kind}"));
-            start(session, standing, Opening::New(launched)).await
+            start(
+                session,
+                standing,
+                Opening::New(launched.into_iter().collect()),
+            )
+            .await
         }
         Invocation::Resume(resume) => {
             let standing = standing(resume.flags).await?;
@@ -114,6 +119,7 @@ async fn start(
         .await
         .map_err(|unread| Failure::Notes(id, unread))?;
     let terms = Terms::read(&manifest).map_err(Failure::Manifest)?;
+    let opening = opening.at(settings.depth.value.word(), &manifest);
     let (inbox, mut inputs) = mpsc::unbounded_channel();
     let tools = ToolServer::start(terms.tools.clone(), core::serve(inbox.clone()))
         .await
@@ -148,6 +154,7 @@ async fn start(
         colour: Colour::detect(),
         depth,
         tint: settings.highlight.value.tint(depth),
+        duck: Duck::detect(),
     };
     let place = Place::locate()?;
     let mut core = Core::new(

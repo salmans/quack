@@ -265,7 +265,7 @@ mod tests {
                 "model = \"haiku\"\ncolour = \"red\"",
                 2,
                 "There is no setting named \"colour\"; the settings are model, follow, theme, \
-                 highlight, zoom and changes.",
+                 highlight, zoom, changes and depth.",
             ),
             (
                 "\n\ntheme = \"dim\"",

@@ -39,11 +39,13 @@ Setting flags:
 --zoom <panes>        the panes that fill the screen while they have focus: pane ids separated
                       by commas, by default \"feedback, batch\", or none
 --changes <on|off>    whether a review of a change marks what it changed in the code
+--depth <depth>       how deep a new review goes: skim, standard or thorough; /skim, /standard
+                      and /thorough change it while the review runs
 
 Each setting is taken from the first of these that gives it: the flag; what the session
 remembers, on resume (the model and --follow, which are remembered when given); the variable
-QUACK_MODEL, QUACK_FOLLOW, QUACK_THEME, QUACK_HIGHLIGHT, QUACK_ZOOM or QUACK_CHANGES; the config
-file; quack's default.";
+QUACK_MODEL, QUACK_FOLLOW, QUACK_THEME, QUACK_HIGHLIGHT, QUACK_ZOOM, QUACK_CHANGES or QUACK_DEPTH;
+the config file; quack's default.";
 
 /// What the command line asks for, parsed once.
 #[derive(Debug, PartialEq)]

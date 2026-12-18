@@ -62,7 +62,7 @@ quack check [<session id>] [--accept-divergence]
 ```
 
 - `quack` starts a new session over the directory, the current one by default. The setting flags are
-  `--model`, `--follow`, `--theme`, `--highlight`, `--zoom` and `--changes` (see [Settings](#settings)); `--model` is passed to
+  `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`, `--changes` and `--depth` (see [Settings](#settings)); `--model` is passed to
   the agent (`haiku`, `sonnet`, ...).
 - A review is one of two kinds. A code review is of your own code, and its batch is your action items. A PR
   review is of someone else's change, and its batch is feedback for its author: the agent gives each finding a
@@ -97,20 +97,21 @@ quack check [<session id>] [--accept-divergence]
 
 ### Settings
 
-Six settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom` and
-`changes`. Each is taken from the first of these that gives it, most specific first:
+Seven settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
+`changes` and `depth`. Each is taken from the first of these that gives it, most specific first:
 
 1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
-   `--changes`;
+   `--changes`, `--depth`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
-   whenever a flag gives them (the other four belong to your terminal and your editor, not to the
-   session, so they are not remembered);
+   whenever a flag gives them (the theme, the highlight, the zoom and the marks on changes belong to your
+   terminal and your editor, not to the session, and the depth is said to a review once, when it
+   starts, so they are not remembered);
 3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-   `QUACK_ZOOM`, `QUACK_CHANGES` (one set to nothing counts as unset);
+   `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH` (one set to nothing counts as unset);
 4. the config file, `$XDG_CONFIG_HOME/quack/config.toml` (by default `~/.config/quack/config.toml`);
 5. quack's default: the agent's own model, Emacs when its server answers, the theme `COLORFGBG`
    suggests, a highlight derived from your Emacs theme, a zoom on the feedback and the batch,
-   and marks on what a change altered.
+   marks on what a change altered, and a standard review.
 
 Every place spells a value the same way. `quack config` opens the file in `$VISUAL` or `$EDITOR`,
 making it first when it is missing, with every setting commented out under a line saying what it
@@ -137,9 +138,12 @@ does and the values it takes, and prints its path when the editor exits:
 
 # Whether a review of a change marks the lines it changed, in Emacs and the code pane, and shows the lines it removed: on or off.
 # changes = "off"
+
+# How deep a new review goes, which /skim, /standard and /thorough change while it runs: skim, standard or thorough.
+# depth = "skim"
 ```
 
-The file is the flat subset of TOML those six need: one `key = "value"` per line (double quotes
+The file is the flat subset of TOML those seven need: one `key = "value"` per line (double quotes
 with TOML's escapes, or single quotes taken as they are), `#` comments and blank lines. A mistake
 in it stops quack at start with one sentence naming the file, the line and what is wrong, an
 unknown key included; a missing file is no mistake. A variable holding a value quack cannot use
@@ -159,6 +163,36 @@ it, and the opening notice names the files in force. They live in two places, bo
 `.quack/` directory ignores itself: quack puts a `.gitignore` of `*` in it, so git never shows the notes and
 the project's own files are untouched. A session only reads notes; a file that cannot be read, or one over
 16 KiB, stops the session from starting with a message naming it.
+
+### How deep a review goes
+
+A review has a depth, which bounds how many places the walk stops at and how much the agent writes of each:
+
+| depth | the plan | of each piece |
+|---|---|---|
+| `skim` | at most 12 places | a line or two, no folds unless you ask |
+| `standard` (the default) | at most 30 places | the marked lines, the rest in folds |
+| `thorough` | wherever there is a decision to look at | also what the piece assumes and where it could fail |
+
+The agent does not walk a file from its top. In the plan it names each place it picked, with its lines, why
+it deserves your attention and a weight (key, notable or minor); select a file in the plan pane to read them.
+A plan that counts more places than the depth has room for is refused, and the agent cuts by weight and names
+what it dropped as left out. The plan's title says the depth, as `Plan · skim`.
+
+`/skim`, `/standard` and `/thorough` change the depth at any time. During the walk the files left get the room
+the new depth leaves, about a quarter, a half or all of the places a thorough review stops at, and the
+weightiest places not yet shown are the ones kept; the files already walked stay as they are. Lines you ask
+about are shown whatever the room. A session from before depths is thorough until you say otherwise.
+
+quack also watches how you go through the pieces. When you move straight on from four in a row ("next",
+"okay, next"), it offers the lighter depth; when you ask about or act on four in a row, the deeper one. It
+only offers, once, and again only after your way through the pieces has changed and come back.
+
+A line of quack's own, such as that offer, opens with 🦆 (`>(')` where the terminal shows no emoji), which
+sets it apart from what the agent writes.
+
+`just eval` runs the real agent over a seeded change at each depth and prints how often it planned within
+the depth and kept the seeded bug as a key place. It uses subscription quota and is not part of the gate.
 
 ### What a change did
 

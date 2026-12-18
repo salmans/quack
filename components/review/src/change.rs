@@ -252,7 +252,7 @@ mod tests {
     use crate::bindings::exports::quack::skill::session::Body;
     use crate::fake::{Fake, pull, ready, span};
     use crate::inner::{Pulls, Walk};
-    use crate::kind::{Choice, Kind};
+    use crate::kind::Choice;
     use crate::{tools, view};
 
     fn hunk(first: u32, added: u32, removed: &[&str]) -> Hunk {
@@ -264,7 +264,8 @@ mod tests {
     }
 
     fn call(fake: &Fake, tool: &str, args: serde_json::Value) -> Result<String, String> {
-        ready(tools::call(fake, Kind::Code, tool, &args.to_string()))
+        let terms = crate::review::Review::default().terms();
+        ready(tools::call(fake, terms, tool, &args.to_string()))
             .map(|reply| reply.text)
             .map_err(|refusal| refusal.explain(Reader::Agent))
     }
