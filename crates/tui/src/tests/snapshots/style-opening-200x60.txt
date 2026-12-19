@@ -1,4 +1,4 @@
- planning · nothing proposed yet                                                                                                                                          claude-haiku-5-5        ready
+ planning · nothing proposed yet                                                                                                                                       claude-haiku-5-5           ready
 
 
 
@@ -57,9 +57,9 @@
 │                                                                                                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 › Ask about the code, or type / for a command.
- input  RET send  M-RET newline  M-p history  PgDn code  M-{ last turn  C-g detach                                                                                                   Tab pane  C-x more
+ input  RET send  M-RET newline  M-p history  PgDn code                                                                                                                              Tab pane  C-x more
 
-.SSSSSSSSqqq..............................................................................................................................................................qqqqqqqqqqqqqqqq..Aqqqqqqqqqqq
+.SSSSSSSSqqq...........................................................................................................................................................qqqqqqqqqqqqqqqq..AAAAqqqqqqqqqqq
 
 
 
@@ -118,7 +118,7 @@ q...............................................................................
 q......................................................................................................................................................................................................q
 qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..SSSqqqqqqqqqq..SSSqqqqqqq...................................................................................................SSSqqqqq..SSSqqqqq
+FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..............................................................................................................................SSSqqqqq..SSSqqqqq
 
 .  Text: 
 0  BOLD | DIM

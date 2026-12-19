@@ -1,4 +1,4 @@
- planning · nothing proposed yet                  claude-haiku-5-5        ready
+ planning · nothing proposed yet               claude-haiku-5-5           ready
 
 
                                       __
@@ -23,7 +23,7 @@
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more
 
-.SSSSSSSSqqq......................................qqqqqqqqqqqqqqqq..Aqqqqqqqqqqq
+.SSSSSSSSqqq...................................qqqqqqqqqqqqqqqq..AAAAqqqqqqqqqqq
 
 
 

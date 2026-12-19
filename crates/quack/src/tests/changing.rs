@@ -116,10 +116,15 @@ fn with_the_marks_off_only_a_deleted_file_is_still_told_apart() {
         };
         let mut view = View {
             status: String::new(),
+            gauges: Vec::new(),
             panes: vec![Pane {
                 id: "code".into(),
                 title: String::new(),
-                body: Body::Code(Excerpt { span, delta }),
+                body: Body::Code(Excerpt {
+                    span,
+                    delta,
+                    places: Vec::new(),
+                }),
             }],
         };
         unmark(&mut view);

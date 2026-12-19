@@ -15,26 +15,26 @@
 │  47▌                 ..cursor                                                                                                                ││ the skill renders its view.                          │
 │  48▌             });                                                                                                                         │╰──────────────────────────────────────────────────────╯
 │  49▌         }                                                                                                                               │
-│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                   │
-│  51▌             return Some(Cursor {                                                                                                        │
-│  52▌                 section: cursor.section + 1,                                                                                            │
-│  53▌                 piece: 0,                                                                                                               │
-│  54▌             });                                                                                                                         │
-│  55▌         }                                                                                                                               │
-│  56▌         None                                                                                                                            │
-│  57▌     }                                                                                                                                   │
-│  58▌ }                                                                                                                                       │
-│  59                                                                                                                                          │
-│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                                          │
-│  61  #[derive(Default)]                                                                                                                      │
-│  62  pub struct Coverage {                                                                                                                   │
-│  63      shown: BTreeMap<String, u32>,                                                                                                       │
-│  64      skipped: BTreeMap<String, u32>,                                                                                                     │
-│  65  }                                                                                                                                       │
-│  66                                                                                                                                          │
-│  67  impl Coverage {                                                                                                                         │
-│  68      pub fn record(&mut self, piece: &Piece) {                                                                                           │
-│  69          let lines = piece.last - piece.first + 1;                                                                                       │
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                  ▐│
+│  51▌             return Some(Cursor {                                                                                                       ▐│
+│  52▌                 section: cursor.section + 1,                                                                                           ▐│
+│  53▌                 piece: 0,                                                                                                              ▐│
+│  54▌             });                                                                                                                        ▐│
+│  55▌         }                                                                                                                              ▐│
+│  56▌         None                                                                                                                           ▐│
+│  57▌     }                                                                                                                                  ▐│
+│  58▌ }                                                                                                                                      ▐│
+│  59                                                                                                                                         ▐│
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                                         ▐│
+│  61  #[derive(Default)]                                                                                                                     ▐│
+│  62  pub struct Coverage {                                                                                                                  ▐│
+│  63      shown: BTreeMap<String, u32>,                                                                                                      ▐│
+│  64      skipped: BTreeMap<String, u32>,                                                                                                    ▐│
+│  65  }                                                                                                                                      ▐│
+│  66                                                                                                                                         ▐│
+│  67  impl Coverage {                                                                                                                        ▐│
+│  68      pub fn record(&mut self, piece: &Piece) {                                                                                          ▐│
+│  69          let lines = piece.last - piece.first + 1;                                                                                      ▐│
 │  70          let tally = match piece.kind {                                                                                                  │
 │  71              Kind::Decision => &mut self.shown,                                                                                          │
 │  72              Kind::Plumbing => &mut self.skipped,                                                                                        │
@@ -57,4 +57,4 @@
 │                                                                                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 › Ask about the code, or type / for a command.
- notes  C-n down  C-p up  C-v page  M-v back  M-< top  M-> end · C-g input                                                                                                           Tab pane  C-x more
+ notes  C-n down  C-p up  C-v page  M-v back                                                                                                                                         Tab pane  C-x more

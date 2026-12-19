@@ -72,9 +72,19 @@ interface session {
     deleted(list<string>),
   }
 
+  /// A place of a file the review stops at, for a map of the file beside its code.
+  record place {
+    first: u32,
+    last: u32,
+    /// Settled when it has been shown, pending when it is on screen, plain while it waits.
+    tone: tone,
+  }
+
   record excerpt {
     span: span,
     delta: delta,
+    /// The places the review stops at in the file, in its order; none when it named none.
+    places: list<place>,
   }
 
   record outline {
@@ -97,9 +107,34 @@ interface session {
     body: body,
   }
 
+  /// A share of something done.
+  record share {
+    /// What is measured, in a word or two; the owner reads it only on asking.
+    label: string,
+    done: u32,
+    all: u32,
+  }
+
+  /// A count under the mark of a tone.
+  record count {
+    tone: tone,
+    count: u32,
+  }
+
+  /// A measure the status line draws in place of words.
+  variant gauge {
+    /// Drawn as a bar with its count.
+    bar(share),
+    /// A level out of a few, drawn as one pip each with its label.
+    level(share),
+    counts(list<count>),
+  }
+
   record view {
     /// One line: where the session is.
     status: string,
+    /// The same in measures, which the status line draws in place of the line when there are any.
+    gauges: list<gauge>,
     panes: list<pane>,
   }
 

@@ -46,6 +46,16 @@ impl Depth {
         }
     }
 
+    /// Where it stands among the depths, from 1 for the lightest, and how many there are.
+    pub(crate) fn level(self) -> (u32, u32) {
+        let level = match self {
+            Depth::Skim => 1,
+            Depth::Standard => 2,
+            Depth::Thorough => 3,
+        };
+        (level, 3)
+    }
+
     pub(crate) fn lighter(self) -> Option<Depth> {
         match self {
             Depth::Skim => None,

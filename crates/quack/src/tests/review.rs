@@ -112,7 +112,10 @@ async fn a_whole_short_review() {
     assert!(screen.contains("a plan of 2 parts and 2 files awaits the owner"));
     assert!(screen.contains("Plan"));
     assert!(screen.contains("1. the newtype"), "{screen}");
-    assert!(screen.contains("  • scale.rs"), "{screen}");
+    // The first part is open under the selection; the second keeps its file folded.
+    assert!(screen.contains("  • lib.rs"), "{screen}");
+    assert!(screen.contains("2. the scales"), "{screen}");
+    assert!(!screen.contains("• scale.rs"), "{screen}");
     assert!(screen.contains("– Left out"), "{screen}");
     assert!(screen.contains("Synopsis"), "{screen}");
     assert!(!screen.contains("working…"));
@@ -121,10 +124,7 @@ async fn a_whole_short_review() {
     assert!(bench.call("show", SHOW).await.is_ok());
     bench.settle().await;
     let screen = bench.text();
-    assert!(
-        screen.contains("part 1/2 · file 1/2 · piece 1 · batch empty · the newtype · lib.rs"),
-        "{screen}"
-    );
+    assert!(screen.contains(" ▱▱ 0/2   ◆◆◆ thorough"), "{screen}");
     assert!(screen.contains("pub struct Celsius(f64);"), "{screen}");
     assert!(screen.contains("· show lib.rs:1-8 \"the Celsius newtype\""));
     assert!(screen.contains("This is the Celsius newtype."));
@@ -444,7 +444,7 @@ async fn a_resumed_session_shows_the_same_panes() {
     let panes = usize::from(super::HEIGHT - 2 - super::HEIGHT / 4);
     assert_eq!(after[..panes], before[..panes]);
     assert!(
-        after[0].contains("part 1/2 · file 1/2 · piece 1 · batch ?1 · the newtype"),
+        after[0].contains(" ▱▱ 0/2   ◆◆◆ thorough   ?1"),
         "{}",
         after[0]
     );

@@ -89,19 +89,24 @@ fn a_label_keeps_its_tail_before_the_meter_does() {
         "{}",
         header(200, 60)
     );
-    assert!(
-        header(200, 60).ends_with(" ──── 0/2"),
-        "{}",
-        header(200, 60)
-    );
+    assert!(header(200, 60).ends_with(" ━─ 0/2"), "{}", header(200, 60));
 }
 
 #[test]
-fn a_label_too_long_for_its_row_wraps_under_itself_and_has_no_meter() {
-    let shown = render(&capped(80, 24));
+fn a_label_too_long_for_its_row_takes_one_row_until_it_is_selected() {
+    let mut screen = capped(80, 24);
+    let shown = render(&screen);
     let rows: Vec<&str> = shown.lines().collect();
     let at = rows.iter().position(|r| r.contains("• F2")).unwrap();
-    assert!(rows[at].ends_with("│ • F2 Coverage::record"), "{shown}");
+    assert!(rows[at].contains("│ • F2 Coverage::record… "), "{shown}");
+    assert!(!shown.contains("overflows"), "{shown}");
+    // Selected, it wraps under itself and has no meter.
+    press(&mut screen, &[ctrl('x'), key(KeyCode::Char('b'))]);
+    press(&mut screen, &[ctrl('n'), ctrl('n'), ctrl('n')]);
+    let shown = render(&screen);
+    let rows: Vec<&str> = shown.lines().collect();
+    let at = rows.iter().position(|r| r.contains("F2")).unwrap();
+    assert!(rows[at].ends_with("F2 Coverage::record"), "{shown}");
     assert!(
         rows[at + 1].ends_with("│   overflows on the last"),
         "{shown}"
@@ -124,5 +129,4 @@ fn a_short_pane_shortens_the_cap_to_keep_two_rows_it_heads_in_view() {
     assert!(rows[at + 2].contains("more rows"), "{shown}");
     assert!(rows[at + 3].contains("adopt   reject"), "{shown}");
     assert!(rows[at + 4].contains("? should advance skip"), "{shown}");
-    assert!(rows[at + 5].contains("them?"), "{shown}");
 }

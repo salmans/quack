@@ -353,7 +353,11 @@ in the conversation, the synopsis, the feedback and the batch:
 
 Inside a line `≠` is "differs from", `×3` "three of them", `∅` "none" and `Δ` what the change altered. Words on
 the highlighter's amber are the ones not to miss. The opening screen and the pane list (`C-x C-b`) show
-the marks too. The status line counts the batch as `batch ✓5 ?2 –1`: adopted, open, set aside. The
+the marks too. During a walk the top line is gauges, not a sentence: `▰▰▰▰▰▰▱▱▱▱▱▱ 6/12` is the files done of all,
+`◆◆◇ standard` the depth, and `✓5 ?2 –1` the batch as adopted, open, set aside. While you leave pieces the
+same way one after another, a fourth gauge counts them towards the offer of another depth, as
+`◆◆◆◇ moving on`. The sentence the gauges stand for (the part, the file, the piece) is the first line of
+the pane list (`C-x C-b`). The
 number in a title bar is, for the plan, the files done of those planned; for the batch, its findings; and
 for the feedback, the observations. In the
 feedback and the batch a row is a headline, and what lies behind it shows when you select it.
@@ -382,7 +386,20 @@ code pane; a long item detail shows `↓` and `↑` in the pane's last column wh
 is below or above. When the selected item heads others, as a finding heads its questions, its detail
 takes at most four rows, fewer in a short pane, ending in a quiet note such as `… 6 more rows`, so
 the rows under it stay in sight; `C-v` and `M-v` page through the rest. A label too long for its row
-wraps under itself, and a header's meter gives way before its label does.
+ends in `…` until its item is selected, when it wraps under itself; a header's meter gives way before
+its label does.
+
+An item that heads others, as a part heads its files, keeps them folded under it until the walk or
+your selection is among them, so a long plan is a few rows: each part with a meter that has one share
+for each file, bold for a file done, in the accent for the one in hand, thin for one to come and
+dashed for one set aside. Select a part, or type a file's number, and it opens.
+
+A file longer than its pane has a map down the pane's last column: `◆` where the review stops (green
+once shown, amber for the place in hand, dim for one to come), a green bar where the change put lines
+in, and `▐` for the lines the pane shows now.
+
+When the last file of a part is done, quack says so in a line of its own, and when the review is done
+a `Done` pane counts what it came to: the files walked and delegated, the lines read, and the batch.
 
 ### Arranging the screen
 
@@ -403,7 +420,8 @@ out as described above.
   leaves the pane, and `C-x 0` hides the pane as usual. Set `zoom = "none"` to turn this off (see
   [Settings](#settings)).
 - `C-x C-b` lists every pane in the order the screen shows them, with its column and whether it is
-  shown, hidden, folded, zoomed, in the editor or out of room. In the list, `C-n` and `C-p` select,
+  shown, hidden, folded, zoomed, in the editor or out of room, under a line saying where the session
+  is and above every key of the place you opened it from (the hint line names only the first four). In the list, `C-n` and `C-p` select,
   `C-t` shows or hides, `M-p` and `M-n` move the pane up or down its column, `←` and `→` move it to
   the main or the side column, `RET` goes to it and `C-g` closes the list.
 - Without the list: `C-x ↑` and `C-x ↓` move the focused pane past the next pane shown in its
@@ -421,11 +439,11 @@ does not have are kept for when one does.
 
 The screen takes its colours from your terminal's own palette (its foreground, background and the
 ANSI colours), so it follows your theme, dark or light. One accent, magenta, marks the focused pane,
-the bar down your remarks and the agent's spinner; secondary text is dim; every state also has a shape (`?`
+the bar down your remarks and the gauges; secondary text is dim; every state also has a shape (`?`
 pending, `✓` settled, `–` muted, `✗` an error) so nothing depends on colour alone. Until the
 conversation has its first turn the screen shows a small opening with the keys that matter. The top
 line carries the skill's status on the left and, on the right, the model, whether your editor
-follows, and what the agent is doing, with a spinner that turns only while it works. A run of more
+follows, and what the agent is doing, beside a duck that paddles only while it works. A run of more
 than four tool calls in the conversation shows as a count of the earlier ones and the last three.
 From 140x40 on, panes are drawn as rounded boxes; below that, each has a title bar and no frame.
 

@@ -157,10 +157,10 @@ fn files_sit_indented_under_their_part() {
     assert!(shown.contains("│ • 2. the review skill"), "{shown}");
     assert!(shown.contains("│   ✓ view.rs"), "{shown}");
     assert!(shown.contains("│▸  ? tools.rs"), "{shown}");
-    assert!(
-        shown.contains("│   – Cargo.lock and the bindings"),
-        "{shown}"
-    );
+    // A part the walk is not in, and what is left out, keep their files folded under them.
+    assert!(!shown.contains("walker.wit"), "{shown}");
+    assert!(shown.contains("│ – Left out"), "{shown}");
+    assert!(!shown.contains("Cargo.lock and the bindings"), "{shown}");
 }
 
 #[test]
@@ -183,11 +183,30 @@ fn the_status_line_is_the_top_row() {
 
 #[test]
 fn a_status_line_too_long_for_the_terminal_ends_at_a_word_with_an_ellipsis() {
-    let shown = render(&screen(80, 24, planned(7)));
+    let long =
+        "part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1 aside · the review skill";
+    let shown = render(&screen(80, 24, view(long).code(43, 58).build()));
     let top = shown.lines().next().unwrap();
     assert_eq!(
         top.trim_end(),
         " part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1…            ready"
+    );
+}
+
+#[test]
+fn gauges_take_the_place_of_the_status_sentence_which_the_pane_list_still_says() {
+    let mut screen = screen(80, 24, planned(7));
+    let shown = render(&screen);
+    let top = shown.lines().next().unwrap();
+    assert_eq!(
+        top.trim_end(),
+        " ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready"
+    );
+    press(&mut screen, &[ctrl('x'), ctrl('b')]);
+    let shown = render(&screen);
+    assert!(
+        shown.contains("│ part 2/3 · file 7/12 · piece 2"),
+        "{shown}"
     );
 }
 
@@ -289,7 +308,8 @@ fn the_walk_read_in_the_editor_at_200x60() {
 fn a_hidden_code_pane_leaves_its_place_on_the_status_line() {
     let shown = render(&followed(80, 24));
     let top = shown.lines().next().unwrap();
-    assert!(top.ends_with("src/walk.rs:43-58  ⠋ replying…"), "{top}");
+    assert!(top.contains("src/walk.rs:43-58  🦆"), "{top}");
+    assert!(top.ends_with(" replying…"), "{top}");
     assert!(!shown.contains("pub fn advance"), "{shown}");
 }
 
@@ -318,4 +338,47 @@ fn a_view_without_code_is_placed_as_usual_while_the_editor_follows() {
         rows.collect::<Vec<_>>().join("\n")
     };
     assert_eq!(panes(&after), panes(&before));
+}
+
+#[test]
+fn a_part_shows_its_files_only_while_the_walk_or_the_selection_is_in_it() {
+    let mut screen = screen(200, 60, planned(7));
+    let shown = render(&screen);
+    assert!(shown.contains("? tools.rs"), "{shown}");
+    assert!(!shown.contains("board.rs"), "{shown}");
+    // Selecting a file of another part by its number opens that part beside the walk's.
+    press(&mut screen, &[ctrl('x'), key(KeyCode::Char('l'))]);
+    for digit in ['1', '0'] {
+        press(&mut screen, &[key(KeyCode::Char(digit))]);
+    }
+    let shown = render(&screen);
+    assert!(shown.contains("board.rs"), "{shown}");
+    assert!(shown.contains("? tools.rs"), "{shown}");
+    assert!(!shown.contains("walker.wit"), "{shown}");
+}
+
+#[test]
+fn a_part_whose_last_file_is_walked_is_said_done_once() {
+    let mut screen = screen(200, 60, planned(9));
+    assert!(!render(&screen).contains("Done:"));
+    screen.show(planned(10));
+    let shown = render(&screen);
+    assert!(shown.contains("Done: 2. the review skill."), "{shown}");
+    screen.show(planned(11));
+    assert_eq!(render(&screen).matches("Done:").count(), 1);
+}
+
+#[test]
+fn a_file_longer_than_its_pane_has_a_map_of_its_places_beside_it() {
+    let shown = render(&screen(80, 24, planned(7)));
+    let rows: Vec<&str> = shown.lines().collect();
+    // Lines 43 to 58 of 90 are the place in hand, in a pane of 14 rows.
+    assert!(rows[8].contains("◆│"), "{shown}");
+    assert!(rows[2].contains("  │"), "{shown}");
+    // A file that fits its pane has none.
+    let short = view("walk").code(1, 3).build();
+    let mut fits = Screen::new(&super::fixture::manifest(), 80, 24);
+    fits.load(PATH, &["a".to_string(), "b".to_string(), "c".to_string()]);
+    fits.show(short);
+    assert!(!render(&fits).contains('◆'));
 }

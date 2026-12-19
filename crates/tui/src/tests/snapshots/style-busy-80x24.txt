@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance             src/walk.rs:43-58  ⠹ replying…
+ walk · piece 3 of 9 · Plan::advance          src/walk.rs:43-58  🦆 ~  replying…
  [c] conversation ─────────────────────────────────│ [b] batch ────────────── 4
 ▌ what does advance do at the end?                 │▸? F1 advance skips empty
                                                    │   sections
@@ -6,12 +6,12 @@
   · Read src/walk.rs:41-49                         │    next section even when
   · Read src/walk.rs:51-59                         │    it has no pieces.
   · Read src/walk.rs:61-69                         │     adopt   reject
-It returns None once the last section has no next  │ ✓ F2 Coverage::record
-piece.                                             │   overflows
-✗ The skill refused the call: there is no finding  │ • F3 name the cast in
-  F9.                                              │   fraction
-The caller ends the walk                           │ – F4 rename Kind to Weight
-                                                   │ [l] plan ────────── folded
+It returns None once the last section has no next  │ ✓ F2 Coverage::record…
+piece.                                             │ • F3 name the cast in…
+✗ The skill refused the call: there is no finding  │ – F4 rename Kind to Weight
+  F9.                                              │ [l] plan ────────── folded
+The caller ends the walk                           │
+                                                   │
 ▌ and if a section is empty? (waiting for the      │
 ▌ agent's turn to end)                             │
                                                    │
@@ -23,7 +23,7 @@ The caller ends the walk                           │ – F4 rename Kind to Wei
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline              C-c interrupt · Tab pane  C-x more
 
-.SSSSqqq............qqq..........................qqqqqqqqqqqqqqqqq..A
+.SSSSqqq............qqq.......................qqqqqqqqqqqqqqqqq..A.AA
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.qqqqSSSSS.qqqqqqqqqqqqqqqqq
 AASSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS.................qAwwSSSSSSSSSSSSSSSSSSSSSS
 ...................................................q...SSSSSSSS
@@ -32,11 +32,11 @@ qqqqqqqqqqqqqqqqqqqqqqqqqq.........................q....qqqqqqqqqqqqqqqqqqqqqq
 qqqqqqqqqqqqqqqqqqqqqqqqqq.........................q....qqqqqqqqqqqqqqqqq
 qqqqqqqqqqqqqqqqqqqqqqqqqq.........................q....qqqqqqq.qqqqqqqq
 ...........llll..........SSSS......................qAgg
+...................................................qAqq
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..qAqqqqqqqqqqqqqqqqqqqqqqqqqq
+..bbb..............................................q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
 ...................................................q
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..qAqq
-..bbb..............................................q
-...................................................qAqqqqqqqqqqqqqqqqqqqqqqqqqq
-...................................................q.qqqqSSSS.qqqqqqqqqqqqqqqqqq
+...................................................q
 qqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh......q
 qqhhhhhhhhhhhhhhhhhhhh.............................q
 ...................................................q

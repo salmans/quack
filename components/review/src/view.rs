@@ -1,4 +1,6 @@
-use crate::bindings::exports::quack::skill::session::{Body, Document, Pane, View};
+use crate::bindings::exports::quack::skill::session::{
+    Body, Count, Document, Excerpt, Gauge, Pane, Place, Share, Tone, View,
+};
 use crate::bindings::quack::batch::findings::{Check, Finding, Status};
 use crate::bindings::quack::change::pulls::Pull;
 use crate::bindings::quack::feedback::reads::{Account, Author, Kind, Observation, State};
@@ -257,6 +259,7 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
         };
         return View {
             status,
+            gauges: Vec::new(),
             panes: vec![waiting],
         };
     };
@@ -267,7 +270,10 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
             (None, Some(piece)) => piece.title.clone(),
             (None, None) => String::new(),
         },
-        body: Body::Code(inner.comparison(|comparison| comparison.excerpt(span))),
+        body: Body::Code(Excerpt {
+            places: places(inner, &spot, span),
+            ..inner.comparison(|comparison| comparison.excerpt(span))
+        }),
     });
     let synopsis = Pane {
         id: "synopsis".into(),
@@ -280,8 +286,109 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
         .chain([pick::pane::<Parts>(inner), synopsis])
         .chain(feedback)
         .chain([pick::pane::<Findings>(inner)])
+        .chain(closing(&spot, &inner.all()))
         .collect();
-    View { status, panes }
+    View {
+        status,
+        gauges: gauges(&spot, &inner.all()),
+        panes,
+    }
+}
+
+/// The walk and the batch in measures, once there is a walk: the files done of all, and the
+/// findings under the marks the batch pane gives them.
+fn gauges(spot: &Spot, findings: &[Finding]) -> Vec<Gauge> {
+    if spot.position.stage == Stage::Planning {
+        return Vec::new();
+    }
+    let files = || spot.parts().iter().flat_map(|part| &part.sections);
+    let done = files()
+        .filter(|section| matches!(section.progress, Progress::Walked | Progress::Delegated));
+    let walk = Share {
+        label: "files".into(),
+        done: narrow(done.count()),
+        all: narrow(files().count()),
+    };
+    let tally = Tally::of(findings);
+    let counts = [
+        (Tone::Settled, tally.adopted),
+        (Tone::Pending, tally.open),
+        (Tone::Muted, tally.aside),
+    ];
+    let counts = counts.into_iter().filter(|(_, count)| *count > 0);
+    let counts = counts.map(|(tone, count)| Count {
+        tone,
+        count: narrow(count),
+    });
+    vec![Gauge::Bar(walk), Gauge::Counts(counts.collect())]
+}
+
+fn narrow(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The places of the file on screen for the map beside its code: those the plan picked, or, when
+/// it only counted them, the pieces shown; each by whether it is on screen, was shown, or waits.
+fn places(inner: &impl Inner, spot: &Spot, on_screen: &Span) -> Vec<Place> {
+    let path = &on_screen.path;
+    let shown: Vec<Span> = inner.accounts().into_iter().map(|a| a.piece.span).collect();
+    let shown: Vec<&Span> = shown.iter().filter(|span| span.path == *path).collect();
+    let current = spot.position.piece.as_ref().map(|piece| &piece.span);
+    let current = current.filter(|span| span.path == *path);
+    let picked = inner.stops(|stops| stops.of(path).to_vec());
+    let place = |first: u32, last: u32, tone: Tone| Place { first, last, tone };
+    if picked.is_empty() {
+        let seen = shown.iter().filter(|span| Some(**span) != current);
+        let seen = seen.map(|span| place(span.first, span.last, Tone::Settled));
+        let now = current.map(|span| place(span.first, span.last, Tone::Pending));
+        let mut places: Vec<Place> = seen.chain(now).collect();
+        places.sort_by_key(|place| (place.first, place.last));
+        places.dedup_by_key(|place| (place.first, place.last));
+        return places;
+    }
+    picked
+        .iter()
+        .map(|stop| {
+            let tone = if current.is_some_and(|span| stop.meets(span)) {
+                Tone::Pending
+            } else if shown.iter().any(|span| stop.meets(span)) {
+                Tone::Settled
+            } else {
+                Tone::Plain
+            };
+            place(stop.first, stop.last, tone)
+        })
+        .collect()
+}
+
+/// What the review came to, once every file is walked or delegated: a pane of its own.
+fn closing(spot: &Spot, findings: &[Finding]) -> Option<Pane> {
+    if spot.position.stage != Stage::Finished {
+        return None;
+    }
+    let files = || spot.parts().iter().flat_map(|part| &part.sections);
+    let with = |progress: Progress| files().filter(|s| s.progress == progress).count();
+    let (walked, delegated) = (with(Progress::Walked), with(Progress::Delegated));
+    let shown: u32 = files().map(|section| section.shown).sum();
+    let lines: u32 = files().map(|section| section.lines).sum();
+    let mut text = format!(
+        "◆ The review is done.\n✓ {} walked, {} delegated.\n{} of {} read.",
+        count(walked, "file", "files"),
+        delegated,
+        count(shown as usize, "line", "lines"),
+        lines
+    );
+    let tally = Tally::of(findings);
+    let batch: Vec<String> = tally.counts().collect();
+    text.push_str(&match batch.is_empty() {
+        true => "\nThe batch is empty.".into(),
+        false => format!("\nThe batch: {}.", batch.join(", ")),
+    });
+    Some(Pane {
+        id: "summary".into(),
+        title: "Done".into(),
+        body: Body::Prose(text),
+    })
 }
 
 /// The feedback pane, or what it is for while the piece on screen has no read.
@@ -1016,7 +1123,32 @@ mod tests {
         Excerpt {
             span: span(path, first, last),
             delta: Delta::Unchanged,
+            places: vec![Place {
+                first,
+                last,
+                tone: Tone::Pending,
+            }],
         }
+    }
+
+    #[test]
+    fn the_walk_is_measured_in_gauges_and_closes_with_a_pane_of_what_it_came_to() {
+        assert_eq!(render(&Fake::planned(&["a.rs"]), Choice::Unsaid).gauges, []);
+        let walking = render(&Fake::walking(), Choice::Unsaid);
+        let Some(Gauge::Bar(files)) = walking.gauges.first() else {
+            panic!("the walk is a bar: {:?}", walking.gauges);
+        };
+        assert_eq!((files.label.as_str(), files.done), ("files", 0));
+        let done = render(&Fake::finished(), Choice::Unsaid);
+        let Some(Gauge::Bar(files)) = done.gauges.first() else {
+            panic!("the walk is a bar: {:?}", done.gauges);
+        };
+        assert_eq!(files.done, files.all);
+        let Some(Body::Prose(text)) = done.panes.last().map(|pane| &pane.body) else {
+            panic!("the last pane is prose");
+        };
+        assert!(text.starts_with("◆ The review is done.\n✓ "), "{text}");
+        assert!(text.ends_with("The batch is empty."), "{text}");
     }
 
     fn ids(view: &View) -> Vec<&str> {
@@ -1206,7 +1338,7 @@ mod tests {
         );
         assert_eq!(
             ids(&render(&Fake::finished(), Choice::Unsaid)),
-            ["plan", "synopsis", "feedback", "batch"]
+            ["plan", "synopsis", "feedback", "batch", "summary"]
         );
     }
 
@@ -1246,7 +1378,13 @@ mod tests {
             ["code", "plan", "synopsis", "feedback", "batch"]
         );
         assert_eq!(view.panes[0].title, "Reference: the caller");
-        assert_eq!(view.panes[0].body, Body::Code(unchanged("c.rs", 2, 6)));
+        assert_eq!(
+            view.panes[0].body,
+            Body::Code(Excerpt {
+                places: Vec::new(),
+                ..unchanged("c.rs", 2, 6)
+            })
+        );
     }
 
     #[test]
@@ -1256,7 +1394,13 @@ mod tests {
             ids(&view),
             ["code", "plan", "synopsis", "feedback", "batch"]
         );
-        assert_eq!(view.panes[0].body, Body::Code(unchanged("b.rs", 1, 3)));
+        assert_eq!(
+            view.panes[0].body,
+            Body::Code(Excerpt {
+                places: Vec::new(),
+                ..unchanged("b.rs", 1, 3)
+            })
+        );
     }
 
     #[test]
@@ -1274,7 +1418,7 @@ mod tests {
         let view = render(&Fake::finished().referred("a.rs", 1, 3), Choice::Unsaid);
         assert_eq!(
             ids(&view),
-            ["code", "plan", "synopsis", "feedback", "batch"]
+            ["code", "plan", "synopsis", "feedback", "batch", "summary"]
         );
         assert_eq!(view.panes[0].title, "Reference: the caller");
     }

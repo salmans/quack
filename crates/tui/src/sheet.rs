@@ -214,6 +214,7 @@ mod tests {
                 last,
             },
             delta: Delta::Edited(hunks),
+            places: Vec::new(),
         }
     }
 

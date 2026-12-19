@@ -28,7 +28,7 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
 
 - `wit/` is the contract. `wit/deps/skill/skill.wit` is what any skill is to the host: a manifest (prompt,
   tools, commands), `call` for the agent's tool calls, `act` for the owner's actions, `render` for the view
-  (panes as data), and effects. `wit/deps/workspace/` is what the host gives a skill: `files`, `history`
+  (panes as data, and gauges, the status in measures that the interface draws in its place), and effects. `wit/deps/workspace/` is what the host gives a skill: `files`, `history`
   (read-only git) and `forge` (a GET of the forge's API through the owner's `gh`, and a change's commit
   fetched and checked out under `.quack/changes/`). `batch`, `walk`, `feedback` and `change` (a pull request
   opened for review) are the review skill's four inner interfaces.

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use host::{
-    Action, Body, Delta, Divergence, Document, Effect, Excerpt, Hunk, Pick, Remark, Runtime,
+    Action, Body, Delta, Divergence, Document, Effect, Excerpt, Hunk, Pick, Place, Remark, Runtime,
     Session, Span, Tone, View, Workspace,
 };
 use tempfile::TempDir;
@@ -278,6 +278,11 @@ async fn a_whole_short_session() -> Outcome {
                 last: 8
             },
             delta: Delta::Unchanged,
+            places: vec![Place {
+                first: 1,
+                last: 8,
+                tone: Tone::Pending,
+            }],
         })
     );
 
@@ -376,7 +381,10 @@ async fn a_whole_short_session() -> Outcome {
         view.status,
         "finished · batch ✓1 · every file walked or delegated"
     );
-    assert_eq!(ids(&view), ["plan", "synopsis", "feedback", "batch"]);
+    assert_eq!(
+        ids(&view),
+        ["plan", "synopsis", "feedback", "batch", "summary"]
+    );
     let tones: Vec<Tone> = items(&view, "plan").into_iter().map(|i| i.tone).collect();
     // The part, its first file, the lines skipped in it and the second file.
     assert_eq!(
@@ -692,6 +700,11 @@ async fn a_reference_shows_a_walked_file_without_walking_it() -> Outcome {
                 last: 14
             },
             delta: Delta::Unchanged,
+            places: vec![Place {
+                first: 1,
+                last: 8,
+                tone: Tone::Settled,
+            }],
         })
     );
     assert_eq!(items(&view, "plan"), plan);
@@ -729,6 +742,18 @@ async fn a_reference_shows_a_walked_file_without_walking_it() -> Outcome {
                 last: 20
             },
             delta: Delta::Unchanged,
+            places: vec![
+                Place {
+                    first: 1,
+                    last: 10,
+                    tone: Tone::Settled,
+                },
+                Place {
+                    first: 11,
+                    last: 20,
+                    tone: Tone::Pending,
+                },
+            ],
         })
     );
     assert_eq!(

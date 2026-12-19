@@ -1,6 +1,6 @@
 use std::iter;
 
-use host::{Delta, Item, Tone};
+use host::{Delta, Gauge, Item, Place, Share, Tone};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -192,9 +192,20 @@ fn list(buf: &mut Buffer, area: Rect, selected: usize, screen: &Screen) {
     let hints = keymap::hints(&[Context::List], Pending::Nothing);
     let keys = layout::flow(&hints, usize::from(inner.width));
     let legend = cue::legend(usize::from(inner.width));
-    let room = usize::from(inner.height)
-        .saturating_sub(keys.len() + legend.len() + 1)
-        .max(1);
+    let resting = screen.resting();
+    let own = layout::flow(&resting, usize::from(inner.width));
+    let under = keys.len() + legend.len() + own.len() + usize::from(!own.is_empty());
+    let whereabouts = Line::from(Span::styled(
+        shorten(&screen.status, usize::from(inner.width)),
+        Role::Strong.style(),
+    ));
+    whereabouts.render(inner, buf);
+    let inner = Rect {
+        y: inner.y + 1,
+        height: inner.height.saturating_sub(1),
+        ..inner
+    };
+    let room = usize::from(inner.height).saturating_sub(under + 1).max(1);
     let rows = layout::rows(screen);
     let top = selected.saturating_sub(room - 1);
     let names = rows.iter().map(|row| name(screen, row.stop).width());
@@ -244,8 +255,15 @@ fn list(buf: &mut Buffer, area: Rect, selected: usize, screen: &Screen) {
         Role::Quiet.style(),
     ))
     .render(rule, buf);
-    let keys = keys.into_iter().map(|row| {
-        let row: Vec<&Hint> = row;
+    let quiet = Line::from(Span::styled(
+        style::RULE.repeat(usize::from(inner.width)),
+        Role::Quiet.style(),
+    ));
+    let own = own.into_iter().map(Some);
+    let own = iter::once(None)
+        .chain(own)
+        .skip(usize::from(resting.is_empty()));
+    let keyed = |row: Vec<&Hint>| {
         let spans: Vec<Span<'static>> = row
             .iter()
             .enumerate()
@@ -255,13 +273,15 @@ fn list(buf: &mut Buffer, area: Rect, selected: usize, screen: &Screen) {
             })
             .collect();
         Line::from(spans)
-    });
+    };
+    let keys = keys.into_iter().map(keyed);
+    let own = own.map(|row| row.map_or_else(|| quiet.clone(), keyed));
     let below = Rect {
         y: rule.bottom(),
         height: inner.bottom().saturating_sub(rule.bottom()),
         ..inner
     };
-    rows_into(buf, below, keys.chain(legend));
+    rows_into(buf, below, keys.chain(legend).chain(own));
 }
 
 /// What the pane list and the strip call a place.
@@ -294,6 +314,18 @@ fn status(buf: &mut Buffer, area: Rect, screen: &Screen) {
         width: area.width.saturating_sub(right + 1),
         ..area
     };
+    if !screen.gauges.is_empty() {
+        let mut spans = vec![Span::raw(" ")];
+        for (n, gauge) in screen.gauges.iter().enumerate() {
+            if n > 0 {
+                spans.push(Span::raw("   "));
+            }
+            spans.extend(measure(gauge));
+        }
+        ellipsis(&Line::from(spans), usize::from(left.width)).render(left, buf);
+        facts.right_aligned().render(area, buf);
+        return;
+    }
     let text = shorten(&screen.status, usize::from(left.width).saturating_sub(1));
     let mut spans = vec![Span::raw(" ")];
     for (n, part) in text.split(" · ").enumerate() {
@@ -308,6 +340,52 @@ fn status(buf: &mut Buffer, area: Rect, screen: &Screen) {
     }
     Line::from(spans).render(left, buf);
     facts.right_aligned().render(area, buf);
+}
+
+/// The most columns a gauge's bar takes.
+const BAR: usize = 12;
+
+/// A gauge as the status line draws it: a bar with its count, a level in pips with its name, or
+/// counts under their tones' marks.
+fn measure(gauge: &Gauge) -> Vec<Span<'static>> {
+    let split = |share: &Share, cells: usize| {
+        let all = (share.all as usize).max(1);
+        let done = (share.done as usize).min(all);
+        // A bar is full only when all is done, and empty only when nothing is.
+        let full = match done * cells / all {
+            0 if done > 0 => 1,
+            full if full == cells && done < all => cells - 1,
+            full => full,
+        };
+        (full, cells - full)
+    };
+    match gauge {
+        Gauge::Bar(share) => {
+            let (full, rest) = split(share, (share.all as usize).clamp(1, BAR));
+            vec![
+                Span::styled(style::FULL.repeat(full), Role::Accent.style()),
+                Span::styled(style::EMPTY.repeat(rest), Role::Quiet.style()),
+                Span::styled(format!(" {}/{}", share.done, share.all), Role::Text.style()),
+            ]
+        }
+        Gauge::Level(share) => {
+            let (full, rest) = split(share, (share.all as usize).max(1));
+            vec![
+                Span::styled(style::PIP.repeat(full), Role::Accent.style()),
+                Span::styled(style::NO_PIP.repeat(rest), Role::Quiet.style()),
+                Span::styled(format!(" {}", share.label), Role::Text.style()),
+            ]
+        }
+        Gauge::Counts(counts) => {
+            let counts = counts.iter().enumerate().flat_map(|(n, count)| {
+                let (mark, role) = style::tone(count.tone);
+                let gap = Span::raw(if n == 0 { "" } else { " " });
+                let count = Span::styled(count.count.to_string(), Role::Text.style());
+                [gap, Span::styled(mark, role.style()), count]
+            });
+            counts.collect()
+        }
+    }
 }
 
 /// The session's facts in at most `room` columns: what the agent is doing, always; then, as they
@@ -343,9 +421,10 @@ fn facts(screen: &Screen, room: usize) -> Vec<Span<'static>> {
 /// the spinner and what the agent does while it works, a quiet word while it waits, each word
 /// flush right.
 fn state(screen: &Screen) -> Vec<Span<'static>> {
-    let frame = style::SPINNER[screen.spin % style::SPINNER.len()];
+    let duck = screen.look.duck;
+    let frame = duck.paddle(screen.spin);
     let (glyph, word, role) = match screen.conversation.agent {
-        Agent::Idle => (" ", "ready", Role::Quiet),
+        Agent::Idle => (duck.rest(), "ready", Role::Quiet),
         Agent::Thinking => (frame, "working…", Role::Text),
         Agent::Replying => (frame, "replying…", Role::Text),
     };
@@ -545,6 +624,48 @@ fn pane(
     }
 }
 
+/// A map of the file down the last column of its pane, when the file is longer than the pane and
+/// the pane wide enough: each row stands for a share of the file's lines and shows a place the
+/// review stops at in the look of its tone, else what the change put in, else whether the pane
+/// shows those lines. Returns the columns it took.
+fn map(buf: &mut Buffer, area: Rect, code: &Code, sheet: &Sheet, lines: usize) -> usize {
+    let height = usize::from(area.height);
+    if lines <= height || area.width < 40 || height == 0 {
+        return 0;
+    }
+    let (first, last) = sheet
+        .lines(code.window(sheet, height), height)
+        .unwrap_or_default();
+    let hunks = sheet::hunks(&code.excerpt.delta);
+    let x = area.right() - 1;
+    for (n, y) in (area.top()..area.bottom()).enumerate() {
+        // The lines this row stands for, counted from 1, both ends included.
+        let from = n * lines / height + 1;
+        let to = ((n + 1) * lines / height).max(from);
+        let meets = |a: usize, b: usize| a <= to && b >= from;
+        let place = |place: &&Place| meets(place.first as usize, place.last as usize);
+        // The place in hand shows before one that is settled, and that before one to come.
+        let order = |place: &&Place| match place.tone {
+            Tone::Pending => 0,
+            Tone::Settled => 1,
+            Tone::Plain | Tone::Muted => 2,
+        };
+        let place = code.excerpt.places.iter().filter(place).min_by_key(order);
+        let put = hunks.iter().any(|hunk| {
+            let first = hunk.first as usize;
+            meets(first, first + (hunk.added as usize).saturating_sub(1))
+        });
+        let (symbol, role) = match (place, put) {
+            (Some(place), _) => (style::PLACE, style::tone(place.tone).1),
+            (None, true) => (style::ADDED, Role::Good),
+            (None, false) if meets(first, last) => (style::WINDOW, Role::Quiet),
+            (None, false) => (style::TRACK, Role::Quiet),
+        };
+        buf[(x, y)].set_symbol(symbol).set_style(role.style());
+    }
+    2
+}
+
 /// The code with a gutter of line numbers: the span's numbers strong beside the accent's bar and
 /// on its background, marked lines on theirs, the cursor's number as a chip, and after the bar the
 /// mark of what the change did to the line. A removed line has no number.
@@ -568,7 +689,8 @@ fn code_body(
     };
     let lines = source.lines.len();
     let digits = lines.to_string().len().max(3);
-    let text_width = usize::from(area.width).saturating_sub(gutter(lines));
+    let mapped = map(buf, area, code, sheet, lines);
+    let text_width = usize::from(area.width).saturating_sub(gutter(lines) + mapped);
     let top = code.window(sheet, usize::from(area.height));
     let within = |span: &host::Span, r: usize| (row(span.first)..=row(span.last)).contains(&r);
     let hunks = sheet::hunks(&code.excerpt.delta);
@@ -670,6 +792,9 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
     let mut reach = 0;
     let chosen_depth = items.current().map_or(0, |item| item.depth);
     for (n, item) in items.items.iter().enumerate() {
+        if !items.shown(n) {
+            continue;
+        }
         let chosen = n == items.selected;
         let leads = items.heads(n);
         let start = rows.len();
@@ -686,7 +811,10 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
             (true, false) => Pick::Marked,
             (false, _) => Pick::No,
         };
-        let progress = items.progress(n).filter(|_| leads);
+        let progress = items
+            .progress(n)
+            .filter(|_| leads)
+            .map(|count| (items.under(n), count));
         let label = items.label(n, width);
         rows.extend(item_rows(item, label, pick, leads, progress, width));
         if headed {
@@ -760,7 +888,7 @@ fn item_rows(
     label: Vec<Line<'static>>,
     pick: Pick,
     leads: bool,
-    progress: Option<(usize, usize)>,
+    progress: Option<(Vec<Tone>, (usize, usize))>,
     width: usize,
 ) -> Vec<Line<'static>> {
     let (marker, tone) = style::tone(item.tone);
@@ -780,8 +908,8 @@ fn item_rows(
     let before = board::margin(item.depth);
     let meter = progress
         .filter(|_| label.len() == 1)
-        .and_then(|(settled, all)| {
-            let (bar, count) = (meter(settled, all, true), meter(settled, all, false));
+        .and_then(|(under, (settled, all))| {
+            let (bar, count) = (meter(&under, settled, all), meter(&[], settled, all));
             let label = before + label[0].width();
             match layout::meter(width, label, bar.width(), count.width()) {
                 Meter::Bar => Some(bar),
@@ -837,19 +965,24 @@ fn item_rows(
     }
 }
 
-/// How many of a header's items are settled: the count, with a bar of four before it if `bar`.
-fn meter(settled: usize, all: usize, bar: bool) -> Line<'static> {
+/// The most columns a header's meter takes for the items under it.
+const ROUTE: usize = 16;
+
+/// How many of a header's items are settled: the count, after a share for each item `under` it in
+/// the look of its tone, when there are any: settled, the one in hand, set aside, or to come.
+fn meter(under: &[Tone], settled: usize, all: usize) -> Line<'static> {
     let mut spans = vec![Span::raw(" ")];
-    if bar {
-        let full = settled * 4 / all.max(1);
-        spans.push(Span::styled(
-            style::SETTLED.repeat(full),
-            Role::Strong.style(),
-        ));
-        spans.push(Span::styled(
-            style::RULE.repeat(4 - full),
-            Role::Quiet.style(),
-        ));
+    let cells = under.len().min(ROUTE);
+    for cell in 0..cells {
+        let (share, role) = match under[cell * under.len() / cells] {
+            Tone::Settled => (style::SETTLED, Role::Strong),
+            Tone::Pending => (style::SETTLED, Role::Accent),
+            Tone::Muted => (style::ASIDE, Role::Quiet),
+            Tone::Plain => (style::RULE, Role::Quiet),
+        };
+        spans.push(Span::styled(share, role.style()));
+    }
+    if cells > 0 {
         spans.push(Span::raw(" "));
     }
     spans.push(Span::styled(
@@ -1060,6 +1193,9 @@ fn pairs(hints: &[&Hint]) -> Vec<Vec<Span<'static>>> {
         .collect()
 }
 
+/// The most keys of the focused place the hint line names.
+const HINTS: usize = 4;
+
 /// The focused pane's name as a chip and its keys on the left, the keys that work everywhere on
 /// the right.
 fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
@@ -1083,7 +1219,12 @@ fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
     }
     let room = usize::from(area.width.saturating_sub(right_width + 2));
     let mut used = left.iter().map(Span::width).sum::<usize>();
-    for pair in pairs(&here) {
+    // Before `C-x` the line names the first keys of the place; the pane list has them all.
+    let most = match screen.pending {
+        Pending::Nothing => HINTS,
+        Pending::CtrlX => usize::MAX,
+    };
+    for pair in pairs(&here).into_iter().take(most) {
         let width: usize = pair.iter().map(Span::width).sum();
         if used + width > room {
             break;

@@ -1,4 +1,6 @@
-use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, Remark, View};
+use crate::bindings::exports::quack::skill::session::{
+    Action, Effect, Gauge, Manifest, Remark, Share, View,
+};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
 use crate::bindings::quack::walk::walker::{Progress, Stage};
@@ -286,6 +288,30 @@ impl Review {
         let plan = view.panes.iter_mut().find(|pane| pane.id == "plan");
         if let (Some(plan), Some(_)) = (plan, self.depth.cap()) {
             plan.title = format!("{} · {}", plan.title, self.depth.word());
+        }
+        if !view.gauges.is_empty() {
+            let (done, all) = self.depth.level();
+            let depth = Share {
+                label: self.depth.word().into(),
+                done,
+                all,
+            };
+            // The run shows from its second piece, so that one piece passed says nothing.
+            let run = self.pace.run().filter(|(_, length)| *length > 1);
+            let pace = run.map(|(leaning, done)| {
+                let label = match leaning {
+                    Leaning::Lighter => "moving on",
+                    Leaning::Deeper => "stopping",
+                };
+                Gauge::Level(Share {
+                    label: label.into(),
+                    done,
+                    all: pace::RUN,
+                })
+            });
+            let at = 1.min(view.gauges.len());
+            view.gauges
+                .splice(at..at, [Gauge::Level(depth)].into_iter().chain(pace));
         }
         view
     }
@@ -1984,6 +2010,34 @@ mod pacing {
         command(&mut review, &fake, "skim");
         let skimmed = leave(&mut review, &fake, &["next"], 6);
         assert!(matches!(&skimmed[..], [Effect::Tell(_)]), "{skimmed:?}");
+    }
+
+    #[test]
+    fn the_depth_and_a_run_of_pieces_left_alike_are_gauges_beside_the_walk() {
+        let fake = Fake::walking();
+        let mut review = Review::default();
+        let levels = |review: &Review| -> Vec<(String, u32, u32)> {
+            let gauges = review.view(&fake).gauges.into_iter();
+            let levels = gauges.filter_map(|gauge| match gauge {
+                Gauge::Level(share) => Some((share.label, share.done, share.all)),
+                Gauge::Bar(_) | Gauge::Counts(_) => None,
+            });
+            levels.collect()
+        };
+        assert!(matches!(review.view(&fake).gauges[0], Gauge::Bar(_)));
+        assert_eq!(levels(&review), [("thorough".into(), 3, 3)]);
+        leave(&mut review, &fake, &["next"], 1);
+        assert_eq!(levels(&review), [("thorough".into(), 3, 3)]);
+        leave(&mut review, &fake, &["next"], 2);
+        assert_eq!(
+            levels(&review),
+            [("thorough".into(), 3, 3), ("moving on".into(), 3, 4)]
+        );
+        // Once the offer is made, the run says no more.
+        leave(&mut review, &fake, &["next"], 1);
+        assert_eq!(levels(&review), [("thorough".into(), 3, 3)]);
+        command(&mut review, &fake, "skim");
+        assert_eq!(levels(&review), [("skim".into(), 1, 3)]);
     }
 
     #[test]

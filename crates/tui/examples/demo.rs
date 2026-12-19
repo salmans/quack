@@ -7,7 +7,10 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
 
-use host::{Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Outline, Pane, Span, Tone, View};
+use host::{
+    Body, Command, Count, Delta, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane, Share, Span,
+    Tone, View,
+};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
@@ -109,6 +112,28 @@ impl Script {
         };
         View {
             status,
+            gauges: vec![
+                Gauge::Bar(Share {
+                    label: "files".into(),
+                    done: narrow(self.piece),
+                    all: narrow(PIECES.len()),
+                }),
+                Gauge::Level(Share {
+                    label: "standard".into(),
+                    done: 2,
+                    all: 3,
+                }),
+                Gauge::Counts(vec![
+                    Count {
+                        tone: Tone::Settled,
+                        count: narrow(self.findings.len()),
+                    },
+                    Count {
+                        tone: Tone::Pending,
+                        count: 1,
+                    },
+                ]),
+            ],
             panes: vec![
                 pane("piece", Body::Code(self.excerpt(name))),
                 pane(
@@ -143,7 +168,11 @@ impl Script {
             hunk(span.first, 0, &["    #[inline]"]),
             hunk(span.first + 1, 1, &["        todo!()"]),
         ]);
-        Excerpt { span, delta }
+        Excerpt {
+            span,
+            delta,
+            places: Vec::new(),
+        }
     }
 
     /// The lines of the function whose signature contains `needle`, up to its closing brace.
@@ -389,6 +418,7 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
     screen.load(PATH, &script.lines);
     screen.show(View {
         status: "demo · nothing shown yet".to_string(),
+        gauges: Vec::new(),
         panes: Vec::new(),
     });
     screen.notice("This is the demo. Type a remark and press RET to start the scripted walk.");
@@ -461,4 +491,8 @@ fn look() -> Look {
         duck: tui::Duck::detect(),
         ..Look::default()
     }
+}
+
+fn narrow(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
 }

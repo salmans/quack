@@ -1,58 +1,59 @@
- part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1…            ready
+ ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
-  43▌     pub fn advance(&self, cursor: Cursor, pie│   ✓ skill.wit             ↑
-  44▌         if cursor.piece + 1 < pieces {       │   ✓ part.rs
-  45▌             return Some(Cursor {             │   ✓ proposal.rs
-  46▌   ╭─ panes ──────────────────────────────────────────────────────╮ll  2/5
-  47▌   │ [e] piece         main  shown                                │
-  48▌   │ [l] plan          side  shown                                │
-  49▌   │ [b] batch         side  hidden +1                            │
-  50▌   │ [n] notes         side  folded                               │laces
-  51▌   │ [c] conversation        shown                                │
-  52▌   │ ──────────────────────────────────────────────────────────── │, 12
-  53▌   │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │
-  54▌   │ C-b main  C-f side  C-g close                                │       ↓
-  55▌   │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │ folded
- [c] con│ ▸ more                                                       │────────
+  43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
+  44▌   ╭─ panes ──────────────────────────────────────────────────────╮ll  2/5
+  45▌   │ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open…   │
+  46▌   │ [e] piece         main  shown                                │
+  47▌   │ [l] plan          side  shown                                │
+  48▌   │ [b] batch         side  hidden +1                            │laces
+  49▌   │ [n] notes         side  folded                               │
+  50▌   │ [c] conversation        shown                                │, 12
+  51▌   │ ──────────────────────────────────────────────────────────── │
+  52▌   │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │
+  53▌   │ C-b main  C-f side  C-g close                                │
+  54▌   │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │       ↓
+  55▌   │ ▸ more                                                       │ folded
+ [c] con│ ──────────────────────────────────────────────────────────── │────────
+        │ RET send  M-RET newline  M-p history  PgDn code              │
+        │ M-{ last turn  C-g detach                                    │
         ╰──────────────────────────────────────────────────────────────╯
-
-
 
 
  hidden  [b] batch +1
 › Ask about the code, or type / for a command.
- panes  RET go  C-t toggle  C-n next  C-p previous  M-p up   Tab pane  C-x more
+ panes  RET go  C-t toggle  C-n next  C-p previous           Tab pane  C-x more
 
-.SSSSSSSSqqq.........qqq.......qqq..................................Aqqqqqqqqqqq
+.AAAAAAqqqqqq........AAq............g..w.........................AAAAqqqqqqqqqqq
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSS.qqqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333333333333333333qA..gg......................A
-011102333333333333333333333333333333333333332222222qA..gg
-011102333333333333333333333333333333332222222222222qA..gg
+011102333333333333333333333333333333333333333333324qAggSSSSSSSSSSSSSSS......qqq
 01110233AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAASS..qqq
+01110233A.SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS...A
 01110233A.qqqq..............qqqqqqqqqqq................................A
 01110233A.qqqq..............qqqqqqqqqqq................................A
-01110233A.CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.A
-01110233A.qqqq..............qqqqqqqqqqqq...............................Aqqqqq
-01110233A.qqqq..............qqqqqqqqqqq................................A
-01110233A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.Aqqqq
+01110233A.CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.Aqqqqq
+01110233A.qqqq..............qqqqqqqqqqqq...............................A
+01110233A.qqqq..............qqqqqqqqqqq................................Aqqqq
+01110233A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.A
 01110233A.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq..SSSqqqqq.A
-01110233A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A.......A
-01110233A.Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq.....Aqqqqqqqq
-.qqqqSSSA.Aqqqqq.......................................................Aqqqqqqqq
+01110233A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A
+01110233A.Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq.....A.......A
+01110233A.Aqqqqq.......................................................Aqqqqqqqq
+.qqqqSSSA.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.Aqqqqqqqq
+........A.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..............A
+........A.SSSqqqqqqqqqq..SSSqqqqqqq....................................A
 ........AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-
-
 
 
 qqqqqqq..qqqq.....AAA
 qqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-FFFFFFF.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq...SSSqqqqq..SSSqqqqq
+FFFFFFF.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq...........SSSqqqqq..SSSqqqqq
 
 .  Text: 
 0  fg=Sky bg=256:236 BOLD
 1  bg=256:236 BOLD
 2  bg=256:236
 3  fg=syntax bg=256:236
+4  bg=256:236 DIM
 A  Accent: fg=Sky BOLD
 C  Chip: REVERSED
 F  Focus: fg=Sky BOLD | REVERSED

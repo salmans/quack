@@ -426,7 +426,7 @@ const KEYMAP: &[Binding] = &[
     // The next word: M-d as ESC d, and Alt-Delete as CSI 3;3~.
     also(C::Input, meta('d'), Op::KillNextWord),
     also(C::Input, alt(K::Delete), Op::KillNextWord),
-    after_ctrl_x(C::Arrange, ctrl('b'), Op::Panes, "panes"),
+    after_ctrl_x(C::Arrange, ctrl('b'), Op::Panes, "panes and keys"),
     after_ctrl_x(C::Arrange, char('0'), Op::Hide, "hide"),
     after_ctrl_x(C::Arrange, char('1'), Op::Zoom, "zoom"),
     after_ctrl_x(C::Arrange, char('}'), Op::Widen, "wider"),

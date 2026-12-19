@@ -1,18 +1,18 @@
- part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1…            ready
+ ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
-  43▌     pub fn advance(&self, cursor: Cursor, pie│   ✓ skill.wit             ↑
-  44▌         if cursor.piece + 1 < pieces {       │   ✓ part.rs
-  45▌             return Some(Cursor {             │   ✓ proposal.rs
-  46▌                 piece: cursor.piece + 1,     │ • 2. the review skill  2/5
-  47▌                 ..cursor                     │   ✓ view.rs
-  48▌             });                              │   ✓ pick.rs
-  49▌         }                                    │▸  ? tools.rs
-  50▌         if cursor.section + 1 < self.sections│      120 lines, 3 places
-  51▌             return Some(Cursor {             │      planned
-  52▌                 section: cursor.section + 1, │      40 lines shown, 12
-  53▌                 piece: 0,                    │      skipped
-  54▌             });                              │       delegate            ↓
-  55▌         }                                    │ [n] notes ───────── folded
+  43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
+  44▌         if cursor.piece + 1 < pieces {      ◆│ • 2. the review skill  2/5
+  45▌             return Some(Cursor {            ◆│   ✓ view.rs
+  46▌                 piece: cursor.piece + 1,     │   ✓ pick.rs
+  47▌                 ..cursor                     │▸  ? tools.rs
+  48▌             });                              │      120 lines, 3 places
+  49▌         }                                   ◆│      planned
+  50▌         if cursor.section + 1 < self.sectio ◆│      40 lines shown, 12
+  51▌             return Some(Cursor {            ◆│      skipped
+  52▌                 section: cursor.section + 1  │       delegate
+  53▌                 piece: 0,                    │   • review.rs
+  54▌             });                             ◆│   • command.rs            ↓
+  55▌         }                                   ◆│ [n] notes ───────── folded
  [c] conversation ──────────────────────────────────────────────────────────────
 
 
@@ -23,21 +23,21 @@
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more
 
-.SSSSSSSSqqq.........qqq.......qqq..................................Aqqqqqqqqqqq
+.AAAAAAqqqqqq........AAq............g..w.........................AAAAqqqqqqqqqqq
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSS.qqqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333333333333333333qA..gg......................A
-011102333333333333333333333333333333333333332222222qA..gg
-011102333333333333333333333333333333332222222222222qA..gg
-011102333333333333333333333333333333333333333322222qAqqSSSSSSSSSSSSSSSSSSS..qqq
-011102333333333333333333333333222222222222222222222qA..gg
-011102333333333333333222222222222222222222222222222qA..gg
-011102333333333222222222222222222222222222222222222qA..wwSSSSSSSS
-011102333333333333333333333333333333333333333333333q......qqqqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333332222222222222q......qqqqqqq
-011102333333333333333333333333333333333333333333332q......qqqqqqqqqqqqqqqqqq
-011102333333333333333333333333322222222222222222222q......qqqqqqq
-011102333333333333333222222222222222222222222222222q......qqqqqqqqqq...........A
-011102333333333222222222222222222222222222222222222q.qqqqSSSSS.qqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333333333333333324qAggSSSSSSSSSSSSSSS......qqq
+011102333333333333333333333333333333333333332222225qAqqSSSSSSSSSSSSSSSSSSS..qqq
+011102333333333333333333333333333333332222222222225qA..gg
+011102333333333333333333333333333333333333333322224qA..gg
+011102333333333333333333333333222222222222222222224qA..wwSSSSSSSS
+011102333333333333333222222222222222222222222222224q......qqqqqqqqqqqqqqqqqqq
+011102333333333222222222222222222222222222222222226q......qqqqqqq
+011102333333333333333333333333333333333333333333326q......qqqqqqqqqqqqqqqqqq
+011102333333333333333333333333333333332222222222226q......qqqqqqq
+011102333333333333333333333333333333333333333333324q......qqqqqqqqqq
+011102333333333333333333333333322222222222222222224qA..qq
+011102333333333333333222222222222222222222222222224qA..qq......................A
+011102333333333222222222222222222222222222222222224q.qqqqSSSSS.qqqqqqqqqqqqqqqqq
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 
 
@@ -53,6 +53,9 @@ FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq......SSSqqqqq..SSSqqqqq
 1  bg=256:236 BOLD
 2  bg=256:236
 3  fg=syntax bg=256:236
+4  bg=256:236 DIM
+5  fg=Green bg=256:236 BOLD
+6  fg=Yellow bg=256:236 BOLD
 A  Accent: fg=Sky BOLD
 F  Focus: fg=Sky BOLD | REVERSED
 S  Strong: BOLD

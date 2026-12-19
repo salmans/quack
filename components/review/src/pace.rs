@@ -61,6 +61,14 @@ impl Pace {
         })
     }
 
+    /// How the owner left the last pieces and how many in a row, of the [`RUN`] that brings an
+    /// offer, while that offer has not been made.
+    pub(crate) fn run(&self) -> Option<(Leaning, u32)> {
+        self.run
+            .filter(|(leaning, _)| self.offered != Some(*leaning))
+            .map(|(leaning, length)| (leaning, length.min(RUN)))
+    }
+
     /// The owner changed the depth, so the pieces are counted afresh.
     pub(crate) fn restart(&mut self) {
         *self = Self::default();

@@ -1,4 +1,7 @@
-use host::{Body, Command, Delta, Excerpt, Item, Manifest, Outline, Pane, Span, Tone, View};
+use host::{
+    Body, Command, Count, Delta, Excerpt, Gauge, Item, Manifest, Outline, Pane, Place, Share, Span,
+    Tone, View,
+};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -18,6 +21,7 @@ pub(crate) fn view(status: &str) -> Views {
     Views {
         view: View {
             status: status.to_string(),
+            gauges: Vec::new(),
             panes: Vec::new(),
         },
     }
@@ -44,7 +48,52 @@ impl Views {
     }
 
     fn excerpt(self, span: Span, delta: Delta) -> Self {
-        self.pane("piece", "piece", Body::Code(Excerpt { span, delta }))
+        self.pane(
+            "piece",
+            "piece",
+            Body::Code(Excerpt {
+                span,
+                delta,
+                places: Vec::new(),
+            }),
+        )
+    }
+
+    /// The walk in gauges, and the places the review stops at in the code shown.
+    pub(crate) fn measured(mut self) -> Self {
+        self.view.gauges = vec![
+            Gauge::Bar(Share {
+                label: "files".into(),
+                done: 6,
+                all: 12,
+            }),
+            Gauge::Level(Share {
+                label: "standard".into(),
+                done: 2,
+                all: 3,
+            }),
+            Gauge::Counts(vec![
+                Count {
+                    tone: Tone::Settled,
+                    count: 2,
+                },
+                Count {
+                    tone: Tone::Pending,
+                    count: 1,
+                },
+            ]),
+        ];
+        let place = |first, last, tone| Place { first, last, tone };
+        for pane in &mut self.view.panes {
+            if let Body::Code(excerpt) = &mut pane.body {
+                excerpt.places = vec![
+                    place(12, 20, Tone::Settled),
+                    place(43, 58, Tone::Pending),
+                    place(80, 84, Tone::Plain),
+                ];
+            }
+        }
+        self
     }
 
     pub(crate) fn items(self, id: &str, items: Vec<Item>) -> Self {
@@ -229,6 +278,7 @@ pub(crate) fn planned(current: usize) -> View {
         .code(43, 58)
         .items("plan", plan(current))
         .items("batch", batch())
+        .measured()
         .build()
 }
 

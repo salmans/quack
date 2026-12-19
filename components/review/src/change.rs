@@ -63,6 +63,7 @@ impl Comparison {
                 .get(&span.path)
                 .cloned()
                 .unwrap_or(Delta::Unchanged),
+            places: Vec::new(),
         }
     }
 }

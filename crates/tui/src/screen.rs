@@ -1,24 +1,26 @@
 use std::collections::HashMap;
 
-use host::{Command, Manifest, Remark, Span, View};
+use host::{Body, Command, Gauge, Manifest, Remark, Span, View};
 use ratatui::layout::Rect;
 
 use crate::arrangement::{Arrangement, Zoom};
-use crate::board::{Board, PaneId, Shown};
+use crate::board::{Board, Items, PaneId, Shown};
 use crate::conversation::{Agent, Conversation, Entry, Opener, Rows, Transcript};
 use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
-use crate::keymap::{self, Context, Pending};
+use crate::keymap::{self, Context, Hint, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::select::Selection;
 use crate::sheet::{self, Old};
 use crate::source::Source;
-use crate::style::{Look, SPINNER};
+use crate::style::Look;
 
 /// Everything on screen, as data the caller updates and keys change.
 pub struct Screen {
     pub(crate) area: Rect,
     pub(crate) status: String,
+    /// The status in measures, drawn in its place when there are any.
+    pub(crate) gauges: Vec<Gauge>,
     pub(crate) panes: Vec<Shown>,
     pub(crate) sources: HashMap<String, Source>,
     pub(crate) conversation: Conversation,
@@ -62,6 +64,7 @@ impl Screen {
         Self {
             area: Rect::new(0, 0, width, height),
             status: String::new(),
+            gauges: Vec::new(),
             panes: Vec::new(),
             sources: HashMap::new(),
             conversation: Conversation::new(),
@@ -108,7 +111,7 @@ impl Screen {
     /// [`Screen::spinning`].
     pub fn tick(&mut self) {
         if self.spinning() {
-            self.spin = (self.spin + 1) % SPINNER.len();
+            self.spin = self.spin.wrapping_add(1);
         }
     }
 
@@ -202,6 +205,7 @@ impl Screen {
     /// The skill's latest view. A code pane whose span changed scrolls to it; the rest keep their place.
     pub fn show(&mut self, view: View) {
         let mut before = std::mem::take(&mut self.panes);
+        let mut finished = Vec::new();
         self.panes = view
             .panes
             .into_iter()
@@ -210,10 +214,19 @@ impl Screen {
                     .iter()
                     .position(|b| b.id.0 == pane.id)
                     .map(|n| before.swap_remove(n));
+                if let (Body::Items(outline), Some(Board::Items(was))) =
+                    (&pane.body, old.as_ref().map(|old| &old.board))
+                {
+                    finished.extend(Items::new(outline.clone()).finished(was));
+                }
                 Shown::carry(pane, old)
             })
             .collect();
+        for label in finished {
+            self.notice(&format!("Done: {}.", label.trim_end_matches('.')));
+        }
         self.status = view.status;
+        self.gauges = view.gauges;
         self.focus = std::mem::replace(&mut self.focus, Focus::Input).kept(&self.panes);
         self.settle();
     }
@@ -339,7 +352,22 @@ impl Screen {
 
     /// The keymap contexts in force, most specific first.
     pub(crate) fn contexts(&self) -> Vec<Context> {
-        let mut contexts = match &self.focus {
+        self.contexts_at(&self.focus)
+    }
+
+    /// The keys of the place the pane list was opened from that work only there.
+    pub(crate) fn resting(&self) -> Vec<Hint> {
+        let contexts = self.contexts_at(self.focus.resting());
+        let hints = keymap::hints(&contexts, Pending::Nothing);
+        let own = |hint: &Hint| {
+            !hint.context.everywhere() && !matches!(hint.context, Context::Pane | Context::Arrange)
+        };
+        hints.into_iter().filter(own).collect()
+    }
+
+    /// The keymap contexts in force were the focus this one, most specific first.
+    fn contexts_at(&self, focus: &Focus) -> Vec<Context> {
+        let mut contexts = match focus {
             Focus::Code {
                 mark: Mark::From(_),
                 ..
@@ -358,7 +386,7 @@ impl Screen {
             }
             Focus::Input => vec![Context::Input],
         };
-        if self.focus != Focus::Input {
+        if *focus != Focus::Input {
             contexts.push(Context::Pane);
         }
         if self.conversation.agent != Agent::Idle {

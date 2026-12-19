@@ -239,7 +239,7 @@ impl Code {
 }
 
 impl Items {
-    fn new(Outline { items, tally }: Outline) -> Self {
+    pub(crate) fn new(Outline { items, tally }: Outline) -> Self {
         Self {
             tally,
             selected: pending(&items).unwrap_or(0),
@@ -301,11 +301,84 @@ impl Items {
 
     /// The rows the label of the item at `n` takes in rows `width` wide: wrapped, each row after
     /// the columns of the item's markers.
+    /// The selected item's label is whole; another's is its first row, with a sign of the rest;
+    /// an item that is not shown has none.
     pub(crate) fn label(&self, n: usize, width: usize) -> Vec<Line<'static>> {
-        self.items.get(n).map_or_else(Vec::new, |item| {
-            let room = width.saturating_sub(margin(item.depth));
-            wrap_styled(&message::label(&item.label), room)
-        })
+        let Some(item) = self.items.get(n).filter(|_| self.shown(n)) else {
+            return Vec::new();
+        };
+        let room = width.saturating_sub(margin(item.depth));
+        let label = message::label(&item.label);
+        let whole = wrap_styled(&label, room);
+        if n == self.selected || whole.len() < 2 {
+            return whole;
+        }
+        let mut first = wrap_styled(&label, room.saturating_sub(1));
+        first.truncate(1);
+        if let Some(row) = first.first_mut() {
+            row.spans.push(Run::raw(MORE));
+        }
+        first
+    }
+
+    /// Whether the item at `n` is drawn, which is when every item that heads it is open.
+    pub(crate) fn shown(&self, n: usize) -> bool {
+        let Some(item) = self.items.get(n) else {
+            return false;
+        };
+        let mut depth = item.depth;
+        for head in (0..n).rev() {
+            if self.items[head].depth < depth {
+                depth = self.items[head].depth;
+                if !self.open(head) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether the items under the one at `head` are drawn: while the selection or the first
+    /// pending item is it or is among them.
+    fn open(&self, head: usize) -> bool {
+        let depth = self.items[head].depth;
+        let under = self.items[head + 1..]
+            .iter()
+            .take_while(|item| item.depth > depth)
+            .count();
+        let block = head..=head + under;
+        block.contains(&self.selected) || pending(&self.items).is_some_and(|n| block.contains(&n))
+    }
+
+    /// The tones of the items one level under the one at `n`, in their order.
+    pub(crate) fn under(&self, n: usize) -> Vec<Tone> {
+        let Some(head) = self.items.get(n) else {
+            return Vec::new();
+        };
+        self.items[n + 1..]
+            .iter()
+            .take_while(|item| item.depth > head.depth)
+            .filter(|item| item.depth == head.depth + 1)
+            .map(|item| item.tone)
+            .collect()
+    }
+
+    /// The labels of the top items that head others and are settled with all they head, and were
+    /// not settled in `before`.
+    pub(crate) fn finished(&self, before: &Items) -> Vec<String> {
+        let was = |id: &str| before.items.iter().find(|item| item.id == id);
+        let items = self.items.iter().enumerate();
+        let done = items.filter(|(n, item)| {
+            let under = self.under(*n);
+            item.depth == 0
+                && item.tone == Tone::Settled
+                && !under.is_empty()
+                && under
+                    .iter()
+                    .all(|tone| matches!(tone, Tone::Settled | Tone::Muted))
+                && was(&item.id).is_some_and(|was| was.tone != Tone::Settled)
+        });
+        done.map(|(_, item)| item.label.clone()).collect()
     }
 
     /// Whether the item at `n` heads the items after it.
@@ -391,6 +464,9 @@ pub(crate) fn detail(item: &Item, width: usize) -> Vec<Line<'static>> {
         })
         .collect()
 }
+
+/// The sign that a label goes on past its one row.
+const MORE: &str = "…";
 
 /// The first item in the pending tone.
 fn pending(items: &[Item]) -> Option<usize> {

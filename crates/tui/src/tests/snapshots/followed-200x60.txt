@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance                                                                                                                          src/walk.rs:43-58  following  ⠋ replying…
+ walk · piece 3 of 9 · Plan::advance                                                                                                                       src/walk.rs:43-58  following  🦆    replying…
 ╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
 │▌ why does advance return None here? [src/walk.rs:52-57]                                                                                      ││▸? F1 advance skips empty sections                    │
 │                                                                                                                                              ││    advance moves to the next section even when it    │
@@ -57,4 +57,4 @@
 │                                                                                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 › Ask about the code, or type / for a command.
- input  RET send  M-RET newline  M-p history  PgDn code  M-{ last turn  C-g detach                                                                                   C-c interrupt · Tab pane  C-x more
+ input  RET send  M-RET newline  M-p history  PgDn code                                                                                                              C-c interrupt · Tab pane  C-x more

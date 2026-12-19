@@ -813,7 +813,7 @@ impl Core {
     /// deleted file's lines come with the view.
     async fn load(&mut self, view: &View) {
         for pane in &view.panes {
-            if let Body::Code(Excerpt { span, delta }) = &pane.body
+            if let Body::Code(Excerpt { span, delta, .. }) = &pane.body
                 && self.loaded.insert(span.path.clone())
             {
                 if let Delta::Deleted(lines) = delta {

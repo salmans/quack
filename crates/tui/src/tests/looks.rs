@@ -392,6 +392,7 @@ fn the_spinner_turns_only_while_the_agent_works() {
     screen.busy();
     let first = render(&screen);
     screen.tick();
+    screen.tick();
     let second = render(&screen);
     let top = |shown: &str| shown.lines().next().unwrap().to_string();
     assert_ne!(top(&first), top(&second));
@@ -422,7 +423,7 @@ fn a_header_meters_what_it_heads() {
     screen.arrange("pane \"plan\" column main".parse().unwrap());
     let shown = render(&screen);
     assert!(shown.contains("━━━━ 4/4"), "{shown}");
-    assert!(shown.contains("━─── 2/5"), "{shown}");
+    assert!(shown.contains("━━━── 2/5"), "{shown}");
 }
 
 #[test]

@@ -8,7 +8,8 @@
 use std::io::{self, Write};
 
 use host::{
-    Body, Command, Delta, Excerpt, Hunk, Item, Manifest, Outline, Pane, Remark, Span, Tone, View,
+    Body, Command, Count, Delta, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane, Remark,
+    Share, Span, Tone, View,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -115,7 +116,11 @@ fn changed(width: u16, height: u16) -> Screen {
         hunk(span.last + 3, 0, &["    /// Moves the cursor."]),
     ]);
     let mut view = view();
-    view.panes[0].body = Body::Code(Excerpt { span, delta });
+    view.panes[0].body = Body::Code(Excerpt {
+        span,
+        delta,
+        places: Vec::new(),
+    });
     screen.show(view);
     screen
 }
@@ -124,6 +129,7 @@ fn opening(width: u16, height: u16) -> Screen {
     let mut screen = blank(width, height);
     screen.show(View {
         status: "planning · nothing proposed yet".to_string(),
+        gauges: Vec::new(),
         panes: vec![pane("plan", Body::Prose("Nothing is proposed yet.".into()))],
     });
     screen.notice("Session 5534565d has started. Tell the agent below what to look at.");
@@ -405,6 +411,28 @@ fn view() -> View {
     View {
         status: "part 1/2 · file 2/5 · piece 3 · batch: 1 adopted, 1 open · the board · board.rs"
             .to_string(),
+        gauges: vec![
+            Gauge::Bar(Share {
+                label: "files".into(),
+                done: 1,
+                all: 5,
+            }),
+            Gauge::Level(Share {
+                label: "standard".into(),
+                done: 2,
+                all: 3,
+            }),
+            Gauge::Counts(vec![
+                Count {
+                    tone: Tone::Settled,
+                    count: 1,
+                },
+                Count {
+                    tone: Tone::Pending,
+                    count: 1,
+                },
+            ]),
+        ],
         panes: vec![
             Pane {
                 id: "code".to_string(),
@@ -412,6 +440,7 @@ fn view() -> View {
                 body: Body::Code(Excerpt {
                     span: span("fn window"),
                     delta: Delta::Unchanged,
+                    places: Vec::new(),
                 }),
             },
             pane("plan", counted(plan())),

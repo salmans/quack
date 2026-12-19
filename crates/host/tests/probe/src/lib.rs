@@ -69,6 +69,7 @@ impl Guest for Probe {
         }
         View {
             status: format!("{} calls", CALLS.get()),
+            gauges: Vec::new(),
             panes: vec![Pane {
                 id: "commands".into(),
                 title: "Commands".into(),

@@ -1,18 +1,18 @@
- part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1…            ready
+ ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [l] plan                                                                    18
  ✓ 1. the contract                                                     ━━━━ 4/4
-   ✓ walker.wit
-   ✓ skill.wit
-   ✓ part.rs
-   ✓ proposal.rs
- • 2. the review skill                                                 ━─── 2/5
+ • 2. the review skill                                                ━━━── 2/5
    ✓ view.rs
    ✓ pick.rs
 ▸  ? tools.rs
       120 lines, 3 places planned
       40 lines shown, 12 skipped
        delegate
-   • review.rs                                                                 ↓
+   • review.rs
+   • command.rs
+ • 3. the interface                                                     ─── 0/3
+ – Left out
+
  [c] conversation ──────────────────────────────────────────────────────────────
 
 
@@ -23,21 +23,21 @@
 › Ask about the code, or type / for a command.
  plan  RET verbs  0-9 item  C-n next  C-p previous           Tab pane  C-x more
 
-.SSSSSSSSqqq.........qqq.......qqq..................................Aqqqqqqqqqqq
+.AAAAAAqqqqqq........AAq............g..w.........................AAAAqqqqqqqqqqq
 FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
 AggSSSSSSSSSSSSSSS.....................................................SSSS.qqq
-A..gg
-A..gg
-A..gg
-A..gg
-AqqSSSSSSSSSSSSSSSSSSS.................................................Sqqq.qqq
+AqqSSSSSSSSSSSSSSSSSSS................................................SSAqq.qqq
 A..gg
 A..gg
 CCCCC00000000CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
 ......qqqqqqqqqqqqqqqqqqqqqqqqqqq
 ......qqqqqqqqqqqqqqqqqqqqqqqqqq
 
-A..qq..........................................................................A
+A..qq
+A..qq
+AqqSSSSSSSSSSSSSSSS.....................................................qqq.qqq
+Aqqqqqqqqqq
+
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 
 
@@ -57,3 +57,4 @@ S  Strong: BOLD
 g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC
 q  Quiet: DIM
+w  Warning: fg=Yellow BOLD

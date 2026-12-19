@@ -345,7 +345,14 @@ fn fit(area: Rect, screen: &Screen, plan: &Plan, strip: bool) -> (Areas, Vec<usi
         )
         .len();
         let legend = cue::legend(inside(room)).len();
-        list(room, rows, keys + legend)
+        // Where the session is, above the places; the keys of the place it was opened from,
+        // under a rule, below the marks.
+        let resting = screen.resting();
+        let own = match resting.is_empty() {
+            true => 0,
+            false => flow(&resting, inside(room)).len() + 1,
+        };
+        list(room, rows + 1, keys + legend + own)
     });
     let areas = Areas {
         chrome,
@@ -645,7 +652,7 @@ fn follows(screen: &Screen, n: usize) -> bool {
 
 /// The columns the session's facts may take on a status line `width` wide.
 pub(crate) fn facts(width: u16) -> usize {
-    usize::from((width / 3).max(32))
+    usize::from((width / 3).max(36))
 }
 
 /// How much room the conversation spends setting turns apart.
