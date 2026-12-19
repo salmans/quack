@@ -1,9 +1,10 @@
-use host::{Pick, Remark, Span};
+use host::{Item, Pick, Remark, Span};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use super::fixture::{PATH, batch, ctrl, key, press, screen, typed, view, walk};
-use crate::Intent;
+use crate::board::Board;
 use crate::focus::Focus;
+use crate::{Intent, Screen};
 
 fn span(first: u32, last: u32) -> Span {
     Span {
@@ -297,4 +298,75 @@ fn lines_selected_in_the_editor_attach_like_marked_ones() {
         about: Some(span(50, 52)),
     };
     assert_eq!(intents, [Intent::Say(remark)]);
+}
+
+/// A screen focused on a batch of findings numbered 1 to `count`.
+fn numbered(count: usize) -> Screen {
+    let items: Vec<Item> = (1..=count)
+        .map(|n| Item {
+            id: n.to_string(),
+            label: format!("{n}. finding"),
+            ..batch().remove(0)
+        })
+        .collect();
+    let mut screen = screen(80, 24, view("walk").items("batch", items).build());
+    press(&mut screen, &[key(KeyCode::Tab)]);
+    assert!(matches!(screen.focus, Focus::Items { .. }));
+    screen
+}
+
+fn chosen(screen: &Screen) -> String {
+    let Board::Items(items) = &screen.panes[0].board else {
+        panic!("the pane is a list");
+    };
+    items.current().unwrap().id.clone()
+}
+
+#[test]
+fn digits_typed_in_an_items_pane_select_the_item_of_that_number() {
+    let mut screen = numbered(14);
+    typed(&mut screen, "3");
+    assert_eq!(chosen(&screen), "3");
+    // A second digit makes a longer number when an item has it.
+    typed(&mut screen, "12");
+    assert_eq!(chosen(&screen), "12");
+    // When none has it, the digit starts a new number.
+    typed(&mut screen, "9");
+    assert_eq!(chosen(&screen), "9");
+    // The verbs of the item left close.
+    press(&mut screen, &[key(KeyCode::Enter)]);
+    typed(&mut screen, "2");
+    assert_eq!(chosen(&screen), "2");
+    assert!(matches!(
+        screen.focus,
+        Focus::Items {
+            verbs: crate::focus::Verbs::Closed,
+            ..
+        }
+    ));
+    typed(&mut screen, "9");
+    // A digit no item answers to leaves the selection, and nothing reaches the input line.
+    typed(&mut screen, "0");
+    assert_eq!(chosen(&screen), "9");
+    assert!(screen.draft.text.is_empty());
+    assert!(matches!(screen.focus, Focus::Items { .. }));
+}
+
+#[test]
+fn another_key_between_two_digits_starts_the_number_again() {
+    let mut screen = numbered(14);
+    typed(&mut screen, "1");
+    press(&mut screen, &[ctrl('n')]);
+    assert_eq!(chosen(&screen), "2");
+    typed(&mut screen, "4");
+    assert_eq!(chosen(&screen), "4");
+}
+
+#[test]
+fn a_digit_typed_outside_an_items_pane_goes_to_the_input_line() {
+    let mut screen = screen(80, 24, walk().build());
+    press(&mut screen, &[key(KeyCode::Tab)]);
+    assert!(matches!(screen.focus, Focus::Code { .. }));
+    typed(&mut screen, "3");
+    assert_eq!(screen.draft.text, "3");
 }

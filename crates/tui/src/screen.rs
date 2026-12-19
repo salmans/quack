@@ -26,6 +26,8 @@ pub struct Screen {
     pub(crate) commands: Vec<Command>,
     pub(crate) focus: Focus,
     pub(crate) pending: Pending,
+    /// The digits typed in a row in an items pane, which name the item selected.
+    pub(crate) number: String,
     pub(crate) reading: Reading,
     /// The owner's wishes about where the panes go, which the caller keeps.
     pub(crate) arrangement: Arrangement,
@@ -67,6 +69,7 @@ impl Screen {
             commands: manifest.commands.clone(),
             focus: Focus::Input,
             pending: Pending::Nothing,
+            number: String::new(),
             reading: Reading::Pane,
             arrangement: Arrangement::default(),
             zoom: Zoom::Off,

@@ -51,6 +51,8 @@ pub(crate) enum Op {
     Prefix,
     /// Focus the pane whose jump key followed `C-x`.
     Jump,
+    /// Select the item whose number the digits typed make.
+    Number,
     Cancel,
     Interrupt,
     Quit,
@@ -134,6 +136,8 @@ pub(crate) enum Chord {
     AfterCtrlX(Key),
     /// A lowercase letter after `C-x` that no other binding in force takes.
     Jump,
+    /// Any digit, pressed alone.
+    Digit,
 }
 
 /// Whether the `C-x` prefix has been pressed and waits for its second key.
@@ -306,6 +310,12 @@ const KEYMAP: &[Binding] = &[
     bind(C::Choosing, ctrl('g'), Op::Cancel, "close"),
     also(C::Choosing, key(K::Esc), Op::Cancel),
     bind(C::Items, key(K::Enter), Op::Choose, "verbs"),
+    Binding {
+        context: C::Items,
+        chord: Chord::Digit,
+        op: Op::Number,
+        listing: Listing::As("item"),
+    },
     bind(C::Items, ctrl('n'), Op::Down, "next"),
     also(C::Items, key(K::Down), Op::Down),
     bind(C::Items, ctrl('p'), Op::Up, "previous"),
@@ -480,7 +490,7 @@ pub(crate) fn jumps<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Option<
                 code: KeyCode::Char(c),
                 modifiers: KeyModifiers::NONE,
             }) if c.is_ascii_lowercase() => Some(c),
-            Chord::Now(_) | Chord::AfterCtrlX(_) | Chord::Jump => None,
+            Chord::Now(_) | Chord::AfterCtrlX(_) | Chord::Jump | Chord::Digit => None,
         })
         .collect();
     names
@@ -549,6 +559,10 @@ impl Chord {
     /// Whether a binding on this chord takes the chord pressed.
     fn takes(self, pressed: Chord) -> bool {
         match (self, pressed) {
+            (Chord::Digit, Chord::Now(key)) => {
+                key.modifiers.is_empty()
+                    && matches!(key.code, KeyCode::Char(c) if c.is_ascii_digit())
+            }
             (Chord::Jump, Chord::AfterCtrlX(key)) => {
                 key.modifiers.is_empty()
                     && matches!(key.code, KeyCode::Char(c) if c.is_ascii_lowercase())
@@ -575,6 +589,7 @@ fn label(chord: Chord) -> String {
         Chord::Now(key) => name(key),
         Chord::AfterCtrlX(key) => format!("C-x {}", name(key)),
         Chord::Jump => "C-x key".to_string(),
+        Chord::Digit => "0-9".to_string(),
     }
 }
 

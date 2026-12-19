@@ -57,4 +57,4 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  zoomed  [e] piece  [b] batch  [n] notes
 › Ask about the code, or type / for a command.
- plan  RET verbs  C-n next  C-p previous  C-v more  M-v back  M-< first  M-> last · C-g input                                                                                        Tab pane  C-x more
+ plan  RET verbs  0-9 item  C-n next  C-p previous  C-v more  M-v back  M-< first  M-> last · C-g input                                                                              Tab pane  C-x more

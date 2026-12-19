@@ -21,4 +21,4 @@
 
 
 › Ask about the code, or type / for a command.
- batch  RET verbs  C-n next  C-p previous  C-v more          Tab pane  C-x more
+ batch  RET verbs  0-9 item  C-n next  C-p previous          Tab pane  C-x more

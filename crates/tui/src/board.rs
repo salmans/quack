@@ -288,6 +288,17 @@ impl Items {
             .min(self.items.len().saturating_sub(1));
     }
 
+    /// Selects the item whose id is `number`, when there is one, and says whether there is.
+    pub(crate) fn seek(&mut self, number: &str) -> bool {
+        let found = self.items.iter().position(|item| item.id == number);
+        if let Some(found) = found {
+            self.anchor = Anchor::Owner;
+            self.paged = 0;
+            self.selected = found;
+        }
+        found.is_some()
+    }
+
     /// The rows the label of the item at `n` takes in rows `width` wide: wrapped, each row after
     /// the columns of the item's markers.
     pub(crate) fn label(&self, n: usize, width: usize) -> Vec<Line<'static>> {

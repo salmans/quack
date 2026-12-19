@@ -321,7 +321,7 @@ All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table
 | `/` command line | `Tab` completes, `RET` runs |
 | code pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` `PgDn` `PgUp` a page · `M-<` `M->` `Home` `End` top and bottom · `C-b` `C-f` `←` `→` sideways · `C-l` back to the piece · `C-SPC` or `C-x SPC` mark · `RET` ask · `C-x C-f` editor · `C-x C-d` show or hide the lines a change removed |
 | marking | `RET`, `C-SPC`, `M-w` or `C-x SPC` attach · `C-g` `Esc` drop |
-| items pane | `C-n` `C-p` `↓` `↑` select · `M-<` `M->` first and last · `C-v` `M-v` `PgDn` `PgUp` page through a long detail · `RET` verbs |
+| items pane | `C-n` `C-p` `↓` `↑` select · a number selects the item of that number (`1` then `2` is item 12 when there is one) · `M-<` `M->` first and last · `C-v` `M-v` `PgDn` `PgUp` page through a long detail · `RET` verbs |
 | verbs open | `C-f` `C-b` `→` `←` choose · `RET` apply · `C-g` `Esc` close |
 | prose pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom |
 | conversation | `M-{` `M-}` the start of the previous and the next turn (also `M-↑` `M-↓` and `C-↑` `C-↓`; past the last turn it follows the latest) · `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom (`M->` follows the latest) |

@@ -21,7 +21,7 @@
 
  zoomed  [e] piece  [b] batch  [n] notes
 › Ask about the code, or type / for a command.
- plan  RET verbs  C-n next  C-p previous  C-v more           Tab pane  C-x more
+ plan  RET verbs  0-9 item  C-n next  C-p previous           Tab pane  C-x more
 
 .SSSSSSSSqqq.........qqq.......qqq..................................Aqqqqqqqqqqq
 FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
@@ -46,7 +46,7 @@ A..qq..........................................................................A
 
 qqqqqqq..qqqq.......qqqq.......qqqq
 qqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-FFFFFF.SSSqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqqqq...........SSSqqqqq..SSSqqqqq
+FFFFFF.SSSqqqqqq..SSSqqqqq..SSSqqqqq..SSSqqqqqqqqq...........SSSqqqqq..SSSqqqqq
 
 .  Text: 
 0  BOLD | REVERSED

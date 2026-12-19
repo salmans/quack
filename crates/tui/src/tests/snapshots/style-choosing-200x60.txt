@@ -57,7 +57,7 @@
 │                                                                                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 › Ask about the code, or type / for a command.
- batch  RET apply  C-f next verb  C-b previous  C-g close · C-n next  C-p previous  C-v more  M-v back  M-< first  M-> last                                                          Tab pane  C-x more
+ batch  RET apply  C-f next verb  C-b previous  C-g close · 0-9 item  C-n next  C-p previous  C-v more  M-v back  M-< first  M-> last                                                Tab pane  C-x more
 
 .SSSSqqq............qqq...................................................................................................................................................qqqqqqqqqqqqqqqq..Aqqqqqqqqqqq
 qqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqAAFFFFFFFFFFFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -118,7 +118,7 @@ q...............................................................................
 q..............................................................................................................................................q
 qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 qqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-FFFFFFF.SSSqqqqqq..SSSqqqqqqqqqq..SSSqqqqqqqqq..SSSqqqqqqqqqSSSqqqqq..SSSqqqqqqqqq..SSSqqqqq..SSSqqqqq..SSSqqqqqq..SSSqqqqq..........................................................SSSqqqqq..SSSqqqqq
+FFFFFFF.SSSqqqqqq..SSSqqqqqqqqqq..SSSqqqqqqqqq..SSSqqqqqqqqqSSSqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqqqq..SSSqqqqq..SSSqqqqqq..SSSqqqqq................................................SSSqqqqq..SSSqqqqq
 
 .  Text: 
 0  BOLD | DIM

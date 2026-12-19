@@ -52,10 +52,15 @@ impl Screen {
         }
         self.selection = None;
         let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
+        let number = std::mem::take(&mut self.number);
         let before = self.arrangement.clone();
         let intent = match keymap::find(&self.contexts(), pending, key) {
             Found::Op(Op::Jump) => {
                 self.jump(keymap::typed(key));
+                None
+            }
+            Found::Op(Op::Number) => {
+                self.number(number, keymap::typed(key));
                 None
             }
             Found::Op(op) => self.apply(op),
@@ -224,7 +229,7 @@ impl Screen {
                 self.reveal_old();
                 return Some(Intent::Old);
             }
-            Op::Jump | Op::Prefix => {}
+            Op::Jump | Op::Number | Op::Prefix => {}
         }
         None
     }
@@ -239,6 +244,24 @@ impl Screen {
             self.close();
             self.reach(stop);
         }
+    }
+
+    /// Selects, in the focused items pane, the item whose number is the digits typed so far with
+    /// this one after them, or else the item this digit alone numbers.
+    fn number(&mut self, typed: String, digit: Option<char>) {
+        let Some(digit) = digit else { return };
+        let Some(Board::Items(items)) = self.focused().map(|n| &mut self.panes[n].board) else {
+            return;
+        };
+        let longer = format!("{typed}{digit}");
+        let alone = digit.to_string();
+        let found = [longer, alone]
+            .into_iter()
+            .find(|number| items.seek(number));
+        if let (Some(_), Focus::Items { verbs, .. }) = (&found, &mut self.focus) {
+            *verbs = Verbs::Closed;
+        }
+        self.number = found.unwrap_or_default();
     }
 
     fn cycle(&mut self, delta: isize) {
