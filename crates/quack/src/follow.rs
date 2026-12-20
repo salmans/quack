@@ -264,6 +264,7 @@ pub(crate) enum Kind {
 }
 
 /// The editor that follows, by its transport. A closed enum keeps one type for the core.
+#[derive(Clone)]
 pub(crate) enum Follower {
     Emacs(Emacs),
     Template(Template),
@@ -419,7 +420,7 @@ impl Found {
             Self::Unanswered(fault) if fault.trouble == Trouble::Unstarted => None,
             Self::Unanswered(_) => Some(
                 "No Emacs server answered, so the code is shown in the pane; to read it in \
-                 Emacs, start a server there with M-x server-start and resume this session."
+                 Emacs, start a server there with M-x server-start and press C-x C-e."
                     .into(),
             ),
             Self::Off => None,

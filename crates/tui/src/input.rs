@@ -32,6 +32,8 @@ pub enum Intent {
     Selection,
     /// Show the code pane if it is hidden while the code is read in the editor, or hide it.
     Toggle,
+    /// Start following the code in Emacs, or stop following it while an editor does.
+    Follow,
     /// The owner chose which removed lines are shown, as [`Screen::old`] says, for the caller to
     /// show the same in the owner's editor.
     Old,
@@ -170,6 +172,7 @@ impl Screen {
             Op::Edit => return self.edit(),
             Op::Selection => return Some(Intent::Selection),
             Op::Toggle => return Some(Intent::Toggle),
+            Op::Follow => return Some(Intent::Follow),
             Op::Apply => return self.pick(),
             Op::NextPane => self.cycle(1),
             Op::PrevPane => self.cycle(-1),

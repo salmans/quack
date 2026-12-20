@@ -25,10 +25,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::arrangement::Place;
 use crate::component::Component;
-use crate::core::{Call, Core, Flow, Input, Opening};
+use crate::core::{Call, Core, Flow, Input, Opening, Summons};
 use crate::editor::Editor;
 use crate::failure::Failure;
-use crate::follow::{Follower, Found};
+use crate::follow::{self, Choice, Follower, Found, Kind, Server};
 use crate::notes::Notes;
 use crate::store::Store;
 use crate::talk::Talk;
@@ -93,28 +93,59 @@ impl Bench {
 
     /// A new session over the fixture, with a scripted agent and the follower as found.
     pub(super) async fn found(script: Script, editor: Editor, found: Found<Follower>) -> Bench {
+        let summoned = follow::Script::new(Kind::Emacs);
+        Self::summoning(script, editor, found, summoned).await
+    }
+
+    /// A new session over the fixture, with a scripted agent, the follower as found, and the
+    /// Emacs that `C-x C-e` starts.
+    pub(super) async fn summoning(
+        script: Script,
+        editor: Editor,
+        found: Found<Follower>,
+        summoned: follow::Script,
+    ) -> Bench {
         let shelf = Shelf::new();
         let session = shelf.create(&fixture()).await;
         let agent = Agent::scripted(script);
         let channel = mpsc::unbounded_channel();
         let notes = Notes::default();
         let opening = (Opening::New(Vec::new()), &notes, found);
-        Self::over(session, shelf, channel, agent, editor, opening).await
+        let summoned = Follower::Script(summoned);
+        Self::open(session, shelf, channel, agent, editor, opening, summoned).await
     }
 
     /// A core over the session, opened as `opening` with these notes in force and this follower.
     pub(super) async fn over(
+        session: host::Session,
+        shelf: Shelf,
+        channel: Channel,
+        agent: Agent,
+        editor: Editor,
+        opening: (Opening, &Notes, Found<Follower>),
+    ) -> Bench {
+        let summoned = Follower::Script(follow::Script::new(Kind::Emacs));
+        Self::open(session, shelf, channel, agent, editor, opening, summoned).await
+    }
+
+    async fn open(
         mut session: host::Session,
         shelf: Shelf,
         (inbox, inputs): Channel,
         agent: Agent,
         editor: Editor,
         (opening, notes, found): (Opening, &Notes, Found<Follower>),
+        summoned: Follower,
     ) -> Bench {
         let manifest = session.describe().await.unwrap();
         let id = Failure::id(session.id()).unwrap();
         let restart = |_| Err(agent::Error::NotFound("claude".into()));
         let reports = inbox.clone();
+        let summons = Summons {
+            choice: Choice::Emacs(Server::Usual),
+            follower: summoned,
+            inbox: inbox.clone(),
+        };
         let talk = Talk::spawn(agent, restart, id, move |news| {
             inbox.send(Input::Agent(news)).unwrap();
         });
@@ -136,6 +167,7 @@ impl Bench {
                 changes: crate::settings::Changes::On,
                 zooms: crate::settings::Zooms::default(),
             },
+            summons,
         );
         assert!(matches!(core.open(opening, notes, found).await, Flow::Go));
         Bench {

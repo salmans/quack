@@ -11,7 +11,7 @@ use crate::check;
 use crate::closing::Closing;
 use crate::component::{self, Component};
 use crate::config;
-use crate::core::{self, Canvas, Core, End, Input, Opening, Parting};
+use crate::core::{self, Canvas, Core, End, Input, Opening, Parting, Summons};
 use crate::editor::Editor;
 use crate::failure::Failure;
 use crate::follow;
@@ -140,6 +140,7 @@ async fn start(
         )
     };
     let reports = inbox.clone();
+    let summons = Summons::emacs(&settings, inbox.clone());
     let talk = Talk::spawn(agent, restart, id, move |heard| {
         // The core has stopped listening only once the session has ended.
         let _heard = inbox.send(Input::Agent(heard));
@@ -169,6 +170,7 @@ async fn start(
             zooms: settings.zoom.value,
             changes: settings.changes.value,
         },
+        summons,
     );
     let ended = shell::run(&mut core, &mut inputs, opening, &notes, found).await;
     let session = core.close().await;

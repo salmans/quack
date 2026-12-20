@@ -16,10 +16,13 @@ use crate::arrangement::Place;
 use crate::clipboard;
 use crate::closing::Closing;
 use crate::editor::{Edit, Editor};
-use crate::follow::{Errand, Fault, Follow, Found, Kind, Marks, Order, Piece, Report, Trouble};
+use crate::follow::{
+    Choice, Emacs, Errand, Fault, Follow, Follower, Found, Kind, Marks, Order, Piece, Report,
+    Server, Trouble,
+};
 use crate::gist::gist;
 use crate::notes::Notes;
-use crate::settings::{Changes, Zooms};
+use crate::settings::{Changes, Settings, Values, Zooms};
 use crate::store::{self, Refusal};
 use crate::talk::{Heard, Talk};
 
@@ -151,10 +154,11 @@ struct Following {
     sent: Option<Excerpt>,
 }
 
-/// Whether the editor answers: it did last time, or it failed and these kinds of fault have
-/// been noticed since.
+/// Whether the editor answers: it did last time, it was just asked to follow and has not
+/// answered yet, or it failed and these kinds of fault have been noticed since.
 enum Reach {
     Live,
+    Asked,
     Down(Vec<Trouble>),
 }
 
@@ -183,6 +187,33 @@ pub(crate) struct Core {
     kept: Kept,
     /// Where the owner's arrangement of the screen is kept.
     place: Place,
+    summons: Summons,
+}
+
+/// What starts Emacs following when the owner asks for it during a session: the choice that is
+/// remembered with the session, the follower, and the inbox its reports reach the core by.
+pub(crate) struct Summons {
+    pub(crate) choice: Choice,
+    pub(crate) follower: Follower,
+    pub(crate) inbox: mpsc::UnboundedSender<Input>,
+}
+
+impl Summons {
+    /// Emacs, at the server the follow setting names if it names one, with the highlight in force.
+    pub(crate) fn emacs(settings: &Settings, inbox: mpsc::UnboundedSender<Input>) -> Self {
+        let server = match &settings.follow.value {
+            Some(Choice::Emacs(server)) => server.clone(),
+            Some(Choice::Template(_) | Choice::Off) | None => Server::Usual,
+        };
+        Self {
+            choice: Choice::Emacs(server.clone()),
+            follower: Follower::Emacs(Emacs {
+                server,
+                highlight: settings.highlight.value.clone(),
+            }),
+            inbox,
+        }
+    }
 }
 
 /// Serves the skill's tools by passing each call to the core and waiting for its result.
@@ -216,6 +247,7 @@ impl Core {
         editor: Editor,
         place: Place,
         canvas: Canvas,
+        summons: Summons,
     ) -> Self {
         let (width, height) = canvas.size;
         let mut screen = Screen::new(manifest, width, height);
@@ -234,6 +266,7 @@ impl Core {
             recorded: None,
             kept: Kept::Nothing,
             place,
+            summons,
         }
     }
 
@@ -391,6 +424,10 @@ impl Core {
                 self.screen.read(self.reading());
                 Flow::Go
             }
+            Intent::Follow => {
+                self.follow().await;
+                Flow::Go
+            }
             Intent::Old => {
                 self.remark();
                 Flow::Go
@@ -535,6 +572,54 @@ impl Core {
         }
     }
 
+    /// Stops following while an editor answers, and otherwise asks Emacs to follow from the code
+    /// on screen; either way the choice is remembered with the session for its next resume.
+    async fn follow(&mut self) {
+        let following = match &self.reader {
+            Reader::Editor(Following {
+                reach: Reach::Live,
+                follow,
+                ..
+            }) => Some(follow),
+            Reader::Editor(_) | Reader::Pane => None,
+        };
+        let choice = match following {
+            Some(follow) => {
+                follow.order(Order::Clear);
+                let notice = format!(
+                    "{} no longer follows the code, so it is shown in the pane; C-x C-e follows \
+                     in Emacs again.",
+                    follow.name()
+                );
+                self.reader = Reader::Pane;
+                self.screen.notice(&notice);
+                Choice::Off
+            }
+            None => {
+                let inbox = self.summons.inbox.clone();
+                let follow = Follow::spawn(self.summons.follower.clone(), move |report| {
+                    // The core has stopped listening only once the session has ended.
+                    let _reported = inbox.send(Input::Follow(report));
+                });
+                if self.shown.is_none() {
+                    self.screen
+                        .notice(&format!("The next piece is shown in {}.", follow.name()));
+                }
+                self.reader = Reader::Editor(Following::new(follow, Reach::Asked));
+                self.pursue();
+                self.summons.choice.clone()
+            }
+        };
+        self.screen.read(self.reading());
+        let remembered = Values {
+            follow: Some(choice),
+            ..Values::default()
+        };
+        if let Err(failure) = store::remember(&self.session, &remembered).await {
+            self.screen.error(&failure.to_string());
+        }
+    }
+
     /// Takes what the editor made of an order: an answer brings it back if it was down, a fault
     /// takes it down with one notice per kind, and a selection is attached when it lies in the
     /// workspace.
@@ -559,10 +644,17 @@ impl Core {
                 return;
             }
         };
-        if let Reach::Down(_) = following.reach {
+        let back = match following.reach {
+            Reach::Live => None,
+            Reach::Asked => Some(format!(
+                "{name} follows the code now, so the code pane is hidden; C-x p shows it and \
+                 C-x C-e stops following."
+            )),
+            Reach::Down(_) => Some(format!("{name} answers again and follows the code.")),
+        };
+        if let Some(back) = back {
             following.reach = Reach::Live;
-            self.screen
-                .notice(&format!("{name} answers again and follows the code."));
+            self.screen.notice(&back);
             self.screen.read(self.reading());
         }
         if let Some(selected) = selected {
@@ -845,6 +937,13 @@ impl Following {
         match &mut self.reach {
             Reach::Down(noticed) if noticed.contains(&fault.trouble) => return None,
             Reach::Down(noticed) => noticed.push(fault.trouble),
+            Reach::Asked => {
+                self.reach = Reach::Down(vec![fault.trouble]);
+                return Some(format!(
+                    "{name} did not answer, so the code stays in the pane: {fault} The next \
+                     piece is sent to {name} again; start a server there with M-x server-start."
+                ));
+            }
             Reach::Live => self.reach = Reach::Down(vec![fault.trouble]),
         }
         Some(format!(

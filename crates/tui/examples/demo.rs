@@ -280,7 +280,7 @@ impl Script {
                     span.path, span.first
                 ));
             }
-            Intent::Selection | Intent::Toggle => {
+            Intent::Selection | Intent::Toggle | Intent::Follow => {
                 screen.notice("No editor follows the code in this demo.");
             }
             // The demo keeps the arrangement only for as long as it runs.

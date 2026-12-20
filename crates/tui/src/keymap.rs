@@ -73,6 +73,8 @@ pub(crate) enum Op {
     Edit,
     Selection,
     Toggle,
+    /// Start following the code in Emacs, or stop following it while an editor does.
+    Follow,
     Choose,
     Apply,
     Send,
@@ -437,10 +439,12 @@ const KEYMAP: &[Binding] = &[
     after_ctrl_x(C::Changed, ctrl('d'), Op::Old, "old lines"),
     after_ctrl_x(C::Following, char('a'), Op::Selection, "region"),
     after_ctrl_x(C::Following, char('p'), Op::Toggle, "code"),
+    after_ctrl_x(C::Following, ctrl('e'), Op::Follow, "unfollow"),
     bind(C::Global, key(K::Tab), Op::NextPane, "pane"),
     also(C::Global, key(K::BackTab), Op::PrevPane),
     bind(C::Global, ctrl('x'), Op::Prefix, "more"),
     after_ctrl_x(C::Global, char('o'), Op::NextPane, "other"),
+    after_ctrl_x(C::Global, ctrl('e'), Op::Follow, "emacs"),
     Binding {
         context: C::Global,
         chord: Chord::Jump,
@@ -784,7 +788,7 @@ mod tests {
     fn after_ctrl_x_only_its_chords_are_hinted() {
         let hints = hints(&[Context::Input, Context::Global], Pending::CtrlX);
         let words: Vec<&str> = hints.iter().map(|h| h.word).collect();
-        assert_eq!(words, ["other", "jump", "quit"]);
+        assert_eq!(words, ["other", "emacs", "jump", "quit"]);
     }
 
     #[test]

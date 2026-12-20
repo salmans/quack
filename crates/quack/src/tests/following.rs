@@ -24,8 +24,13 @@ fn scripted(kind: Kind) -> follow::Script {
 /// A bench walked to the first piece with Emacs following, scripted.
 async fn shown(editor: &follow::Script) -> Bench {
     let found = Found::Live(Follower::Script(editor.clone()), None);
+    walked(found, scripted(Kind::Emacs)).await
+}
+
+/// A bench walked to the first piece with the follower as found and the Emacs `C-x C-e` starts.
+async fn walked(found: Found<Follower>, summoned: follow::Script) -> Bench {
     let script = script().turn([text("And the conversion.")], super::completed());
-    let mut bench = Bench::found(script, Editor::Unset, found).await;
+    let mut bench = Bench::summoning(script, Editor::Unset, found, summoned).await;
     bench.line("Review lib.rs and scale.rs.").await;
     assert!(bench.call("propose_plan", PLAN).await.is_ok());
     bench.settle().await;
@@ -34,6 +39,16 @@ async fn shown(editor: &follow::Script) -> Bench {
     bench.settle().await;
     bench.drain().await;
     bench
+}
+
+/// `C-x C-e`, which starts following in Emacs or stops following.
+async fn follow(bench: &mut Bench) {
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    bench.key(prefix).await;
+    let flow = bench
+        .key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL))
+        .await;
+    assert!(matches!(flow, crate::core::Flow::Go), "{flow:?}");
 }
 
 async fn ctrl_x(bench: &mut Bench, c: char) {
@@ -162,6 +177,82 @@ async fn the_toggle_shows_and_hides_the_code_pane() {
     ctrl_x(&mut bench, 'p').await;
     assert!(!bench.said().contains("pub struct Celsius(f64);"));
     assert_eq!(editor.sent().len(), 1);
+}
+
+/// The follow choice remembered with the bench's session, spelled.
+async fn remembered(bench: &mut Bench) -> Option<String> {
+    let values = crate::store::remembered(bench.core.session_mut()).await;
+    values.follow.map(|choice| choice.spelling())
+}
+
+#[tokio::test]
+async fn emacs_is_asked_to_follow_from_the_pane_and_remembered() {
+    let emacs = scripted(Kind::Emacs);
+    let mut bench = walked(Found::Off, emacs.clone()).await;
+    assert!(bench.said().contains("pub struct Celsius(f64);"));
+    follow(&mut bench).await;
+    bench.drain().await;
+    assert_eq!(emacs.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
+    let screen = bench.said();
+    assert!(screen.contains("Emacs follows the code now"), "{screen}");
+    assert!(!screen.contains("pub struct Celsius(f64);"), "{screen}");
+    assert_eq!(remembered(&mut bench).await.as_deref(), Some("emacs"));
+
+    assert!(bench.call("show", SECOND).await.is_ok());
+    bench.drain().await;
+    assert_eq!(
+        emacs.sent().last().unwrap(),
+        "show lib.rs:10-16 the conversion"
+    );
+}
+
+#[tokio::test]
+async fn following_stops_on_the_same_key_and_is_remembered_off() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    follow(&mut bench).await;
+    bench.drain().await;
+    assert_eq!(editor.sent().last().unwrap(), "clear");
+    let screen = bench.said();
+    assert!(
+        screen.contains("Emacs no longer follows the code"),
+        "{screen}"
+    );
+    assert!(screen.contains("pub struct Celsius(f64);"), "{screen}");
+    assert_eq!(remembered(&mut bench).await.as_deref(), Some("none"));
+
+    let sent = editor.sent().len();
+    assert!(bench.call("show", SECOND).await.is_ok());
+    bench.drain().await;
+    assert_eq!(editor.sent().len(), sent);
+}
+
+#[tokio::test]
+async fn an_emacs_asked_that_does_not_answer_leaves_the_pane_and_is_tried_again() {
+    let emacs = scripted(Kind::Emacs);
+    emacs.fail(Some(Fault::refused("can't find socket".into())));
+    let mut bench = walked(Found::Off, emacs.clone()).await;
+    follow(&mut bench).await;
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(
+        screen.contains("Emacs did not answer, so the code stays in the pane"),
+        "{screen}"
+    );
+    assert!(screen.contains("pub struct Celsius(f64);"), "{screen}");
+
+    emacs.fail(None);
+    assert!(bench.call("show", SECOND).await.is_ok());
+    bench.drain().await;
+    assert_eq!(
+        emacs.sent().last().unwrap(),
+        "show lib.rs:10-16 the conversion"
+    );
+    assert!(
+        bench
+            .said()
+            .contains("Emacs answers again and follows the code.")
+    );
 }
 
 #[tokio::test]

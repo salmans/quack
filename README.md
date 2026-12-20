@@ -103,7 +103,7 @@ Seven settings stand from session to session: `model`, `follow`, `theme`, `highl
 1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
    `--changes`, `--depth`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
-   whenever a flag gives them (the theme, the highlight, the zoom and the marks on changes belong to your
+   whenever a flag gives them, and the follow choice also when `C-x C-e` changes it (the theme, the highlight, the zoom and the marks on changes belong to your
    terminal and your editor, not to the session, and the depth is said to a review once, when it
    starts, so they are not remembered);
 3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
@@ -257,6 +257,7 @@ your colours change, and yours never is. For example:
 
 | key | does |
 |---|---|
+| `C-x C-e` | asks Emacs to follow the code from now on, or stops the editor that follows; the session remembers the choice |
 | `C-x p` | shows or hides the code pane for this run while the editor follows |
 | `C-x a` | attaches Emacs's region, or its current line, to your next remark, as marking in the code pane does |
 | `C-x C-f` in code | opens the line in Emacs while it follows, with the frame raised, else in `$VISUAL` or `$EDITOR` |
@@ -276,6 +277,10 @@ quack --follow 'subl {file}:{first}'            # Sublime Text: a :line or :line
 ```
 
 A template has no highlight to clear, no marks on a change, and no selection to give: `C-x a` says so.
+
+`C-x C-e` switches during a session, without quitting: from the pane, it asks Emacs (at the server the
+`follow` setting names, if it names one) to show the piece on screen, and the pane hides once Emacs
+answers; while an editor follows, it clears the highlight there and brings the pane back.
 
 When the editor stops answering, quack says so once, shows the code pane, and sends the next piece to the
 editor again; once it answers, the pane is hidden again. With following off, or no editor found, the code
@@ -327,7 +332,7 @@ All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table
 | conversation | `M-{` `M-}` the start of the previous and the next turn (also `M-↑` `M-↓` and `C-↑` `C-↓`; past the last turn it follows the latest) · `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom (`M->` follows the latest) |
 | any pane | `C-g` `Esc` back to the input line; a letter goes there too · `C-x ↑` `C-x ↓` move the pane up or down its column · `C-x ←` `C-x →` move it to the main or the side column · `C-x ^` `C-x -` give it more or less of its column's height |
 | pane list | `C-n` `C-p` `↓` `↑` select · `RET` go there, showing it · `C-t` show or hide · `M-p` `M-n` (also `M-↑` `M-↓`, `C-x ↑` `C-x ↓`) move up or down its column · `C-b` `C-f` `←` `→` move to the main or the side column · `C-g` `Esc` close |
-| everywhere | `C-o` open the next fold, or close them all · `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x a`, `C-x p` while your editor follows |
+| everywhere | `C-o` open the next fold, or close them all · `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x C-e` follows in Emacs, or stops following · `C-x a`, `C-x p` while your editor follows |
 
 Meta keys reach quack as `ESC` and the key, so `M-b`, `M-f`, `M-d` and `M-RET` need Option to act as
 Meta: "Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2, `macos_option_as_alt` in kitty;
