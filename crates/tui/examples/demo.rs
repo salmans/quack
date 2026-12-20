@@ -20,7 +20,7 @@ const PATH: &str = "crates/tui/src/input.rs";
 const SOURCE: &str = include_str!("../src/input.rs");
 const TICK: Duration = Duration::from_millis(45);
 /// How often the spinner turns, as in a session.
-const SPIN: Duration = Duration::from_millis(100);
+const SPIN: Duration = tui::TICK;
 /// What the agent reads before it first explains, as a burst of tool lines.
 const BURST: &[&str] = &[
     "Glob crates/tui/src/*.rs",

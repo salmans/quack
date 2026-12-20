@@ -405,6 +405,49 @@ fn the_spinner_turns_only_while_the_agent_works() {
 }
 
 #[test]
+fn a_working_agent_shows_the_last_thing_it_did_and_how_long_the_turn_has_taken() {
+    let mut screen = opening(80, 24);
+    let top = |screen: &Screen| {
+        render(screen)
+            .lines()
+            .next()
+            .unwrap()
+            .trim_end()
+            .to_string()
+    };
+    screen.busy();
+    assert!(
+        top(&screen).ends_with("⠋ thinking · 0s"),
+        "{}",
+        top(&screen)
+    );
+    screen.tool("Read src/walk.rs");
+    for _ in 0..725 {
+        screen.tick();
+    }
+    assert!(
+        top(&screen).ends_with(" Read src/walk.rs · 1m12s"),
+        "{}",
+        top(&screen)
+    );
+    // What it writes takes the tool's place, and the next turn starts the time again.
+    screen.stream("It");
+    assert!(
+        top(&screen).ends_with(" replying · 1m12s"),
+        "{}",
+        top(&screen)
+    );
+    screen.idle();
+    assert!(top(&screen).ends_with(" ready"), "{}", top(&screen));
+    screen.busy();
+    assert!(
+        top(&screen).ends_with("⠋ thinking · 0s"),
+        "{}",
+        top(&screen)
+    );
+}
+
+#[test]
 fn the_status_line_names_the_model_and_the_following_editor() {
     let shown = render(&followed(200, 60));
     let top = shown.lines().next().unwrap();

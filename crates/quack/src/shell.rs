@@ -1,7 +1,6 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
@@ -42,9 +41,6 @@ pub(crate) async fn run(
     ended
 }
 
-/// How often the spinner turns while the agent works.
-const SPIN: Duration = Duration::from_millis(100);
-
 /// Draws, waits for a key, for anything else bound for the core or, only while the screen spins,
 /// for the spinner's next beat, and hands it over.
 async fn drive(
@@ -55,7 +51,7 @@ async fn drive(
     interrupt: &Interrupt,
 ) -> io::Result<End> {
     let mut keys = EventStream::new();
-    let mut beat = time::interval(SPIN);
+    let mut beat = time::interval(tui::TICK);
     beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         match flow {

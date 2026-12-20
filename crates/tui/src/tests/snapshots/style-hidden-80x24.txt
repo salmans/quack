@@ -23,7 +23,7 @@
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more
 
-.AAAAAAqqqqqq........AAq............g..w.........................AAAAqqqqqqqqqqq
+.AAAAAAqqqqqq........AAq............g..w.............................qqqqqqqqqqq
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSS.qqqqqqqqqqqqqqqqqq
 011102333333333333333333333333333333333333333333324qAggSSSSSSSSSSSSSSS......qqq
 011102333333333333333333333333333333333333332222225qAqqSSSSSSSSSSSSSSSSSSS..qqq

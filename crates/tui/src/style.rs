@@ -163,26 +163,6 @@ impl Duck {
         }
     }
 
-    /// The duck on the water while the agent works, one frame for every two ticks, each as wide as
-    /// [`Duck::rest`].
-    pub(crate) fn paddle(self, tick: usize) -> &'static str {
-        const EMOJI: [&str; 4] = ["🦆  ", "🦆~ ", "🦆~~", "🦆 ~"];
-        const ASCII: [&str; 4] = [">(')  ", ">(')~ ", ">(')~~", ">(') ~"];
-        let frame = tick / 2 % 4;
-        match self {
-            Self::Emoji => EMOJI[frame],
-            Self::Ascii => ASCII[frame],
-        }
-    }
-
-    /// The room the duck leaves empty while the agent waits.
-    pub(crate) fn rest(self) -> &'static str {
-        match self {
-            Self::Emoji => "    ",
-            Self::Ascii => "      ",
-        }
-    }
-
     /// The mark a notice opens with.
     pub(crate) fn mark(self) -> &'static str {
         match self {
@@ -329,6 +309,8 @@ pub(crate) const SETTLED: &str = "━";
 pub(crate) const NEW: &str = "+";
 /// A hidden pane whose text or span changed.
 pub(crate) const CHANGED: &str = "*";
+/// The spinner's frames, one per tick while the agent works.
+pub(crate) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// A share of a meter for an item set aside.
 pub(crate) const ASIDE: &str = "╌";
 /// A full and an empty share of a gauge's bar.

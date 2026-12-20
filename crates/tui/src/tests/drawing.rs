@@ -189,7 +189,7 @@ fn a_status_line_too_long_for_the_terminal_ends_at_a_word_with_an_ellipsis() {
     let top = shown.lines().next().unwrap();
     assert_eq!(
         top.trim_end(),
-        " part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1…            ready"
+        " part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open, 1 aside…      ready"
     );
 }
 
@@ -308,8 +308,7 @@ fn the_walk_read_in_the_editor_at_200x60() {
 fn a_hidden_code_pane_leaves_its_place_on_the_status_line() {
     let shown = render(&followed(80, 24));
     let top = shown.lines().next().unwrap();
-    assert!(top.contains("src/walk.rs:43-58  🦆"), "{top}");
-    assert!(top.ends_with(" replying…"), "{top}");
+    assert!(top.ends_with("src/walk.rs:43-58  ⠋ replying · 0s"), "{top}");
     assert!(!shown.contains("pub fn advance"), "{shown}");
 }
 

@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance           claude-haiku-5-5           ready
+ walk · piece 3 of 9 · Plan::advance               claude-haiku-5-5       ready
  [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch                4
   43▌     pub fn advance(&self, cursor: Cursor, p  │▸? F1 advance skips empty
   44▌         if cursor.piece + 1 < pieces {       │   sections
@@ -23,7 +23,7 @@
 › Ask about the code, or type / for a command.
  batch  RET apply  C-f next verb  C-b previous  C-g close    Tab pane  C-x more
 
-.SSSSqqq............qqq........................qqqqqqqqqqqqqqqq..AAAAqqqqqqqqqqq
+.SSSSqqq............qqq............................qqqqqqqqqqqqqqqq..qqqqqqqqqqq
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqqFFFFFFFFFFFFFFFFFFFFFFFFFFFF
 011102333333333333333333333333333333333333333333324qCCC5555555555555555555555CCC
 011102333333333333333333333333333333333333332222224qCCC55555555CCCCCCCCCCCCCCCCC

@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance                                                                                                     src/walk.rs:43-58  following  claude-haiku-5-5  🦆 ~  replying…
+ walk · piece 3 of 9 · Plan::advance                                                                                                    src/walk.rs:43-58  following  claude-haiku-5-5  ⠹ replying · 0s
 ╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
 │▌ what does advance do at the end?                                                                                                            ││▸? F1 advance skips empty sections                    │
 │                                                                                                                                              ││    advance moves to the next section even when it    │
@@ -59,7 +59,7 @@
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code                                                                                                              C-c interrupt · Tab pane  C-x more
 
-.SSSSqqq............qqq..................................................................................................................qqqqqqqqqqqqqqqqq..qqqqqqqqq..qqqqqqqqqqqqqqqq..A.AA
+.SSSSqqq............qqq.................................................................................................................qqqqqqqqqqqqqqqqq..qqqqqqqqq..qqqqqqqqqqqqqqqq..A.........qqqqqq
 qqqqqqq000000000000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 qAASSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS............................................................................................................qqAwwSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS....................q
 q..............................................................................................................................................qq....qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq....q

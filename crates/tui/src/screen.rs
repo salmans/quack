@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use host::{Body, Command, Gauge, Manifest, Remark, Span, View};
 use ratatui::layout::Rect;
@@ -41,11 +42,17 @@ pub struct Screen {
     pub(crate) old: Old,
     /// The model the agent runs, once it has said.
     pub(crate) model: Option<String>,
-    /// The spinner's frame, which [`Screen::tick`] advances while the agent works.
+    /// The ticks since the agent began its turn, which [`Screen::tick`] counts while it works: the
+    /// spinner's frame, and the time the turn has taken.
     pub(crate) spin: usize,
+    /// The last thing the agent did in its turn that it has not written about since.
+    pub(crate) doing: Option<String>,
     /// The text chosen with the mouse, until the next key or press.
     pub(crate) selection: Option<Selection>,
 }
+
+/// How often the caller ticks the screen while the agent works.
+pub const TICK: Duration = Duration::from_millis(100);
 
 /// Where the owner reads the code the view shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +88,7 @@ impl Screen {
             old: Old::default(),
             model: None,
             spin: 0,
+            doing: None,
             selection: None,
         }
     }
@@ -107,7 +115,7 @@ impl Screen {
         self.model = Some(name.to_string());
     }
 
-    /// Advances the spinner one frame while the agent works; the caller ticks only while
+    /// Counts one [`TICK`] of the agent's turn; the caller ticks that often, and only while
     /// [`Screen::spinning`].
     pub fn tick(&mut self) {
         if self.spinning() {
@@ -245,6 +253,7 @@ impl Screen {
 
     /// A chunk of the agent's reply.
     pub fn stream(&mut self, chunk: &str) {
+        self.doing = None;
         self.conversation.stream(chunk);
     }
 
@@ -271,6 +280,9 @@ impl Screen {
 
     /// One line saying what tool the agent used.
     pub fn tool(&mut self, line: &str) {
+        if self.spinning() {
+            self.doing = Some(line.to_string());
+        }
         self.conversation.push(Entry::Tool(line.to_string()));
     }
 
@@ -296,6 +308,8 @@ impl Screen {
     pub fn busy(&mut self) {
         if self.conversation.agent == Agent::Idle {
             self.conversation.agent = Agent::Thinking;
+            self.spin = 0;
+            self.doing = None;
         }
     }
 

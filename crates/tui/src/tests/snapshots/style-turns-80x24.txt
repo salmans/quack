@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance           claude-haiku-5-5  🦆    replying…
+ walk · piece 3 of 9 · Plan::advance          claude-haiku-5-5  ⠋ replying · 0s
  [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch ────────────── 4
   43▌     pub fn advance(&self, cursor: Cursor, p  │▸? F1 advance skips empty
   44▌         if cursor.piece + 1 < pieces {       │   sections
@@ -23,7 +23,7 @@ The fix is to look past empty sections until one has a piece or none are left.
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline              C-c interrupt · Tab pane  C-x more
 
-.SSSSqqq............qqq........................qqqqqqqqqqqqqqqq..A.AA
+.SSSSqqq............qqq.......................qqqqqqqqqqqqqqqq..A.........qqqqqq
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSSS.qqqqqqqqqqqqqqqqq
 011102333333333333333333333333333333333333333333324qAwwSSSSSSSSSSSSSSSSSSSSSS
 011102333333333333333333333333333333333333332222224q...SSSSSSSS

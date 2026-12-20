@@ -29,6 +29,6 @@ pub use arrangement::{Arrangement, Damage};
 pub use conversation::Transcript;
 pub use draw::draw;
 pub use input::Intent;
-pub use screen::{Reading, Screen};
+pub use screen::{Reading, Screen, TICK};
 pub use sheet::{Held, Old};
 pub use style::{Colour, Depth, Duck, Look, Theme, Tint, mark};

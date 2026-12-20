@@ -59,7 +59,7 @@
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code                                                                                                                              Tab pane  C-x more
 
-.AAAAAAqqqqqq........AAq............g..w.................................................................................................................................................AAAAqqqqqqqqqqq
+.AAAAAAqqqqqq........AAq............g..w.....................................................................................................................................................qqqqqqqqqqq
 qqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq0000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 qAqqqA.1111111111111111111111111..............................................................................................................qqqAggSSSSSSSSSSSSSSS...........................SSSS.qqq.q
 qAqqqA.11111..................................................................................................................................qqqAqqSSSSSSSSSSSSSSSSSSS......................SSAqq.qqq.q

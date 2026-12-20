@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance                                                                                                                                   claude-haiku-5-5           ready
+ walk · piece 3 of 9 · Plan::advance                                                                                                                                       claude-haiku-5-5       ready
 ╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
 │  35          Self { sections }                                                                                                               ││▸? F1 advance skips empty sections                    │
 │  36      }                                                                                                                                   ││    advance moves to the next section even when it    │
@@ -59,7 +59,7 @@
 › Ask about the code, or type / for a command.
  batch  RET apply  C-f next verb  C-b previous  C-g close                                                                                                                            Tab pane  C-x more
 
-.SSSSqqq............qqq................................................................................................................................................qqqqqqqqqqqqqqqq..AAAAqqqqqqqqqqq
+.SSSSqqq............qqq....................................................................................................................................................qqqqqqqqqqqqqqqq..qqqqqqqqqqq
 qqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqAAFFFFFFFFFFFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 qAqqqA.1111111111111111111111111..............................................................................................................qqACCC2222222222222222222222222222222CCCCCCCCCCCCCCCCCCCCA
 qAqqqA.11111..................................................................................................................................qqA....qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq....A

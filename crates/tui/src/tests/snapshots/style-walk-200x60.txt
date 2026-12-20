@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance                                                                                                                                                     🦆    replying…
+ walk · piece 3 of 9 · Plan::advance                                                                                                                                                    ⠋ replying · 0s
 ╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
 │  35          Self { sections }                                                                                                               ││▸? F1 advance skips empty sections                    │
 │  36      }                                                                                                                                   ││    advance moves to the next section even when it    │
@@ -59,7 +59,7 @@
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code                                                                                                              C-c interrupt · Tab pane  C-x more
 
-.SSSSqqq............qqq..................................................................................................................................................................A.AA
+.SSSSqqq............qqq.................................................................................................................................................................A.........qqqqqq
 qqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 qAqqqA.1111111111111111111111111..............................................................................................................qqqAwwSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS....................q
 qAqqqA.11111..................................................................................................................................qqq....qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq....q

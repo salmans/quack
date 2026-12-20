@@ -448,7 +448,8 @@ the bar down your remarks and the gauges; secondary text is dim; every state als
 pending, `✓` settled, `–` muted, `✗` an error) so nothing depends on colour alone. Until the
 conversation has its first turn the screen shows a small opening with the keys that matter. The top
 line carries the skill's status on the left and, on the right, the model, whether your editor
-follows, and what the agent is doing, beside a duck that paddles only while it works. A run of more
+follows, and what the agent is doing: while it works, a spinner, the last tool it used (until it
+writes again) and how long the turn has taken, as `⠹ Read tools.rs · 12s`. A run of more
 than four tool calls in the conversation shows as a count of the earlier ones and the last three.
 From 140x40 on, panes are drawn as rounded boxes; below that, each has a title bar and no frame.
 

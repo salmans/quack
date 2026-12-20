@@ -1,4 +1,4 @@
- walk · piece 3 of 9 · Plan::advance          src/walk.rs:43-58  🦆    replying…
+ walk · piece 3 of 9 · Plan::advance         src/walk.rs:43-58  ⠋ replying · 0s
  [c] conversation ─────────────────────────────────│ [b] batch ────────────── 4
 ▌ why does advance return None here?               │▸? F1 advance skips empty
 ▌ [src/walk.rs:52-57]                              │   sections

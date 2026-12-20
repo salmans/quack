@@ -20,7 +20,7 @@ use crate::layout::{
     self, Areas, Chrome, Lead, MIN_HEIGHT, MIN_WIDTH, Meter, Placement, State, Stop, Strip,
 };
 use crate::message;
-use crate::screen::{Reading, Screen};
+use crate::screen::{Reading, Screen, TICK};
 use crate::select::Selection;
 use crate::sheet::{self, Old, Row, Sheet, Touch};
 use crate::source::{self, Source};
@@ -417,20 +417,32 @@ fn facts(screen: &Screen, room: usize) -> Vec<Span<'static>> {
     spans
 }
 
-/// The agent's state in a field of fixed width, so that nothing beside it moves when it changes:
-/// the spinner and what the agent does while it works, a quiet word while it waits, each word
-/// flush right.
+/// The most columns what the agent is doing takes on the status line.
+const DOING: usize = 28;
+
+/// The agent's state: a quiet word while it waits; while it works, the spinner, what it is doing
+/// (the last tool it used, until it writes again) and how long the turn has taken.
 fn state(screen: &Screen) -> Vec<Span<'static>> {
-    let duck = screen.look.duck;
-    let frame = duck.paddle(screen.spin);
-    let (glyph, word, role) = match screen.conversation.agent {
-        Agent::Idle => (duck.rest(), "ready", Role::Quiet),
-        Agent::Thinking => (frame, "working…", Role::Text),
-        Agent::Replying => (frame, "replying…", Role::Text),
+    let doing = match screen.conversation.agent {
+        Agent::Idle => {
+            return vec![Span::styled("     ready ", Role::Quiet.style())];
+        }
+        Agent::Thinking => screen.doing.as_deref().unwrap_or("thinking"),
+        Agent::Replying => "replying",
+    };
+    let ticks = u32::try_from(screen.spin).unwrap_or(u32::MAX);
+    let seconds = TICK.saturating_mul(ticks).as_secs();
+    let taken = match seconds / 60 {
+        0 => format!("{seconds}s"),
+        minutes => format!("{minutes}m{:02}s", seconds % 60),
     };
     vec![
-        Span::styled(glyph, Role::Accent.style()),
-        Span::styled(format!(" {word:>9} "), role.style()),
+        Span::styled(
+            style::SPINNER[screen.spin % style::SPINNER.len()],
+            Role::Accent.style(),
+        ),
+        Span::styled(format!(" {}", shorten(doing, DOING)), Role::Text.style()),
+        Span::styled(format!(" · {taken} "), Role::Quiet.style()),
     ]
 }
 

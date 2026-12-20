@@ -92,7 +92,7 @@ async fn a_whole_short_review() {
     assert!(screen.contains("Tell the agent below what to review"));
 
     bench.line("Review lib.rs and scale.rs.").await;
-    assert!(bench.text().contains("working…"));
+    assert!(bench.text().contains("thinking · 0s"));
     let planned = bench.call("propose_plan", PLAN).await;
     assert!(
         planned
@@ -118,7 +118,7 @@ async fn a_whole_short_review() {
     assert!(!screen.contains("• scale.rs"), "{screen}");
     assert!(screen.contains("– Left out"), "{screen}");
     assert!(screen.contains("Synopsis"), "{screen}");
-    assert!(!screen.contains("working…"));
+    assert!(!screen.contains("thinking · "));
 
     bench.line("/begin").await;
     assert!(bench.call("show", SHOW).await.is_ok());
