@@ -15,7 +15,7 @@
   55▌   │ ▸ more                                                       │ folded
  [c] con│ ──────────────────────────────────────────────────────────── │────────
         │ RET send  M-RET newline  M-p history  PgDn code              │
-        │ M-{ last turn  C-g detach                                    │
+        │ M-{ last turn  C-g detach  C-y yank  C-SPC mark  M-w copy    │
         ╰──────────────────────────────────────────────────────────────╯
 
 

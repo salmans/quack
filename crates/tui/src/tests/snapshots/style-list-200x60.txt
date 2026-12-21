@@ -33,7 +33,7 @@
 │  65  }                                                            │ ▸ more                                                       │          ▐│
 │  66                                                               │ ──────────────────────────────────────────────────────────── │          ▐│
 │  67  impl Coverage {                                              │ RET send  M-RET newline  M-p history  PgDn code              │          ▐│
-│  68      pub fn record(&mut self, piece: &Piece) {                │ M-{ last turn  C-g detach                                    │           │
+│  68      pub fn record(&mut self, piece: &Piece) {                │ M-{ last turn  C-g detach  C-y yank  C-SPC mark  M-w copy    │           │
 │  69          let lines = piece.last - piece.first + 1;            ╰──────────────────────────────────────────────────────────────╯           │
 │  70          let tally = match piece.kind {                                                                                                 ◆│
 │  71              Kind::Decision => &mut self.shown,                                                                                         ◆│
@@ -94,7 +94,7 @@ qAqqqA.11111111111111111111111111111111111..........................A.Aqqqqqq..l
 qAqqqA.1............................................................A.Aqqqqq.......................................................A..........qq
 qAqqqA..............................................................A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.A..........qq
 qAqqqA.111111111111111..............................................A.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..............A..........qq
-qAqqqA.111111111111111111111111111111111111111111111................A.SSSqqqqqqqqqq..SSSqqqqqqq....................................A..........qq
+qAqqqA.111111111111111111111111111111111111111111111................A.SSSqqqqqqqqqq..SSSqqqqqqq..SSSqqqqq..SSSSSqqqqq..SSSqqqqq....A..........qq
 qAqqqA.1111111111111111111111111111111111111111111111111............AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA..........qq
 qAqqqA.11111111111111111111111111111111111111.................................................................................................qq
 qAqqqA.1111111111111111111111111111111111111111111111.........................................................................................qq

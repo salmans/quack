@@ -32,6 +32,28 @@ fn native(_: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The text on the owner's clipboard, read with the first of the system's own tools that answers.
+pub(crate) fn paste() -> io::Result<String> {
+    use std::process::{Command, Stdio};
+
+    const TOOLS: [(&str, &[&str]); 3] = [
+        ("pbpaste", &[]),
+        ("wl-paste", &["--no-newline"]),
+        ("xclip", &["-selection", "clipboard", "-out"]),
+    ];
+    let read = |(tool, args): &(&str, &[&str])| {
+        let output = Command::new(tool)
+            .args(*args)
+            .stderr(Stdio::null())
+            .output();
+        let output = output.ok().filter(|output| output.status.success())?;
+        String::from_utf8(output.stdout).ok()
+    };
+    TOOLS.iter().find_map(read).ok_or_else(|| {
+        io::Error::other("none of pbpaste, wl-paste and xclip gave the clipboard's text")
+    })
+}
+
 /// Standard base64 with padding, as OSC 52 takes it.
 fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

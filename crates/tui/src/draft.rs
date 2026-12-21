@@ -11,6 +11,8 @@ pub(crate) struct Draft {
     pub(crate) text: String,
     /// The cursor, as a count of chars.
     cursor: usize,
+    /// Where the owner set the mark, as a count of chars: the region is from there to the cursor.
+    mark: Option<usize>,
     pub(crate) about: Option<Span>,
     /// The first row shown when the text has more rows than the input area.
     top: usize,
@@ -53,6 +55,7 @@ impl Draft {
         Self {
             text: String::new(),
             cursor: 0,
+            mark: None,
             about: None,
             top: 0,
             history: Vec::new(),
@@ -100,6 +103,7 @@ impl Draft {
     pub(crate) fn take(&mut self) -> (String, Option<Span>) {
         let text = std::mem::take(&mut self.text);
         self.cursor = 0;
+        self.mark = None;
         self.top = 0;
         self.recall = Recall::Fresh;
         if self.history.last() != Some(&text) {
@@ -112,6 +116,7 @@ impl Draft {
         let at = self.byte(self.cursor);
         self.text.insert(at, c);
         self.cursor += 1;
+        self.mark = None;
         self.recall = Recall::Fresh;
     }
 
@@ -121,35 +126,68 @@ impl Draft {
         let at = self.byte(self.cursor);
         self.text.insert_str(at, &text);
         self.cursor += text.chars().count();
+        self.mark = None;
         self.recall = Recall::Fresh;
     }
 
     pub(crate) fn erase(&mut self) {
         if self.cursor > 0 {
-            self.cut(self.cursor - 1, self.cursor);
+            let _erased = self.cut(self.cursor - 1, self.cursor);
         }
     }
 
     pub(crate) fn erase_next(&mut self) {
-        self.cut(self.cursor, self.cursor + 1);
+        let _erased = self.cut(self.cursor, self.cursor + 1);
     }
 
-    /// Deletes to the end of the line, or the line's end itself when the cursor is there.
-    pub(crate) fn kill_end(&mut self) {
+    /// Deletes to the end of the line, or the line's end itself when the cursor is there, and
+    /// gives what it deleted.
+    pub(crate) fn kill_end(&mut self) -> String {
         let end = self.line_end();
         let end = if end == self.cursor { end + 1 } else { end };
-        self.cut(self.cursor, end);
+        self.cut(self.cursor, end)
     }
 
-    /// Deletes back to the start of the line.
-    pub(crate) fn kill_start(&mut self) {
-        self.cut(self.line_start(), self.cursor);
+    /// Deletes back to the start of the line and gives what it deleted.
+    pub(crate) fn kill_start(&mut self) -> String {
+        self.cut(self.line_start(), self.cursor)
     }
 
-    /// Deletes to the start of the previous word or to the end of the next one.
-    pub(crate) fn kill_word(&mut self, direction: Direction) {
+    /// Deletes to the start of the previous word or to the end of the next one, and gives what
+    /// it deleted.
+    pub(crate) fn kill_word(&mut self, direction: Direction) -> String {
         let to = self.word_edge(direction);
-        self.cut(self.cursor.min(to), self.cursor.max(to));
+        self.cut(self.cursor.min(to), self.cursor.max(to))
+    }
+
+    /// Sets the mark where the cursor is.
+    pub(crate) fn mark(&mut self) {
+        self.mark = Some(self.cursor);
+    }
+
+    /// Drops the mark, and says whether there was one.
+    pub(crate) fn unmark(&mut self) -> bool {
+        self.mark.take().is_some()
+    }
+
+    /// The chars between the mark and the cursor, when there is a mark and they are apart.
+    pub(crate) fn region(&self) -> Option<Range<usize>> {
+        let mark = self.mark?.min(self.len());
+        let region = mark.min(self.cursor)..mark.max(self.cursor);
+        (!region.is_empty()).then_some(region)
+    }
+
+    /// The text of the region, whose mark is dropped.
+    pub(crate) fn copy(&mut self) -> Option<String> {
+        let region = self.region()?;
+        self.mark = None;
+        Some(self.chars()[region].iter().collect())
+    }
+
+    /// Deletes the region and gives its text.
+    pub(crate) fn kill_region(&mut self) -> Option<String> {
+        let region = self.region()?;
+        Some(self.cut(region.start, region.end))
     }
 
     pub(crate) fn step(&mut self, direction: Direction) {
@@ -278,11 +316,14 @@ impl Draft {
             .map_or(self.text.len(), |(i, _)| i)
     }
 
-    fn cut(&mut self, from: usize, to: usize) {
+    /// Deletes the chars from `from` up to `to` and gives them; the mark goes with any deletion.
+    fn cut(&mut self, from: usize, to: usize) -> String {
         let (from, to) = (self.byte(from), self.byte(to.min(self.len())));
-        self.text.replace_range(from..to, "");
+        let cut: String = self.text.drain(from..to).collect();
         self.cursor = self.text[..from].chars().count();
+        self.mark = None;
         self.recall = Recall::Fresh;
+        cut
     }
 
     fn line_start(&self) -> usize {

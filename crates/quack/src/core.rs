@@ -184,6 +184,8 @@ pub(crate) struct Core {
     shown: Option<(Excerpt, String)>,
     /// The status line this run last recorded beside the session, for `quack list`.
     recorded: Option<String>,
+    /// What the agent was refused in the turn under way, as the owner was told.
+    denied: HashSet<String>,
     kept: Kept,
     /// Where the owner's arrangement of the screen is kept.
     place: Place,
@@ -264,6 +266,7 @@ impl Core {
             changes: canvas.changes,
             shown: None,
             recorded: None,
+            denied: HashSet::new(),
             kept: Kept::Nothing,
             place,
             summons,
@@ -442,6 +445,15 @@ impl Core {
                 if let Err(error) = clipboard::copy(&text) {
                     self.screen
                         .error(&format!("The selection could not be copied: {error}."));
+                }
+                Flow::Go
+            }
+            Intent::Yank => {
+                match clipboard::paste() {
+                    Ok(text) => self.screen.paste(&text),
+                    Err(error) => self
+                        .screen
+                        .error(&format!("The clipboard could not be read: {error}.")),
                 }
                 Flow::Go
             }
@@ -773,10 +785,13 @@ impl Core {
                 let line = gist(&name, &input, self.session.header().workspace());
                 self.screen.tool(&line);
             }
-            Event::ToolDenied { name, reason, .. } => self.screen.notice(&format!(
-                "The agent was not allowed to use {name}: {}",
-                Closing(reason)
-            )),
+            Event::ToolDenied { name, reason, .. } => {
+                let notice = denial(&name, &reason);
+                // A turn that is refused the same thing again says so once.
+                if self.denied.insert(notice.clone()) {
+                    self.screen.notice(&notice);
+                }
+            }
             Event::TurnEnded(end) => self.ended(end.outcome),
             Event::Init {
                 model: Some(model), ..
@@ -791,6 +806,7 @@ impl Core {
     /// A turn is over: say how it ended, then send the next queued turn if one waits.
     fn ended(&mut self, outcome: Outcome) {
         self.screen.idle();
+        self.denied.clear();
         match outcome {
             Outcome::Completed => {}
             Outcome::Interrupted => self.screen.notice("The agent's turn was interrupted."),
@@ -1014,5 +1030,43 @@ impl End {
                 Closing(error)
             )),
         }
+    }
+}
+
+/// What the owner reads when the agent's own rules refuse it a tool. The agent runs with no one
+/// to ask, where its rules let its built-in tools read only under the directory it works in, so
+/// that refusal is said in those words; any other is its reason's first sentence.
+fn denial(tool: &str, reason: &str) -> String {
+    if reason.contains("don't ask mode") {
+        return format!(
+            "The agent was not allowed to use {tool} there: it reads only inside the directory \
+             under review."
+        );
+    }
+    let first = reason.split_inclusive(". ").next().unwrap_or(reason);
+    format!(
+        "The agent was not allowed to use {tool}: {}",
+        Closing(first.trim())
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::denial;
+
+    #[test]
+    fn a_refusal_of_the_agents_own_rules_is_one_sentence_the_owner_can_read() {
+        let asked = "Permission to use Glob has been denied because Claude Code is running in \
+                     don't ask mode. IMPORTANT: You *may* attempt to accomplish this action \
+                     using other tools.";
+        assert_eq!(
+            denial("Glob", asked),
+            "The agent was not allowed to use Glob there: it reads only inside the directory \
+             under review."
+        );
+        assert_eq!(
+            denial("Read", "The file is on the deny list. Ask the owner."),
+            "The agent was not allowed to use Read: The file is on the deny list."
+        );
     }
 }

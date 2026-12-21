@@ -1,7 +1,7 @@
 use host::{Item, Pick, Remark, Span};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use super::fixture::{PATH, batch, ctrl, key, press, screen, typed, view, walk};
+use super::fixture::{PATH, batch, ctrl, key, meta, press, screen, typed, view, walk};
 use crate::board::Board;
 use crate::focus::Focus;
 use crate::{Intent, Screen};
@@ -369,4 +369,78 @@ fn a_digit_typed_outside_an_items_pane_goes_to_the_input_line() {
     assert!(matches!(screen.focus, Focus::Code { .. }));
     typed(&mut screen, "3");
     assert_eq!(screen.draft.text, "3");
+}
+
+#[test]
+fn a_region_of_the_input_line_is_copied_or_killed_and_the_clipboard_is_yanked() {
+    let mut screen = screen(80, 24, walk().build());
+    typed(&mut screen, "one two three");
+    // Mark at the end, back two words: the region is "two three".
+    press(&mut screen, &[ctrl(' '), meta('b'), meta('b')]);
+    assert_eq!(
+        press(&mut screen, &[meta('w')]),
+        [Intent::Copy("two three".into())]
+    );
+    assert_eq!(screen.draft.text, "one two three");
+    // Copying drops the mark, so C-w is again the word before the cursor.
+    assert_eq!(
+        press(&mut screen, &[ctrl('w')]),
+        [Intent::Copy("one ".into())]
+    );
+    assert_eq!(screen.draft.text, "two three");
+    press(&mut screen, &[ctrl(' '), ctrl('e')]);
+    assert_eq!(
+        press(&mut screen, &[ctrl('w')]),
+        [Intent::Copy("two three".into())]
+    );
+    assert!(screen.draft.text.is_empty());
+    assert_eq!(press(&mut screen, &[ctrl('y')]), [Intent::Yank]);
+    screen.paste("two three");
+    assert_eq!(screen.draft.text, "two three");
+    // What a kill deletes goes to the clipboard; a kill of nothing does not.
+    press(&mut screen, &[ctrl('a')]);
+    assert_eq!(
+        press(&mut screen, &[ctrl('k')]),
+        [Intent::Copy("two three".into())]
+    );
+    assert_eq!(press(&mut screen, &[ctrl('k')]), []);
+}
+
+#[test]
+fn marked_lines_of_code_an_item_and_a_prose_pane_are_copied_with_the_same_key() {
+    let mut screen = screen(
+        80,
+        24,
+        walk().prose("notes", "Keep the walk short.").build(),
+    );
+    press(&mut screen, &[key(KeyCode::Tab)]);
+    assert!(matches!(screen.focus, Focus::Code { .. }));
+    assert_eq!(press(&mut screen, &[meta('w')]), []);
+    let copied = press(&mut screen, &[ctrl(' '), ctrl('n'), meta('w')]);
+    let [Intent::Copy(lines)] = &copied[..] else {
+        panic!("{copied:?}");
+    };
+    assert_eq!(lines.lines().count(), 2, "{lines}");
+    assert!(lines.starts_with("    pub fn advance("), "{lines}");
+    assert!(matches!(
+        screen.focus,
+        Focus::Code {
+            mark: crate::focus::Mark::Off,
+            ..
+        }
+    ));
+    press(&mut screen, &[ctrl('x'), key(KeyCode::Char('b'))]);
+    assert_eq!(
+        press(&mut screen, &[meta('w')]),
+        [Intent::Copy(
+            "F1 advance skips empty sections\nadvance moves to the next section even when it has \
+             no pieces."
+                .into()
+        )]
+    );
+    press(&mut screen, &[ctrl('x'), key(KeyCode::Char('n'))]);
+    assert_eq!(
+        press(&mut screen, &[meta('w')]),
+        [Intent::Copy("Keep the walk short.".into())]
+    );
 }

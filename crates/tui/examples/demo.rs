@@ -288,6 +288,7 @@ impl Script {
             Intent::Copy(text) => {
                 screen.notice(&format!("would copy {} characters", text.chars().count()));
             }
+            Intent::Yank => screen.notice("The demo does not read the clipboard."),
             Intent::Command(name) => match name.as_str() {
                 "next" if self.piece + 1 < PIECES.len() => {
                     self.piece += 1;

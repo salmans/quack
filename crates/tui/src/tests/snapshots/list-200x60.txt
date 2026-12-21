@@ -33,7 +33,7 @@
 │  65  }                                                            │ ▸ more                                                       │          ▐│
 │  66                                                               │ ──────────────────────────────────────────────────────────── │          ▐│
 │  67  impl Coverage {                                              │ RET send  M-RET newline  M-p history  PgDn code              │          ▐│
-│  68      pub fn record(&mut self, piece: &Piece) {                │ M-{ last turn  C-g detach                                    │           │
+│  68      pub fn record(&mut self, piece: &Piece) {                │ M-{ last turn  C-g detach  C-y yank  C-SPC mark  M-w copy    │           │
 │  69          let lines = piece.last - piece.first + 1;            ╰──────────────────────────────────────────────────────────────╯           │
 │  70          let tally = match piece.kind {                                                                                                 ◆│
 │  71              Kind::Decision => &mut self.shown,                                                                                         ◆│

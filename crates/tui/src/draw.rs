@@ -1,4 +1,5 @@
 use std::iter;
+use std::ops::Range;
 
 use host::{Delta, Gauge, Item, Place, Share, Tone};
 use ratatui::Frame;
@@ -1149,7 +1150,16 @@ fn input(buf: &mut Buffer, area: Rect, screen: &Screen) -> Option<Position> {
                 Role::Hushed.style(),
             ));
         } else {
-            spans.push(Span::raw(chars[range.clone()].iter().collect::<String>()));
+            // The region between the mark and the cursor shows reversed.
+            let region = draft.region().unwrap_or(0..0);
+            let (from, to) = (
+                region.start.clamp(range.start, range.end),
+                region.end.clamp(range.start, range.end),
+            );
+            let text = |range: Range<usize>| chars[range].iter().collect::<String>();
+            spans.push(Span::raw(text(range.start..from)));
+            spans.push(Span::styled(text(from..to), Role::Chip.style()));
+            spans.push(Span::raw(text(to..range.end)));
         }
         if n == last {
             spans.extend(completions(screen));

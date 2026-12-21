@@ -40,8 +40,10 @@ pub enum Intent {
     /// The owner changed the arrangement of the screen; this is the arrangement now, for the
     /// caller to keep and give back with [`Screen::arrange`] next time.
     Arranged(Arrangement),
-    /// Put this text, chosen with the mouse, on the owner's clipboard.
+    /// Put this text, which the owner chose or killed, on the owner's clipboard.
     Copy(String),
+    /// Paste the clipboard's text with [`Screen::paste`].
+    Yank,
     Interrupt,
     Quit,
 }
@@ -202,10 +204,16 @@ impl Screen {
             Op::Newline => self.draft.insert('\n'),
             Op::Erase => self.draft.erase(),
             Op::EraseNext => self.draft.erase_next(),
-            Op::KillEnd => self.draft.kill_end(),
-            Op::KillStart => self.draft.kill_start(),
-            Op::KillWord => self.draft.kill_word(Direction::Back),
-            Op::KillNextWord => self.draft.kill_word(Direction::Forward),
+            Op::KillEnd => return killed(self.draft.kill_end()),
+            Op::KillStart => return killed(self.draft.kill_start()),
+            // With a region marked the key kills it, as in Emacs; else the word before.
+            Op::KillWord => {
+                let region = self.draft.kill_region();
+                return killed(region.unwrap_or_else(|| self.draft.kill_word(Direction::Back)));
+            }
+            Op::KillNextWord => return killed(self.draft.kill_word(Direction::Forward)),
+            Op::Copy => return self.copy(),
+            Op::Yank => return Some(Intent::Yank),
             Op::WordLeft => self.draft.word(Direction::Back),
             Op::WordRight => self.draft.word(Direction::Forward),
             Op::Older => self.draft.recall(Direction::Back),
@@ -289,7 +297,11 @@ impl Screen {
                 verbs: verbs @ Verbs::Open(_),
                 ..
             } => *verbs = Verbs::Closed,
-            Focus::Input => self.draft.about = None,
+            Focus::Input => {
+                if !self.draft.unmark() {
+                    self.draft.about = None;
+                }
+            }
             Focus::List { .. } => self.close(),
             Focus::Code { .. }
             | Focus::Items { .. }
@@ -300,7 +312,42 @@ impl Screen {
         }
     }
 
+    /// What is marked or selected where the focus is, for the clipboard: the input line's region,
+    /// the marked lines of code, the selected item with its detail, or a prose pane's text.
+    fn copy(&mut self) -> Option<Intent> {
+        let text = match &self.focus {
+            Focus::Input => self.draft.copy(),
+            Focus::Code {
+                mark: Mark::From(from),
+                ..
+            } => {
+                let span = self.code().map(|code| code.range(*from))?;
+                let source = self.sources.get(&span.path)?;
+                let lines = (row(span.first)..=row(span.last)).filter_map(|r| source.lines.get(r));
+                let lines: Vec<String> = lines.map(ToString::to_string).collect();
+                if let Focus::Code { mark, .. } = &mut self.focus {
+                    *mark = Mark::Off;
+                }
+                Some(lines.join("\n"))
+            }
+            Focus::Items { .. } => self.items().and_then(Items::current).map(|item| {
+                let rows = std::iter::once(&item.label).chain(&item.detail);
+                rows.cloned().collect::<Vec<_>>().join("\n")
+            }),
+            Focus::Prose { .. } => match self.board() {
+                Some(Board::Prose(prose)) => Some(prose.text.clone()),
+                _ => None,
+            },
+            Focus::Code { .. } | Focus::Conversation | Focus::List { .. } => None,
+        };
+        text.filter(|text| !text.is_empty()).map(Intent::Copy)
+    }
+
     fn mark(&mut self) {
+        if self.focus == Focus::Input {
+            self.draft.mark();
+            return;
+        }
         let cursor = self.code().map(|code| code.cursor);
         if let (Focus::Code { mark, .. }, Some(cursor)) = (&mut self.focus, cursor) {
             *mark = Mark::From(cursor);
@@ -572,4 +619,9 @@ fn distance(op: Op, height: usize) -> isize {
         Op::Bottom => isize::MAX / 2,
         _ => 0,
     }
+}
+
+/// What a key deleted from the input line goes to the clipboard, unless it deleted nothing.
+fn killed(text: String) -> Option<Intent> {
+    (!text.is_empty()).then_some(Intent::Copy(text))
 }

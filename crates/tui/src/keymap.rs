@@ -69,6 +69,10 @@ pub(crate) enum Op {
     Piece,
     Mark,
     Attach,
+    /// Put what is marked or selected in the focused place on the clipboard.
+    Copy,
+    /// Put the clipboard's text in the input line.
+    Yank,
     Ask,
     Edit,
     Selection,
@@ -279,7 +283,7 @@ const KEYMAP: &[Binding] = &[
     also(C::List, key(K::Esc), Op::Cancel),
     bind(C::Marking, key(K::Enter), Op::Attach, "attach"),
     also(C::Marking, ctrl(' '), Op::Attach),
-    also(C::Marking, meta('w'), Op::Attach),
+    bind(C::Marking, meta('w'), Op::Copy, "copy"),
     also_after_ctrl_x(C::Marking, char(' '), Op::Attach),
     bind(C::Marking, ctrl('g'), Op::Cancel, "drop"),
     also(C::Marking, key(K::Esc), Op::Cancel),
@@ -330,6 +334,7 @@ const KEYMAP: &[Binding] = &[
     also(C::Items, key(K::Home), Op::Top),
     bind(C::Items, meta('>'), Op::Bottom, "last"),
     also(C::Items, key(K::End), Op::Bottom),
+    bind(C::Items, meta('w'), Op::Copy, "copy"),
     bind(C::Prose, ctrl('n'), Op::Down, "down"),
     also(C::Prose, key(K::Down), Op::Down),
     bind(C::Prose, ctrl('p'), Op::Up, "up"),
@@ -342,6 +347,7 @@ const KEYMAP: &[Binding] = &[
     also(C::Prose, key(K::Home), Op::Top),
     bind(C::Prose, meta('>'), Op::Bottom, "end"),
     also(C::Prose, key(K::End), Op::Bottom),
+    bind(C::Prose, meta('w'), Op::Copy, "copy"),
     // Paragraph motion: M-{ and M-} as ESC { and ESC }; Alt-Up and Alt-Down as ESC and the arrow,
     // CSI 1;3A or CSI 1;9A; and C-Up and C-Down as CSI 1;5A.
     bind(C::Conversation, meta('{'), Op::PrevTurn, "prev turn"),
@@ -415,6 +421,9 @@ const KEYMAP: &[Binding] = &[
     also(C::Input, ctrl('h'), Op::Erase),
     also(C::Input, ctrl('d'), Op::EraseNext),
     also(C::Input, key(K::Delete), Op::EraseNext),
+    bind(C::Input, ctrl('y'), Op::Yank, "yank"),
+    bind(C::Input, ctrl(' '), Op::Mark, "mark"),
+    bind(C::Input, meta('w'), Op::Copy, "copy"),
     also(C::Input, ctrl('k'), Op::KillEnd),
     also(C::Input, ctrl('u'), Op::KillStart),
     // The previous word: C-w, and M-DEL as ESC DEL or ESC C-h.
