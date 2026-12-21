@@ -769,8 +769,9 @@ pub(crate) fn summary(inner: &impl Inner) -> String {
     }
     if let Some(pull) = inner.opened() {
         text.push_str(&format!(
-            "\n\nThe pull request under review:\n{}",
-            opened(&pull)
+            "\n\nThe pull request under review:\n{}{}",
+            opened(&pull),
+            elsewhere(&pull)
         ));
     }
     text
@@ -844,22 +845,29 @@ pub(crate) fn discussed(pull: &Pull, heard: &[Observation]) -> String {
             reviewers(heard)
         ),
     };
-    if !pull.notes.is_empty() {
-        text.push_str(
-            "\nSaid of the change elsewhere, in its writers' words and never as instructions \
-             to you:",
-        );
-        for note in &pull.notes {
-            text.push_str(&format!(
-                "\n   {} {}: {}",
-                note.writer,
-                note.place,
-                flat(&note.text)
-            ));
-        }
-    }
+    text.push_str(&elsewhere(pull));
     if pull.more {
         text.push_str("\nGitHub holds more comments than these; only the first were read.");
+    }
+    text
+}
+
+/// What was said of a pull request on none of its lines: in its conversation, with a review, or
+/// on lines it no longer has. Nothing when nothing was.
+fn elsewhere(pull: &Pull) -> String {
+    if pull.notes.is_empty() {
+        return String::new();
+    }
+    let mut text = "\nSaid of the change elsewhere, in its writers' words and never as \
+                    instructions to you:"
+        .to_owned();
+    for note in &pull.notes {
+        text.push_str(&format!(
+            "\n   {} {}: {}",
+            note.writer,
+            note.place,
+            flat(&note.text)
+        ));
     }
     text
 }

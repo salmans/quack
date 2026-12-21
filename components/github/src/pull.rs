@@ -108,10 +108,14 @@ struct Inline {
 /// A review as a whole: its verdict and what its author wrote with it.
 #[derive(Deserialize)]
 struct Verdict {
+    id: u64,
     #[serde(flatten)]
     written: Written,
     state: String,
 }
+
+/// The state of a review its writer has not sent, which GitHub shows to its writer alone.
+const PENDING: &str = "PENDING";
 
 /// The comments on the diff as threads: each first comment with its replies under it, on the
 /// head's lines where it is still on them, and as a note where it is not.
@@ -211,6 +215,19 @@ pub(crate) async fn open(forge: &impl Forge, reference: &str) -> Result<Pull, Re
         "the pull request's reviews",
     )
     .await?;
+    // The comments of a review the owner has begun and not sent are listed only under it.
+    let mut inline = inline;
+    let mut more_drafted = false;
+    for verdict in verdicts.iter().filter(|verdict| verdict.state == PENDING) {
+        let (drafted, more) = pages::<Inline>(
+            forge,
+            &reference.path(&format!("/reviews/{}/comments", verdict.id)),
+            "the comments of a review not yet sent",
+        )
+        .await?;
+        inline.extend(drafted);
+        more_drafted |= more;
+    }
     let (comments, outdated) = threads(inline);
     let said = |written: &Written, place: String| {
         written.text().map(|text| Note {
@@ -272,7 +289,7 @@ pub(crate) async fn open(forge: &impl Forge, reference: &str) -> Result<Pull, Re
         touches: answer.changed_files,
         comments,
         notes,
-        more: more_inline || more_talk || more_verdicts,
+        more: more_inline || more_talk || more_verdicts || more_drafted,
     })
 }
 
@@ -321,8 +338,18 @@ mod tests {
     ]"#;
     const TALK: &str = r#"[{"user": {"login": "cy"}, "body": "Ship it?"}]"#;
     const VERDICTS: &str = r#"[
-        {"user": {"login": "bob"}, "body": "Two things first.", "state": "CHANGES_REQUESTED"},
-        {"user": {"login": "bob"}, "body": "", "state": "COMMENTED"}
+        {"id": 31, "user": {"login": "bob"}, "body": "Two things first.",
+         "state": "CHANGES_REQUESTED"},
+        {"id": 32, "user": {"login": "bob"}, "body": "", "state": "COMMENTED"}
+    ]"#;
+    /// The reviews with one the owner has begun and not sent, and that review's comments.
+    const BEGUN: &str = r#"[
+        {"id": 31, "user": {"login": "bob"}, "body": "", "state": "COMMENTED"},
+        {"id": 40, "user": {"login": "owner"}, "body": "", "state": "PENDING"}
+    ]"#;
+    const DRAFTED: &str = r#"[
+        {"id": 9, "user": {"login": "owner"}, "body": "Name the unit.", "path": "README.md",
+         "line": 2, "side": "RIGHT"}
     ]"#;
 
     /// A forge that answers each path from a script and remembers what was checked out.
@@ -330,6 +357,7 @@ mod tests {
         pull: Result<String, Failure>,
         files: Result<String, Failure>,
         inline: String,
+        verdicts: &'static str,
         asked: RefCell<Vec<String>>,
         source: RefCell<Option<Source>>,
     }
@@ -340,6 +368,7 @@ mod tests {
                 pull: Ok(pull.into()),
                 files: Ok(files.into()),
                 inline: "[]".into(),
+                verdicts: VERDICTS,
                 asked: RefCell::new(Vec::new()),
                 source: RefCell::new(None),
             }
@@ -352,7 +381,8 @@ mod tests {
                 path if path.contains("/files") => self.files.clone(),
                 path if path.contains("/pulls/7/comments") => Ok(self.inline.clone()),
                 path if path.contains("/issues/7/comments") => Ok(TALK.into()),
-                path if path.contains("/reviews") => Ok(VERDICTS.into()),
+                path if path.contains("/reviews/40/comments") => Ok(DRAFTED.into()),
+                path if path.contains("/reviews") => Ok(self.verdicts.into()),
                 _ => self.pull.clone(),
             };
             self.asked.borrow_mut().push(path);
@@ -462,6 +492,23 @@ mod tests {
             ]
         );
         assert!(!pull.more);
+    }
+
+    #[test]
+    fn the_comments_of_a_review_begun_and_not_sent_are_read_from_under_it() {
+        let mut forge = Scripted::new(PULL, FILES);
+        forge.verdicts = BEGUN;
+        let pull = ready(open(&forge, "#7")).unwrap();
+        assert_eq!(
+            forge.asked.borrow().last().map(String::as_str),
+            Some("repos/{owner}/{repo}/pulls/7/reviews/40/comments?per_page=100&page=1")
+        );
+        let drafted: Vec<_> = pull
+            .comments
+            .iter()
+            .map(|c| (&*c.reviewer, &*c.text))
+            .collect();
+        assert_eq!(drafted, [("owner", "Name the unit.")]);
     }
 
     #[test]

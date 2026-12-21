@@ -1099,9 +1099,19 @@ impl Tool for OpenPullRequest {
             text: comment.text.clone(),
         });
         let heard = inner.hear(comments.collect());
+        // Opened again during the walk, it brings what is new and the walk goes on.
+        let next = match inner.position().stage {
+            Stage::Planning => {
+                "Now read the change and propose the plan; it is a PR review unless the owner \
+                 says the change is their own."
+            }
+            Stage::Walking | Stage::Finished => {
+                "This is the pull request as it is now. The plan and the walk stand as they \
+                 were: tell the owner what is new, and go on from where the walk is."
+            }
+        };
         Ok(format!(
-            "{}\n{}\n{}\nNow read the change and propose the plan; it is a PR review unless the \
-             owner says the change is their own.",
+            "{}\n{}\n{}\n{next}",
             view::opened(&pull),
             view::described(&pull),
             view::discussed(&pull, &heard)
@@ -2099,6 +2109,21 @@ mod tests {
             summary.contains("\n\nThe pull request under review:\nPull request #7 by ada"),
             "{summary}"
         );
+    }
+
+    #[test]
+    fn a_pull_request_opened_again_during_the_walk_leaves_the_walk_where_it_was() {
+        let fake = Fake::walking().shown(4, 9).hosting(Ok(pull()));
+        let before = fake.position();
+        let reply = agent(&fake, "open_pull_request", json!({"reference": "#7"})).unwrap();
+        assert!(
+            reply.ends_with(
+                "The plan and the walk stand as they were: tell the owner what is new, and go \
+                 on from where the walk is."
+            ),
+            "{reply}"
+        );
+        assert_eq!(fake.position(), before);
     }
 
     #[test]
