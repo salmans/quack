@@ -49,7 +49,7 @@ async fn a_mistake_in_the_config_file_stops_quack_with_one_sentence() {
         failure.to_string(),
         format!(
             "The config file {} has a mistake on line 2. There is no setting named \"folow\"; \
-             the settings are model, follow, theme, highlight, zoom, changes and depth.",
+             the settings are model, follow, theme, highlight, zoom, changes, depth and aide.",
             path.display()
         )
     );

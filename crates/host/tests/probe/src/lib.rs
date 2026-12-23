@@ -35,6 +35,7 @@ impl Guest for Probe {
                 .to_vec(),
             commands: Vec::new(),
             builtins: Vec::new(),
+            aide: None,
         }
     }
 

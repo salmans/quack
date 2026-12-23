@@ -41,10 +41,13 @@ Setting flags:
 --changes <on|off>    whether a review of a change marks what it changed in the code
 --depth <depth>       how deep a new review goes: skim, standard or thorough; /skim, /standard
                       and /thorough change it while the review runs
+--aide <model|off>    the model of the aide, the second agent that finds the code you dig into
+                      and answers /help questions, by default haiku; off for no aide
 
 Each setting is taken from the first of these that gives it: the flag; what the session
 remembers, on resume (the model and --follow, which are remembered when given); the variable
-QUACK_MODEL, QUACK_FOLLOW, QUACK_THEME, QUACK_HIGHLIGHT, QUACK_ZOOM, QUACK_CHANGES or QUACK_DEPTH;
+QUACK_MODEL, QUACK_FOLLOW, QUACK_THEME, QUACK_HIGHLIGHT, QUACK_ZOOM, QUACK_CHANGES, QUACK_DEPTH or
+QUACK_AIDE;
 the config file; quack's default.";
 
 /// What the command line asks for, parsed once.

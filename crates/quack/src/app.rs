@@ -11,13 +11,13 @@ use crate::check;
 use crate::closing::Closing;
 use crate::component::{self, Component};
 use crate::config;
-use crate::core::{self, Canvas, Core, End, Input, Opening, Parting, Summons};
+use crate::core::{self, Agents, Canvas, Core, End, Input, Opening, Parting, Summons};
 use crate::editor::Editor;
 use crate::failure::Failure;
 use crate::follow;
 use crate::invocation::{Invocation, Target, USAGE};
 use crate::notes::{Places, Prepared, Scope};
-use crate::settings::{Levels, Values};
+use crate::settings::{self, Levels, Values};
 use crate::shell::{self, Interrupt};
 use crate::store::{self, Store};
 use crate::talk::Talk;
@@ -139,6 +139,26 @@ async fn start(
             &tools,
         )
     };
+    let aide = match (&terms.aide, &settings.aide.value) {
+        (Some(errands), settings::Aide::Runs(model)) => {
+            let heard = inbox.clone();
+            let serve = core::serve(inbox.clone());
+            let aide = agent::SessionId::random();
+            let launch = errands.launch(&repo, aide, model.clone(), &tui::help(&manifest));
+            let tools = ToolServer::start(errands.tools.clone(), serve)
+                .await
+                .map_err(|e| Failure::Agent(id, e))?;
+            let agent = Agent::start(&launch, &tools).map_err(|e| Failure::Agent(id, e))?;
+            let restart = move |_| Agent::start(&launch, &tools);
+            let talk = Talk::spawn(agent, restart, aide, move |said| {
+                // The core has stopped listening only once the session has ended.
+                let _heard = heard.send(Input::Aide(said));
+            });
+            Some((aide, talk))
+        }
+        (None, _) | (_, settings::Aide::Off) => None,
+    };
+    let (aide, errands) = aide.unzip();
     let reports = inbox.clone();
     let summons = Summons::emacs(&settings, inbox.clone());
     let talk = Talk::spawn(agent, restart, id, move |heard| {
@@ -161,7 +181,10 @@ async fn start(
     let mut core = Core::new(
         session,
         &manifest,
-        talk,
+        Agents {
+            agent: talk,
+            aide: errands,
+        },
         Editor::from_env(),
         place,
         Canvas {
@@ -174,6 +197,10 @@ async fn start(
     );
     let ended = shell::run(&mut core, &mut inputs, opening, &notes, found).await;
     let session = core.close().await;
+    // The aide's conversation is never resumed, so nothing of it is kept.
+    if let Some(aide) = aide {
+        let _forgotten = aide.forget(&repo);
+    }
     let end = ended.map_err(Failure::Terminal)?;
     let parting = end.parting(session.id(), session.dir());
     if let End::Erase = end {

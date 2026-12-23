@@ -21,6 +21,17 @@ interface session {
     description: string,
   }
 
+  /// A second, cheaper agent a skill may have, for errands the agent itself need not run. It
+  /// keeps a conversation of its own, and its tool calls reach `call` as the agent's do.
+  record aide {
+    /// Appended to the aide's system prompt.
+    prompt: string,
+    /// The tools of the manifest that are the aide's alone, by name.
+    tools: list<string>,
+    /// The agent's own tools the aide is permitted, by name.
+    builtins: list<string>,
+  }
+
   record manifest {
     name: string,
     /// Appended to the agent's system prompt.
@@ -29,6 +40,7 @@ interface session {
     commands: list<command>,
     /// The agent's own tools this skill permits, by name.
     builtins: list<string>,
+    aide: option<aide>,
   }
 
   enum tone {
@@ -201,6 +213,8 @@ interface session {
   variant effect {
     /// Send this to the agent as the owner's turn.
     tell(string),
+    /// Send this to the aide as a turn of its own; to the agent where there is no aide.
+    ask(string),
     /// Open the span in the owner's editor.
     edit(span),
     notice(string),

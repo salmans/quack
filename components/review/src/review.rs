@@ -1,12 +1,14 @@
 use crate::bindings::exports::quack::skill::session::{
-    Action, Effect, Gauge, Manifest, Remark, Share, View,
+    Action, Aide, Effect, Gauge, Manifest, Remark, Share, View,
 };
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
 use crate::bindings::quack::walk::walker::{self, Progress, Reference, Stage, Whereabouts};
 use crate::bindings::quack::workspace::files::Span;
 use crate::bookmarks::{self, Marks, Toggled};
+use crate::change;
 use crate::command::{self, Command, Steps};
+use crate::define::{self, Found};
 use crate::depth::{Depth, Left, Room};
 use crate::inner::Inner;
 use crate::kind::{Choice, Kind};
@@ -18,9 +20,42 @@ use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
 use crate::tools::{self, Made, Reply, Terms};
 use crate::view::{self, Seen, Spot};
 
-/// Lays the bookmark an action goes to over the screen, in place of a bookmark already there.
-/// It waits for the file to be measured, so it runs before the review's own state is taken up.
-pub(crate) async fn go(inner: &impl Inner, action: &Action) -> Result<(), Refusal> {
+/// The name an action digs into, when it digs.
+fn dug(action: &Action) -> Option<String> {
+    match action {
+        Action::Dug(pointer) => Some(pointer.name.clone()),
+        Action::Command(line) => match Command::parse(line) {
+            Ok(Command::Dig(name)) => Some(name.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Searches for the definition a dig asks for and lays the one it finds over the screen. A pull
+/// request's code is not in the repository searched, so there the agent is asked.
+async fn define(inner: &impl Inner, name: &str) -> Found {
+    if inner.position().stage == Stage::Planning || inner.opened().is_some() {
+        return Found::Nothing;
+    }
+    let found = define::find(inner, name).await;
+    if let Found::One(reference) = &found {
+        let laid = inner.refer(reference.clone(), Whereabouts::Workspace).await;
+        if laid.is_err() {
+            return Found::Nothing;
+        }
+        change::mark(inner).await;
+    }
+    found
+}
+
+/// What an action shows that has to be waited for, before the review's own state is taken up:
+/// the definition a dig finds by itself, or the bookmark gone to, laid over the screen in place
+/// of a bookmark already there.
+pub(crate) async fn go(inner: &impl Inner, action: &Action) -> Result<Found, Refusal> {
+    if let Some(name) = dug(action) {
+        return Ok(define(inner, &name).await);
+    }
     let to = match action {
         Action::Hopped(way) => Some(bookmarks::toward(inner, *way)?),
         Action::Picked(pick) if pick.pane == <Marks as pick::Listing>::PANE => {
@@ -29,7 +64,7 @@ pub(crate) async fn go(inner: &impl Inner, action: &Action) -> Result<(), Refusa
         _ => None,
     };
     let Some(to) = to else {
-        return Ok(());
+        return Ok(Found::Nothing);
     };
     let reference = to.reference();
     // Going from one bookmark to another leaves one of them over the screen, not both.
@@ -39,7 +74,7 @@ pub(crate) async fn go(inner: &impl Inner, action: &Action) -> Result<(), Refusa
         inner.back()?;
     }
     inner.refer(reference, Whereabouts::Workspace).await?;
-    Ok(())
+    Ok(Found::Nothing)
 }
 
 pub(crate) fn manifest() -> Manifest {
@@ -49,6 +84,11 @@ pub(crate) fn manifest() -> Manifest {
         tools: tools::specs(),
         commands: command::specs(),
         builtins: ["Read", "Grep", "Glob"].map(String::from).to_vec(),
+        aide: Some(Aide {
+            prompt: include_str!("../../../skill/aide.md").into(),
+            tools: vec![tools::LAY.into()],
+            builtins: ["Read", "Grep", "Glob"].map(String::from).to_vec(),
+        }),
     }
 }
 
@@ -81,6 +121,10 @@ pub(crate) enum News {
     Back(Seen),
     /// The owner went to a bookmark of theirs, which is this reference.
     Hopped(Reference),
+    /// The owner dug into a name and a search of the repository put its definition on screen.
+    Dug(Reference),
+    /// The aide put lines on screen on an errand of the owner's.
+    Laid(Reference),
 }
 
 /// A file left of the walk, as a depth the owner chose leaves it.
@@ -233,6 +277,18 @@ impl News {
                  {} of {}, laid over what it showed.",
                 reference.span.first, reference.span.last, reference.span.path
             ),
+            Self::Dug(reference) => format!(
+                "[tool] The owner dug into `{}`: a search of the repository found it defined in \
+                 one place, and the code pane shows that, lines {} to {} of {}, laid over what \
+                 it showed. You did not choose it, so read it before you speak of it.",
+                reference.title, reference.span.first, reference.span.last, reference.span.path
+            ),
+            Self::Laid(reference) => format!(
+                "[tool] The owner sent their aide to find code, and it put \"{}\", lines {} to \
+                 {} of {}, on the code pane, laid over what it showed. You did not choose it, \
+                 so read it before you speak of it.",
+                reference.title, reference.span.first, reference.span.last, reference.span.path
+            ),
             Self::Paced(depth, Rest::Nothing) => format!(
                 "[tool] The owner switched to {}. {}",
                 depth.a(),
@@ -274,6 +330,8 @@ pub(crate) struct Review {
     room: Option<Room>,
     pace: Pace,
     synopsis: Synopsis,
+    /// What the search for the definition being dug into found, until the dig takes it.
+    found: Found,
 }
 
 /// Where the synopsis pane is once the walk has begun; while planning it is always shown.
@@ -451,8 +509,8 @@ impl Review {
         vec![Effect::Notice(format!("{said} {then}"))]
     }
 
-    /// The owner digs into a name: the agent is asked for its definition, laid over what is on
-    /// screen.
+    /// The owner digs into a name or a question: a definition the search found is on screen
+    /// already, and the aide is sent for anything else.
     pub(crate) fn dig(
         &mut self,
         inner: &impl Inner,
@@ -463,17 +521,48 @@ impl Review {
         if stage == Stage::Planning {
             return Err(walker::Refusal::WrongStage(stage).into());
         }
+        let found = std::mem::take(&mut self.found);
+        let sees = Spot::read(inner).on_screen().map_or(String::new(), |span| {
+            format!(
+                " The code pane shows lines {} to {} of {}.",
+                span.first, span.last, span.path
+            )
+        });
+        if define::word(&name.to_string()).is_none() {
+            return Ok(vec![Effect::Ask(format!(
+                "The owner asks to dig: \"{name}\".{sees} Put the code that answers it on \
+                 their screen, each thing worth seeing laid over the last, then say what it \
+                 shows."
+            ))]);
+        }
         let at = at.map_or(String::new(), |at| {
             format!(", which they point at on line {} of {}", at.first, at.path)
         });
-        Ok(vec![self.tell(format!(
-            "[tool] The owner digs into `{name}`{at}. Find where it is defined (Grep for it, \
-             then Read around the hit) and put the definition on screen with refer, titled with \
-             its name: it is laid over what they see, and they go back themselves. Then say in \
-             a line or two what it is and what it means for the code under review. Do not move \
-             the walk. If it is defined outside the directory you can read, or several \
-             definitions fit and the code does not say which is meant, say that in a line \
-             instead."
+        let places = match found {
+            Found::One(_) => {
+                if let Seen::Reference(reference) = Spot::read(inner).seen() {
+                    self.moved(News::Dug(reference));
+                }
+                return Ok(Vec::new());
+            }
+            Found::Several(hits) => {
+                let places: Vec<String> = hits
+                    .iter()
+                    .map(|hit| format!("{}:{}", hit.path, hit.line))
+                    .collect();
+                format!(
+                    " A search of the repository found definitions of that name at {}; put \
+                     the one the code means on their screen.",
+                    view::listed(&places.iter().map(String::as_str).collect::<Vec<_>>())
+                )
+            }
+            Found::Nothing => " A search of the repository for its definition found none; find \
+                               where it is defined and put that on their screen."
+                .to_owned(),
+        };
+        Ok(vec![Effect::Ask(format!(
+            "The owner digs into `{name}`{at}.{sees}{places} Then say in a line or two what it \
+             is."
         ))])
     }
 
@@ -542,7 +631,7 @@ impl Review {
     /// Keeps only the last place the owner moved the code pane to themselves.
     fn moved(&mut self, news: News) {
         self.news
-            .retain(|news| !matches!(news, News::Back(_) | News::Hopped(_)));
+            .retain(|news| !matches!(news, News::Back(_) | News::Hopped(_) | News::Dug(_)));
         self.news.push(news);
     }
 
@@ -601,6 +690,17 @@ impl Review {
             kind.a(),
             kind.batch()
         ))])
+    }
+
+    /// The owner's action, after what `go` found for it.
+    pub(crate) fn after(
+        &mut self,
+        inner: &impl Inner,
+        action: Action,
+        found: Found,
+    ) -> Result<Vec<Effect>, String> {
+        self.found = found;
+        self.act(inner, action)
     }
 
     pub(crate) fn act(
@@ -1037,7 +1137,13 @@ mod tests {
         assert_eq!(manifest.name, "review");
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
-        assert_eq!(manifest.tools.len(), 12);
+        assert_eq!(manifest.tools.len(), 13);
+        let aide = manifest.aide.unwrap();
+        assert_eq!(aide.tools, ["lay"]);
+        assert!(
+            aide.prompt
+                .starts_with("# The aide of an interactive review")
+        );
         assert_eq!(manifest.commands.len(), 20);
     }
 
@@ -1675,7 +1781,7 @@ mod tests {
     }
 
     #[test]
-    fn digging_asks_the_agent_for_the_definition_and_is_refused_before_the_walk() {
+    fn digging_asks_the_aide_for_the_definition_and_is_refused_before_the_walk() {
         let fake = Fake::walking().shown(4, 9);
         let mut review = Review::default();
         let pointer = crate::bindings::exports::quack::skill::session::Pointer {
@@ -1683,18 +1789,99 @@ mod tests {
             at: Some(span("a.rs", 6, 6)),
         };
         let effects = review.act(&fake, Action::Dug(pointer)).unwrap();
-        let [Effect::Tell(told)] = &effects[..] else {
+        let [Effect::Ask(told)] = &effects[..] else {
             panic!("{effects:?}");
         };
         assert!(
             told.starts_with(
-                "[tool] The owner digs into `apply`, which they point at on line 6 of a.rs. \
-                 Find where it is defined"
+                "The owner digs into `apply`, which they point at on line 6 of a.rs. The code \
+                 pane shows lines 4 to 9 of a.rs. A search of the repository for its definition \
+                 found none"
             ),
             "{told}"
         );
         let refused = command(&mut review, &Fake::planned(&["a.rs"]), "dig apply");
         assert!(refused.is_err_and(|said| said.starts_with("The walk has not begun")));
+    }
+
+    #[test]
+    fn a_dig_the_search_settles_is_on_screen_without_the_agent_who_hears_of_it_later() {
+        let hit = "b.rs\x003\x00fn apply() {\n";
+        let body = "b.rs\x003\x00fn apply() {\nb.rs\x004\x00    1\nb.rs\x005\x00}\n";
+        let fake = Fake::walking()
+            .shown(4, 9)
+            .answering(Ok(hit.into()))
+            .answering(Ok(body.into()));
+        let mut review = Review::default();
+        let action = || Action::Command("dig Ledger::apply".into());
+        let found = ready(go(&fake, &action())).unwrap();
+        assert_eq!(review.after(&fake, action(), found), Ok(Vec::new()));
+        let trail = fake.position().trail;
+        assert_eq!(trail.len(), 1);
+        assert_eq!(trail[0].span, span("b.rs", 3, 5));
+        assert_eq!(trail[0].title, "Ledger::apply");
+        let told = say(&mut review, &fake, "what is this?").unwrap();
+        let [Effect::Tell(told)] = &told[..] else {
+            panic!("{told:?}");
+        };
+        assert!(
+            told.contains(
+                "[tool] The owner dug into `Ledger::apply`: a search of the repository found \
+                 it defined in one place, and the code pane shows that, lines 3 to 5 of b.rs"
+            ),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn a_dig_with_several_definitions_or_a_question_goes_to_the_aide() {
+        let two = "a.rs\x003\x00fn apply() {}\nb.rs\x009\x00fn apply() {}\n";
+        let fake = Fake::walking().shown(4, 9).answering(Ok(two.into()));
+        let mut review = Review::default();
+        let action = || Action::Command("dig apply".into());
+        let found = ready(go(&fake, &action())).unwrap();
+        let effects = review.after(&fake, action(), found).unwrap();
+        let [Effect::Ask(told)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert!(
+            told.contains("found definitions of that name at a.rs:3 and b.rs:9;"),
+            "{told}"
+        );
+        assert_eq!(fake.position().trail, []);
+
+        let asks = || Action::Command("dig what calls apply".into());
+        let found = ready(go(&fake, &asks())).unwrap();
+        let effects = review.after(&fake, asks(), found).unwrap();
+        let [Effect::Ask(told)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert!(
+            told.starts_with("The owner asks to dig: \"what calls apply\". The code pane shows"),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn what_the_aide_lays_is_on_screen_and_the_agent_hears_of_it_with_the_next_remark() {
+        let fake = Fake::walking().shown(4, 9);
+        let mut review = Review::default();
+        let args = r#"{"path": "b.rs", "first": 2, "last": 6, "title": "Ledger::apply"}"#;
+        let reply = ready(tools::call(&fake, review.terms(), "lay", args)).unwrap();
+        review.hear(&fake, reply);
+        assert_eq!(fake.position().trail[0].title, "Ledger::apply");
+        let told = say(&mut review, &fake, "is that right?").unwrap();
+        let [Effect::Tell(told)] = &told[..] else {
+            panic!("{told:?}");
+        };
+        assert!(
+            told.starts_with(
+                "[tool] The owner sent their aide to find code, and it put \"Ledger::apply\", \
+                 lines 2 to 6 of b.rs, on the code pane"
+            ),
+            "{told}"
+        );
+        assert!(told.ends_with("is that right?"), "{told}");
     }
 
     #[test]

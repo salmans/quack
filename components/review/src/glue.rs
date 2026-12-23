@@ -41,10 +41,10 @@ impl Guest for Component {
     }
 
     async fn act(action: Action) -> Result<Vec<Effect>, String> {
-        review::go(&Imports, &action)
+        let found = review::go(&Imports, &action)
             .await
             .map_err(|refusal| refusal.explain(Reader::Owner))?;
-        STATE.with_borrow_mut(|r| r.act(&Imports, action))
+        STATE.with_borrow_mut(|r| r.after(&Imports, action, found))
     }
 
     fn render() -> View {

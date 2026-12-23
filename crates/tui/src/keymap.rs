@@ -634,7 +634,7 @@ fn about(context: Context, op: Op) -> &'static str {
         (Op::NextTurn, _) => "goes to the start of the turn after",
         (Op::LastTurn, _) => "scrolls the conversation to the start of the latest turn",
         (Op::Unfold, _) => "opens the next fold of the turn being read, or closes them all",
-        (Op::Dig, C::Pointing) => "digs into the name pointed at",
+        (Op::Dig, C::Pointing) => "digs into the name pointed at: shows where it is defined",
         (Op::Dig, _) => {
             "points at a name on the cursor's line of the code, to dig into; with the code in \
              your editor, digs into the symbol at its point"

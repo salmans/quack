@@ -30,6 +30,7 @@ mod tests;
 pub use arrangement::{Arrangement, Damage};
 pub use conversation::Transcript;
 pub use draw::draw;
+pub use help::help;
 pub use input::Intent;
 pub use screen::{Reading, Screen, TICK};
 pub use sheet::{Held, Old};

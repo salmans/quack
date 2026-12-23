@@ -47,6 +47,9 @@ pub enum Intent {
     /// Dig into the name at the point of the owner's editor, with [`Screen::notice`] when it has
     /// none.
     Point,
+    /// The owner asks how to use the interface, which the keys and commands of [`crate::help`]
+    /// answer.
+    Wonder(String),
     /// Go back from the code that was dug into.
     Back,
     /// Bookmark these lines, or take the bookmarks on them off; with none, the lines selected in
@@ -591,8 +594,13 @@ impl Screen {
             let name = line.split_whitespace().next().unwrap_or_default();
             if name == help::NAME {
                 self.draft.take();
-                self.help();
-                return None;
+                let question = line[name.len()..].trim();
+                if question.is_empty() {
+                    self.help();
+                    return None;
+                }
+                self.conversation.open(Opener::Command(line.clone()));
+                return Some(Intent::Wonder(question.to_owned()));
             }
             if !self.commands.iter().any(|c| c.name == name) {
                 let known: Vec<String> = self

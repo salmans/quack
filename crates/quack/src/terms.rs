@@ -10,24 +10,75 @@ pub(crate) struct Terms {
     pub(crate) tools: Vec<Tool>,
     builtins: Vec<Builtin>,
     prompt: String,
+    /// What the skill grants an aide, when it has one.
+    pub(crate) aide: Option<Errands>,
+}
+
+/// What a skill's manifest grants its aide: the tools that are its alone, its built-ins, its
+/// prompt.
+pub(crate) struct Errands {
+    pub(crate) tools: Vec<Tool>,
+    builtins: Vec<Builtin>,
+    prompt: String,
+}
+
+impl Errands {
+    /// How to start the aide in `repo` on this model, in a conversation of its own that is not
+    /// resumed, with the interface's keys and commands after the skill's prompt.
+    pub(crate) fn launch(
+        &self,
+        repo: &Path,
+        id: agent::SessionId,
+        model: Model,
+        help: &str,
+    ) -> Launch {
+        Launch {
+            repo: repo.to_owned(),
+            session: Session::New(id),
+            model: Some(model),
+            prompt: format!(
+                "{}\n\n## The keys and commands of quack\n\n{help}",
+                self.prompt
+            ),
+            builtins: self.builtins.clone(),
+        }
+    }
 }
 
 impl Terms {
     pub(crate) fn read(manifest: &Manifest) -> Result<Self, agent::Error> {
-        let tools = manifest
-            .tools
-            .iter()
-            .map(|tool| Tool::new(&tool.name, &tool.description, &tool.schema))
-            .collect::<Result<_, _>>()?;
-        let builtins = manifest
-            .builtins
-            .iter()
-            .map(|name| name.parse())
-            .collect::<Result<_, _>>()?;
+        let builtins = |names: &[String]| {
+            let read = names.iter().map(|name| name.parse());
+            read.collect::<Result<Vec<Builtin>, agent::Error>>()
+        };
+        // A tool the aide is given is the aide's alone.
+        let tools = |aides: bool| {
+            let given = |name: &String| {
+                manifest
+                    .aide
+                    .as_ref()
+                    .is_some_and(|a| a.tools.contains(name))
+            };
+            let own = manifest
+                .tools
+                .iter()
+                .filter(|tool| given(&tool.name) == aides);
+            own.map(|tool| Tool::new(&tool.name, &tool.description, &tool.schema))
+                .collect::<Result<Vec<Tool>, agent::Error>>()
+        };
+        let aide = match &manifest.aide {
+            Some(aide) => Some(Errands {
+                tools: tools(true)?,
+                builtins: builtins(&aide.builtins)?,
+                prompt: aide.prompt.clone(),
+            }),
+            None => None,
+        };
         Ok(Self {
-            tools,
-            builtins,
+            tools: tools(false)?,
+            builtins: builtins(&manifest.builtins)?,
             prompt: manifest.prompt.clone(),
+            aide,
         })
     }
 
@@ -63,6 +114,7 @@ mod tests {
             tools: Vec::new(),
             commands: Vec::new(),
             builtins: vec!["Read".into()],
+            aide: None,
         };
         let terms = Terms::read(&manifest).unwrap();
         let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

@@ -39,7 +39,7 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   owner confirms it), `github` knows GitHub (a pull request's reference, its API paths and answers, the ref
   its head is kept under) and is the only component that imports `forge`, `review` is the skill: it maps tools, commands and verbs onto the other four and renders
   the view. Its `depth.rs` is the one table of the depths (a plan's room, the share a change of depth leaves the files
-  left), `stops.rs` the places a plan picked with their weights, `bookmarks.rs` the lines the owner bookmarked and their pane, `trail.rs` the pane of what was dug through, and `pace.rs` how the owner leaves each piece,
+  left), `stops.rs` the places a plan picked with their weights, `bookmarks.rs` the lines the owner bookmarked and their pane, `trail.rs` the pane of what was dug through, `define.rs` the search that finds a name's definition with no agent (what it cannot settle goes to the aide as an `ask` effect), and `pace.rs` how the owner leaves each piece,
   from which the review offers another depth; all three are rebuilt by replay. Its `change.rs` reads the diff of the file on screen, through `history`, from the base the plan or the
   pull request gives; the agent never marks a change. Each has `bindings.rs` (the only declaration of
   contract types), logic modules that take imports as traits, and a thin `glue.rs`.
@@ -67,8 +67,13 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   the owner defined it, and the overlays that mark a change under the piece), a command `Template`, or a test `Script`, run on a task of its own. The core decides
   when to send (in `refresh`, by comparing the view's code and its changes with what was last sent) and takes the
   editor's answers as `Input::Follow`; the screen learns only a `Reading` (pane, editor, or both).
-- `skill/review.md` is the agent's prompt, embedded in the review component at build time. After changing it,
-  rebuild the components.
+- `skill/review.md` is the agent's prompt and `skill/aide.md` the aide's, embedded in the review component at
+  build time. After changing either, rebuild the components.
+- The aide is a second `claude -p` the manifest may ask for: its own prompt, built-ins and the tools that are
+  its alone (`lay`). `terms.rs` splits the tools, `app.rs` starts it on the `aide` setting's model with the
+  interface's help after its prompt, and `core.rs` sends it only `ask` effects and `/help` questions, never
+  what the owner says; its tool calls reach the session as the agent's do, and the skill tells the agent of
+  them with the owner's next remark.
 
 ## Rules that are easy to break
 

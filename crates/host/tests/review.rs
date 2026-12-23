@@ -164,7 +164,8 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
             "check_premise",
             "where_we_are",
             "git",
-            "open_pull_request"
+            "open_pull_request",
+            "lay"
         ]
     );
     for tool in &manifest.tools {
@@ -1292,6 +1293,56 @@ async fn a_resume_does_not_read_the_changed_repository() -> Outcome {
     fs::remove_dir_all(&root)?;
     let mut skill = skill.reopen().await?;
     assert_eq!(skill.render().await?, before);
+    Ok(())
+}
+
+// The owner digs into a name one place defines: git finds it, in a file not yet committed too,
+// and it is on screen with no word to the agent; a name two places define goes to the agent.
+#[tokio::test]
+async fn a_dig_is_settled_by_a_search_of_the_repository_and_replays_without_it() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().to_path_buf();
+    repository(&root)?;
+    let more = "fn one() {}\n\npub fn four(x: u8) -> u8 {\n    x + 1\n}\n\nfn five() {}\n";
+    fs::write(root.join("more.rs"), more)?;
+    let mut skill = Review::over(&root).await?;
+    let plan = r#"{"synopsis": "lib.rs gains a function and new.rs a third.",
+                   "parts": [{"title": "the change", "about": "Two functions and a file.",
+                              "sections": [
+        {"path": "lib.rs", "decisions": 1},
+        {"path": "new.rs", "decisions": 1}
+    ]}]}"#;
+    skill.call("propose_plan", plan).await??;
+    skill.act(command("begin")).await??;
+    skill
+        .call("show", &piece("lib.rs", 1, 2, "the two functions"))
+        .await??;
+
+    assert_eq!(skill.act(command("dig four")).await?, Ok(Vec::new()));
+    let view = skill.render().await?;
+    let Body::Code(excerpt) = &view.panes[0].body else {
+        panic!("{view:?}");
+    };
+    let found = Span {
+        path: "more.rs".into(),
+        first: 3,
+        last: 5,
+    };
+    assert_eq!(excerpt.span, found);
+    assert_eq!(excerpt.trail, ["the two functions", "four"]);
+
+    let told = skill.act(command("dig one")).await??;
+    let [Effect::Ask(told)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(
+        told.contains("found definitions of that name at lib.rs:1 and more.rs:1;"),
+        "{told}"
+    );
+
+    fs::remove_dir_all(&root)?;
+    let mut skill = skill.reopen().await?;
+    assert_eq!(skill.render().await?, view);
     Ok(())
 }
 

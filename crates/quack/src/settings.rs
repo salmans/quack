@@ -2,12 +2,12 @@
 //! taken from the first of these that gives it, most specific first:
 //!
 //! 1. the command-line flag (`--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
-//!    `--changes`, `--depth`);
+//!    `--changes`, `--depth`, `--aide`);
 //! 2. what is remembered with the session, on resume (the model and the follow choice only: the
 //!    theme, the highlight, the zoom and the marks on changes belong to the terminal and the
 //!    editor, not to the session);
 //! 3. the environment variable (`QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-//!    `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`);
+//!    `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`, `QUACK_AIDE`);
 //! 4. the config file, `<config>/quack/config.toml`;
 //! 5. the built-in default: the agent's own model, Emacs when its server answers, the theme
 //!    `COLORFGBG` suggests, a highlight derived from the editor's own colours, a zoom on the
@@ -31,6 +31,7 @@ pub(crate) enum Key {
     Zoom,
     Changes,
     Depth,
+    Aide,
 }
 
 /// How deep a new review goes, which the skill hears as the command of that name.
@@ -63,6 +64,21 @@ pub(crate) enum Changes {
     Off,
 }
 
+/// The aide, the second agent that runs the owner's errands beside the review: the model it
+/// runs, or none of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Aide {
+    Off,
+    Runs(Model),
+}
+
+impl Default for Aide {
+    /// The quickest model, which finding code and answering from the help ask no more than.
+    fn default() -> Self {
+        Self::Runs(Model::new("haiku"))
+    }
+}
+
 /// The panes that are zoomed on for as long as they have focus, by id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Zooms(Vec<String>);
@@ -77,6 +93,7 @@ pub(crate) struct Values {
     pub(crate) zoom: Option<Zooms>,
     pub(crate) changes: Option<Changes>,
     pub(crate) depth: Option<Depth>,
+    pub(crate) aide: Option<Aide>,
 }
 
 /// Where a setting in force came from.
@@ -116,6 +133,7 @@ pub(crate) struct Settings {
     pub(crate) zoom: Setting<Zooms>,
     pub(crate) changes: Setting<Changes>,
     pub(crate) depth: Setting<Depth>,
+    pub(crate) aide: Setting<Aide>,
 }
 
 impl Zooms {
@@ -150,7 +168,7 @@ impl Default for Zooms {
 }
 
 impl Key {
-    pub(crate) const ALL: [Key; 7] = [
+    pub(crate) const ALL: [Key; 8] = [
         Key::Model,
         Key::Follow,
         Key::Theme,
@@ -158,6 +176,7 @@ impl Key {
         Key::Zoom,
         Key::Changes,
         Key::Depth,
+        Key::Aide,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -169,6 +188,7 @@ impl Key {
             Key::Zoom => "zoom",
             Key::Changes => "changes",
             Key::Depth => "depth",
+            Key::Aide => "aide",
         }
     }
 
@@ -187,6 +207,7 @@ impl Key {
             Key::Zoom => "QUACK_ZOOM",
             Key::Changes => "QUACK_CHANGES",
             Key::Depth => "QUACK_DEPTH",
+            Key::Aide => "QUACK_AIDE",
         }
     }
 
@@ -216,6 +237,11 @@ impl Key {
                 "How deep a new review goes, which /skim, /standard and /thorough change while \
                  it runs: skim, standard or thorough."
             }
+            Key::Aide => {
+                "The model of the aide, the second agent that finds the code you dig into and \
+                 answers /help questions: haiku, sonnet, opus, a full model name, or off for \
+                 no aide, when the agent itself runs those errands."
+            }
         }
     }
 
@@ -229,6 +255,7 @@ impl Key {
             Key::Zoom => "feedback, batch",
             Key::Changes => "off",
             Key::Depth => "skim",
+            Key::Aide => "off",
         }
     }
 
@@ -254,6 +281,14 @@ impl Values {
                 ));
             }
             Key::Model => self.model = Some(Model::new(text)),
+            Key::Aide if text.is_empty() || text.contains(char::is_whitespace) => {
+                return Err(format!(
+                    "The aide must be off or one model name, such as haiku, and \"{text}\" is \
+                     not."
+                ));
+            }
+            Key::Aide if text == "off" => self.aide = Some(Aide::Off),
+            Key::Aide => self.aide = Some(Aide::Runs(Model::new(text))),
             Key::Follow => self.follow = Some(Choice::parse(text)?),
             Key::Theme => {
                 let theme = Theme::parse(text).ok_or_else(|| {
@@ -326,6 +361,7 @@ impl Levels {
             zoom: settle(each(&levels, |v| v.zoom.clone()), Zooms::default()),
             changes: settle(each(&levels, |v| v.changes), Changes::default()),
             depth: settle(each(&levels, |v| v.depth), Depth::default()),
+            aide: settle(each(&levels, |v| v.aide.clone()), Aide::default()),
         }
     }
 }
@@ -463,6 +499,10 @@ mod tests {
                     value: Depth::Standard,
                     source: Source::Default
                 },
+                aide: Setting {
+                    value: Aide::default(),
+                    source: Source::Default
+                },
             }
         );
     }
@@ -515,7 +555,7 @@ mod tests {
         assert_eq!(Key::find("--colour"), None);
         assert_eq!(
             Key::names(),
-            "model, follow, theme, highlight, zoom, changes and depth"
+            "model, follow, theme, highlight, zoom, changes, depth and aide"
         );
     }
 

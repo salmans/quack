@@ -1,7 +1,7 @@
 //! The help pane: every key, by where it works, from the keymap table, then the mouse and the
 //! commands. `/help` and `C-x ?` show it zoomed on, and put it away again.
 
-use host::{Body, Command, Pane};
+use host::{Body, Command, Manifest, Pane};
 
 use crate::arrangement::Zoom;
 use crate::board::Shown;
@@ -30,11 +30,51 @@ const MOUSE: [&str; 5] = [
     "A drag selects text and copies it when you let go.",
 ];
 
+/// How the keys and commands of digging and of bookmarks go together.
+const DIGGING: [&str; 9] = [
+    "==M-.== in the code pane points at the first name on the cursor's line; ==C-f== and \
+     ==C-b== move along the line's names, and ==RET== digs into the one pointed at.",
+    "A name defined in one place of the repository is shown at once, with no agent. When it is \
+     defined in several places or in none that a search finds, the aide finds it: a second, \
+     cheaper agent, whose lines open with ✧ and which the review agent is told of.",
+    "==/dig== and a name does the same for a name you type, and ==/dig== and a question, as \
+     ==/dig what calls apply==, has the aide answer by showing code. What you type without a \
+     command goes to the review agent alone.",
+    "What is dug into is laid over the code: the row over the code and the Stack pane \
+     (==C-x t==) show how deep you are. ==M-,== goes back a step, ==RET== or a click on a row of \
+     the Stack goes straight back to it, and ==/back all== returns to the walk's piece.",
+    "The stack is dropped when the walk moves on to its next piece.",
+    "==C-x '== sets a bookmark on the cursor's line or the marked lines, and takes it off a \
+     line that has one; ==/bookmark== does so for the lines the code pane shows or the lines \
+     you name.",
+    "==C-x ]== and ==C-x [== go to the next bookmark and the one before, and the Bookmarks \
+     pane (==C-x m==) lists them all. ==M-,== comes back from a bookmark.",
+    "==/help== and a question, as ==/help how do I go back==, has the aide answer from this \
+     help.",
+    "With the code in your editor, ==M-.== digs into the symbol at its point and ==C-x '== \
+     bookmarks its region or its line.",
+];
+
 pub(crate) fn command() -> Command {
     Command {
         name: NAME.into(),
-        description: "Shows every key and command, or puts the help away again, as C-x ? does."
+        description: "Shows every key and command, or puts the help away again, as C-x ? does. \
+                      With a question, as /help how do I go back, the aide answers it."
             .into(),
+    }
+}
+
+/// Every key and command as text, for whoever answers the owner's questions about them.
+pub fn help(manifest: &Manifest) -> String {
+    let commands: Vec<Command> = manifest
+        .commands
+        .iter()
+        .cloned()
+        .chain([command()])
+        .collect();
+    match pane(&commands).body {
+        Body::Prose(text) => text,
+        Body::Code(_) | Body::Items(_) => String::new(),
     }
 }
 
@@ -55,6 +95,11 @@ fn pane(commands: &[Command]) -> Pane {
             format!("{}{pad}  {does}", chips(keys))
         }));
     }
+    lines.extend([
+        String::new(),
+        "**Digging into code, and bookmarks**".to_owned(),
+    ]);
+    lines.extend(DIGGING.map(str::to_owned));
     lines.extend([String::new(), "**The mouse**".to_owned()]);
     lines.extend(MOUSE.map(str::to_owned));
     lines.extend([

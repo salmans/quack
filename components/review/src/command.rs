@@ -208,9 +208,11 @@ static SPECS: [Spec; 20] = [
     Spec {
         name: "dig",
         args: "<name...>",
-        about: "Digs into a name of the code: the agent finds where it is defined and lays that \
-                over what the code pane shows, as deep as you go. M-. on a line of code points \
-                at its names and digs into the one you choose.",
+        about: "Digs into a name of the code, as /dig Ledger::apply: a name defined in one place \
+                of the repository is laid over what the code pane shows at once, and the aide \
+                finds any other. Digs into a question too, as /dig what calls apply, which the \
+                aide answers by showing code. M-. on a line of code points at its names and \
+                digs into the one you choose; M-, goes back.",
         parse: |words| Some(Command::Dig(words.rest()?)),
     },
     Spec {

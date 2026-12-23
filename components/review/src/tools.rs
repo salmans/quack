@@ -113,6 +113,7 @@ toolbox![
     WhereWeAre,
     Git,
     OpenPullRequest,
+    Lay,
 ];
 
 fn spec<T: Tool>() -> session::Tool {
@@ -572,6 +573,47 @@ impl Tool for Refer {
             }
         };
         Ok(format!("{seen}{gone}{under} {walk}{unmarked}").into())
+    }
+}
+
+/// Lays lines of a file over what the owner's code pane shows, for them to read. Each call is laid
+/// over the last, and the owner goes back through them one at a time; the same lines again take
+/// the place of those on screen. It does not move the review.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Lay {
+    path: Path,
+    first: First,
+    last: Last,
+    /// A short title for the lines, shown above the code: a name such as `Ledger::apply`, or a
+    /// few words such as "the caller in main.rs".
+    title: Text,
+}
+
+/// The name of the tool that is the aide's alone.
+pub(crate) const LAY: &str = Lay::NAME;
+
+impl Tool for Lay {
+    const NAME: &'static str = "lay";
+
+    async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
+        let Lay {
+            path,
+            first,
+            last,
+            title,
+        } = self;
+        let refer = Refer {
+            path,
+            first,
+            last,
+            title,
+        };
+        let reply = refer.run(inner).await?;
+        let laid = inner.position().trail.pop();
+        Ok(Reply {
+            news: laid.map(News::Laid),
+            ..reply
+        })
     }
 }
 
@@ -1182,7 +1224,7 @@ mod tests {
     }
 
     #[test]
-    fn manifest_lists_the_twelve_tools_in_order() {
+    fn manifest_lists_the_tools_in_order_the_aides_last() {
         let names: Vec<String> = specs().into_iter().map(|spec| spec.name).collect();
         assert_eq!(
             names,
@@ -1198,7 +1240,8 @@ mod tests {
                 "check_premise",
                 "where_we_are",
                 "git",
-                "open_pull_request"
+                "open_pull_request",
+                "lay",
             ]
         );
     }
@@ -1262,7 +1305,7 @@ mod tests {
             Err(
                 "There is no review tool named \"adopt\". The review tools are propose_plan, \
                  show, refer, skip, next_section, feedback, record_finding, amend_finding, \
-                 check_premise, where_we_are, git, open_pull_request."
+                 check_premise, where_we_are, git, open_pull_request, lay."
                     .into()
             )
         );

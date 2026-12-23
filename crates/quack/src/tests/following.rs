@@ -493,23 +493,14 @@ async fn the_name_at_the_editors_point_is_dug_into_and_going_back_shows_the_piec
     let meta = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
     bench.key(meta('.')).await;
     bench.drain().await;
-    assert_eq!(editor.sent().last().map(String::as_str), Some("point"));
-    let heard = agent.heard();
-    let dug = heard.last().unwrap();
-    assert!(
-        dug.starts_with(
-            "[tool] The owner digs into `Scale`, which they point at on line 3 of scale.rs."
-        ),
-        "{dug}"
-    );
-    let definition = r#"{"path": "scale.rs", "first": 1, "last": 4, "title": "Scale"}"#;
-    assert!(bench.call("refer", definition).await.is_ok());
-    bench.settle().await;
-    bench.drain().await;
+    // The search finds the one definition, so the editor shows it and the agent hears nothing.
+    let told = agent.heard().len();
+    let sent = editor.sent();
     assert_eq!(
-        editor.sent().last().map(String::as_str),
-        Some("show scale.rs:1-4 the Celsius newtype › Scale")
+        sent[sent.len() - 2..],
+        ["point", "show scale.rs:2-6 the Celsius newtype › Scale"]
     );
+    assert_eq!(told, 2, "{:?}", agent.heard());
 
     bench.key(meta(',')).await;
     bench.drain().await;

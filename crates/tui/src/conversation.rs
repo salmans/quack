@@ -8,13 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, Spacing};
 use crate::message;
-use crate::style::{CLOSED, Duck, ERROR, MORE, REMARK, RULE, Role, TOOL};
+use crate::style::{AIDE, CLOSED, Duck, ERROR, MORE, REMARK, RULE, Role, TOOL};
 use crate::wrap::{Cell, clip, hanging, wrap_styled};
 
 /// What the agent did or quack said: a block of the agent's text, a tool line, a notice, an error.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) enum Entry {
     Agent(String),
+    /// What the aide said, whole.
+    Aide(String),
     Tool(String),
     Notice(String),
     Error(String),
@@ -295,6 +297,18 @@ impl Conversation {
                     rows.lines.extend(burst(&run, width));
                     continue;
                 }
+                Entry::Aide(text) => {
+                    let said = message::whole(text, width.saturating_sub(2));
+                    for (at, line) in said.into_iter().enumerate() {
+                        let lead = match at {
+                            0 => Span::styled(AIDE, Role::Key.style()),
+                            _ => Span::raw("  "),
+                        };
+                        let spans: Vec<Span<'static>> =
+                            std::iter::once(lead).chain(line.spans).collect();
+                        rows.lines.push(Line::from(spans));
+                    }
+                }
                 Entry::Notice(text) => {
                     let marker = (self.duck.mark(), Role::Warning);
                     rows.lines.extend(prefixed(marker, text, Role::Text, width));
@@ -315,7 +329,7 @@ impl Conversation {
             Entry::Agent(text) => text
                 .lines()
                 .any(|line| line.trim_start().starts_with(CLOSED)),
-            Entry::Tool(_) | Entry::Notice(_) | Entry::Error(_) => false,
+            Entry::Aide(_) | Entry::Tool(_) | Entry::Notice(_) | Entry::Error(_) => false,
         })
     }
 

@@ -324,6 +324,7 @@ pub(crate) fn manifest() -> Manifest {
         tools: Vec::new(),
         commands: vec![command("next"), command("plan"), command("place")],
         builtins: Vec::new(),
+        aide: None,
     }
 }
 

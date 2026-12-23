@@ -97,21 +97,21 @@ quack check [<session id>] [--accept-divergence]
 
 ### Settings
 
-Seven settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
-`changes` and `depth`. Each is taken from the first of these that gives it, most specific first:
+Eight settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
+`changes`, `depth` and `aide`. Each is taken from the first of these that gives it, most specific first:
 
 1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
-   `--changes`, `--depth`;
+   `--changes`, `--depth`, `--aide`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
    whenever a flag gives them, and the follow choice also when `C-x C-e` changes it (the theme, the highlight, the zoom and the marks on changes belong to your
    terminal and your editor, not to the session, and the depth is said to a review once, when it
    starts, so they are not remembered);
 3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-   `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH` (one set to nothing counts as unset);
+   `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`, `QUACK_AIDE` (one set to nothing counts as unset);
 4. the config file, `$XDG_CONFIG_HOME/quack/config.toml` (by default `~/.config/quack/config.toml`);
 5. quack's default: the agent's own model, Emacs when its server answers, the theme `COLORFGBG`
    suggests, a highlight derived from your Emacs theme, a zoom on the feedback and the batch,
-   marks on what a change altered, and a standard review.
+   marks on what a change altered, a standard review, and an aide on `haiku`.
 
 Every place spells a value the same way. `quack config` opens the file in `$VISUAL` or `$EDITOR`,
 making it first when it is missing, with every setting commented out under a line saying what it
@@ -141,9 +141,12 @@ does and the values it takes, and prints its path when the editor exits:
 
 # How deep a new review goes, which /skim, /standard and /thorough change while it runs: skim, standard or thorough.
 # depth = "skim"
+
+# The model of the aide, the second agent that finds the code you dig into and answers /help questions: haiku, sonnet, opus, a full model name, or off for no aide, when the agent itself runs those errands.
+# aide = "off"
 ```
 
-The file is the flat subset of TOML those seven need: one `key = "value"` per line (double quotes
+The file is the flat subset of TOML those eight need: one `key = "value"` per line (double quotes
 with TOML's escapes, or single quotes taken as they are), `#` comments and blank lines. A mistake
 in it stops quack at start with one sentence naming the file, the line and what is wrong, an
 unknown key included; a missing file is no mistake. A variable holding a value quack cannot use
@@ -202,8 +205,11 @@ counts as walked.
 
 - `M-.` in the code pane points at the first name on the cursor's line. `C-f` and `C-b` (or `→`, `←`,
   `Tab`) move along the line's names, `C-n` and `C-p` to another line, and `RET` or `M-.` again digs into
-  the name pointed at: the agent finds where it is defined and shows it. `C-g` drops the pointing. From
-  anywhere else `M-.` goes to the code pane and points. `/dig <name>` digs into a name you type.
+  the name pointed at. A name defined in one place of the repository is shown at once, by a
+  search with no agent; when several places define it, or none the search finds, the aide finds it
+  (as it does in a pull request's review). `C-g` drops the pointing. From
+  anywhere else `M-.` goes to the code pane and points. `/dig <name>` digs into a name you type, and `/dig` with a question, as `/dig what calls apply`,
+  has the aide answer by showing code.
 - While Emacs follows the code, `M-.` in quack digs into the symbol at point in Emacs.
 - Asking the agent for something ("show me the caller") digs the same way: each thing it shows for
   reference is laid over the last.
@@ -214,6 +220,19 @@ counts as walked.
   was dug into from; it is there only while something is dug into. `RET` on a row, or a click on it,
   goes straight back to it.
 - The trail is dropped when the walk moves on: the next piece starts from nothing.
+
+The aide is a second agent on a cheaper model (`haiku` unless the `aide` setting names another)
+that runs these errands beside the review agent, so a dig neither waits for the review agent's turn
+nor spends its tokens. It only finds code and answers `/help` questions; it does not review.
+
+- Only a dig the search cannot settle and a `/help` question reach the aide. What you type without a
+  command goes to the review agent alone, and the aide never sees it.
+- What the aide says opens with `✧`. The review agent is told with your next remark what the aide put
+  on screen, though not what the aide said.
+- `/help` with a question, as `/help how do I go back`, has the aide answer from the keys and
+  commands that `/help` alone lists.
+- `aide = "off"` (or `--aide off`) runs no aide: the review agent then takes the digs, and `/help`
+  questions are not answered.
 
 Bookmarks are yours alone; the agent never sets or removes one.
 
@@ -332,7 +351,7 @@ line starts with the focused pane's name and lists the keys that work there.
 |---|---|
 | type, `RET` | says the text to the agent; while it is busy the text waits for its turn |
 | `M-RET`, `C-j` | starts a new line in the input; pasted text keeps its lines and is not sent |
-| `/help` `RET`, or `C-x ?` | shows every key, by where it works, and every command, in a pane zoomed on; again puts it away |
+| `/help` `RET`, or `C-x ?` | shows every key, by where it works, and every command, in a pane zoomed on; again puts it away; `/help` and a question has the aide answer it |
 | `/next` `RET` | moves the walk on to its next piece, as saying "next" does |
 | `/begin` `RET` | accepts the proposed plan; `/` then `Tab` completes the commands (`/batch` writes the batch) |
 | `Tab`, `S-Tab`, `C-x o` | moves between the panes, the conversation and the input line |

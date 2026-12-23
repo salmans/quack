@@ -2,6 +2,7 @@ mod bindings;
 mod bookmarks;
 mod change;
 mod command;
+mod define;
 mod depth;
 #[cfg(test)]
 mod fake;

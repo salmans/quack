@@ -622,6 +622,7 @@ fn manifest() -> Manifest {
         tools: Vec::new(),
         commands: vec![command("next"), command("plan")],
         builtins: Vec::new(),
+        aide: None,
     }
 }
 

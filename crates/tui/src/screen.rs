@@ -296,6 +296,11 @@ impl Screen {
         self.conversation.push(Entry::Tool(line.to_string()));
     }
 
+    /// What the aide said, once it has said it all.
+    pub fn aside(&mut self, text: &str) {
+        self.conversation.push(Entry::Aide(text.to_string()));
+    }
+
     pub fn notice(&mut self, text: &str) {
         self.conversation.push(Entry::Notice(text.to_string()));
     }
@@ -514,6 +519,7 @@ mod tests {
                 description: String::new(),
             }],
             builtins: Vec::new(),
+            aide: None,
         };
         Screen::new(&manifest, 80, 24)
     }

@@ -350,6 +350,12 @@ impl Script {
                 screen.show(self.view());
             }
             Intent::Hop(_) => screen.notice("The demo flags bookmarks and goes to none."),
+            Intent::Wonder(question) => {
+                screen.aside(&format!(
+                    "The demo has no aide to answer \"{question}\"; ==/help== alone shows every \
+                     key and command."
+                ));
+            }
             Intent::Back => {
                 self.dug.pop();
                 screen.show(self.view());
@@ -476,6 +482,7 @@ fn manifest() -> Manifest {
             ),
         ],
         builtins: Vec::new(),
+        aide: None,
     }
 }
 

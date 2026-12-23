@@ -324,6 +324,9 @@ pub(crate) const NO_PIP: &str = "◇";
 /// Beside the code: a place the review stops at, the part of the file in the pane, and the rest.
 pub(crate) const PLACE: &str = "◆";
 /// Beside a line the owner bookmarked, and at its place on the file's map.
+/// What a line of the aide's opens with.
+pub(crate) const AIDE: &str = "✧ ";
+
 pub(crate) const BOOKMARK: &str = "⚑";
 pub(crate) const WINDOW: &str = "▐";
 pub(crate) const TRACK: &str = " ";

@@ -1,6 +1,7 @@
 //! The core driven with no terminal: a scripted or live agent, a real session over the composed
 //! `review.wasm` (built by `just components`), and the screen drawn to ratatui's test backend.
 
+mod aiding;
 mod arranging;
 mod changing;
 mod check;
@@ -112,7 +113,29 @@ impl Bench {
         let notes = Notes::default();
         let opening = (Opening::New(Vec::new()), &notes, found);
         let summoned = Follower::Script(summoned);
-        Self::open(session, shelf, channel, agent, editor, opening, summoned).await
+        Self::open(
+            session,
+            shelf,
+            channel,
+            (agent, None),
+            editor,
+            opening,
+            summoned,
+        )
+        .await
+    }
+
+    /// A new session over the fixture, with a scripted agent and a scripted aide beside it.
+    pub(super) async fn aided(script: Script, aide: Script) -> Bench {
+        let shelf = Shelf::new();
+        let session = shelf.create(&fixture()).await;
+        let agents = (Agent::scripted(script), Some(Agent::scripted(aide)));
+        let channel = mpsc::unbounded_channel();
+        let notes = Notes::default();
+        let opening = (Opening::New(Vec::new()), &notes, Found::Off);
+        let summoned = Follower::Script(follow::Script::new(Kind::Emacs));
+        let editor = Editor::read([None, None]);
+        Self::open(session, shelf, channel, agents, editor, opening, summoned).await
     }
 
     /// A core over the session, opened as `opening` with these notes in force and this follower.
@@ -125,14 +148,23 @@ impl Bench {
         opening: (Opening, &Notes, Found<Follower>),
     ) -> Bench {
         let summoned = Follower::Script(follow::Script::new(Kind::Emacs));
-        Self::open(session, shelf, channel, agent, editor, opening, summoned).await
+        Self::open(
+            session,
+            shelf,
+            channel,
+            (agent, None),
+            editor,
+            opening,
+            summoned,
+        )
+        .await
     }
 
     async fn open(
         mut session: host::Session,
         shelf: Shelf,
         (inbox, inputs): Channel,
-        agent: Agent,
+        (agent, aide): (Agent, Option<Agent>),
         editor: Editor,
         (opening, notes, found): (Opening, &Notes, Found<Follower>),
         summoned: Follower,
@@ -146,8 +178,15 @@ impl Bench {
             follower: summoned,
             inbox: inbox.clone(),
         };
+        let errands = inbox.clone();
         let talk = Talk::spawn(agent, restart, id, move |news| {
             inbox.send(Input::Agent(news)).unwrap();
+        });
+        let aide = aide.map(|aide| {
+            Talk::spawn(aide, restart, agent::SessionId::random(), move |news| {
+                // A test may end before the aide's last report.
+                let _heard = errands.send(Input::Aide(news));
+            })
         });
         let found = found.spawn(move |report| {
             // A test may end before the follower's last report.
@@ -158,7 +197,7 @@ impl Bench {
         let mut core = Core::new(
             session,
             &manifest,
-            talk,
+            crate::core::Agents { agent: talk, aide },
             editor,
             place,
             crate::core::Canvas {

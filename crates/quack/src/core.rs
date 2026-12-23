@@ -42,6 +42,8 @@ pub(crate) enum Input {
     Resize(u16, u16),
     Call(Call),
     Agent(Heard),
+    /// What the aide's task reports.
+    Aide(Heard),
     /// What the editor that follows the code made of an order.
     Follow(Report),
     /// A beat of the spinner, which the terminal loop sends only while the screen spins.
@@ -131,6 +133,14 @@ enum Agent {
     Turn { queued: VecDeque<Queued> },
 }
 
+/// The aide, which runs the owner's errands beside the agent: its handle, the errands it has not
+/// finished, and what it has said of the one under way, which is shown once it is whole.
+struct Aide {
+    talk: Talk,
+    errands: usize,
+    said: String,
+}
+
 /// A turn that waits for the agent's current one to end.
 enum Queued {
     /// The owner's remark, which the screen shows waiting.
@@ -176,6 +186,7 @@ pub(crate) struct Core {
     screen: Screen,
     talk: Talk,
     agent: Agent,
+    aide: Option<Aide>,
     editor: Editor,
     reader: Reader,
     loaded: HashSet<String>,
@@ -232,6 +243,12 @@ pub(crate) fn serve(inbox: mpsc::UnboundedSender<Input>) -> impl Handler {
     }
 }
 
+/// The handles on the two agents a session runs: the agent, and the aide when there is one.
+pub(crate) struct Agents {
+    pub(crate) agent: Talk,
+    pub(crate) aide: Option<Talk>,
+}
+
 /// How the screen starts: the terminal's size, its colours, the panes that zoom with focus, and
 /// whether changes are marked.
 pub(crate) struct Canvas {
@@ -245,7 +262,7 @@ impl Core {
     pub(crate) fn new(
         session: Session,
         manifest: &Manifest,
-        talk: Talk,
+        Agents { agent: talk, aide }: Agents,
         editor: Editor,
         place: Place,
         canvas: Canvas,
@@ -260,6 +277,11 @@ impl Core {
             screen,
             talk,
             agent: Agent::Idle,
+            aide: aide.map(|talk| Aide {
+                talk,
+                errands: 0,
+                said: String::new(),
+            }),
             editor,
             reader: Reader::Pane,
             loaded: HashSet::new(),
@@ -370,10 +392,20 @@ impl Core {
             Input::Agent(heard) => {
                 let ended = matches!(heard, Heard::Event(Event::TurnEnded(_)));
                 let flow = self.hear(heard);
+                self.rest();
                 if ended {
                     self.transcribe().await;
                 }
                 flow
+            }
+            Input::Aide(heard) => {
+                let ended = matches!(heard, Heard::Event(Event::TurnEnded(_)));
+                self.aided(heard);
+                self.rest();
+                if ended {
+                    self.transcribe().await;
+                }
+                Flow::Go
             }
             Input::Follow(report) => self.followed(report).await,
             Input::Tick => {
@@ -401,6 +433,9 @@ impl Core {
     pub(crate) async fn close(mut self) -> Session {
         self.transcribe().await;
         self.talk.close().await;
+        if let Some(aide) = self.aide {
+            aide.talk.close().await;
+        }
         self.session
     }
 
@@ -422,6 +457,16 @@ impl Core {
                 Flow::Go
             }
             Intent::Hop(way) => self.act(Action::Hopped(way)).await,
+            Intent::Wonder(question) => {
+                match &self.aide {
+                    Some(_) => self.errand(format!("The owner asks how to use quack: {question}")),
+                    None => self.screen.notice(
+                        "No aide runs in this session to answer that; /help alone shows every \
+                         key and command.",
+                    ),
+                }
+                Flow::Go
+            }
             Intent::Point => {
                 self.ask(Order::Point, "name at its point to dig into");
                 Flow::Go
@@ -469,6 +514,9 @@ impl Core {
             Intent::Interrupt => {
                 if let Agent::Turn { .. } = self.agent {
                     self.talk.interrupt();
+                }
+                if let Some(aide) = self.aide.as_ref().filter(|aide| aide.errands > 0) {
+                    aide.talk.interrupt();
                 }
                 Flow::Go
             }
@@ -520,6 +568,7 @@ impl Core {
         for effect in effects {
             match effect {
                 Effect::Tell(text) => self.tell(text, remark.take()),
+                Effect::Ask(text) => self.errand(text),
                 Effect::Notice(text) => self.screen.notice(&text),
                 Effect::Keep(document) => self.keep(&document).await,
                 Effect::Draft(command) => self.screen.draft(&command),
@@ -561,6 +610,72 @@ impl Core {
                     "The agent is still on its turn. This goes to it as soon as the turn ends.",
                 );
             }
+        }
+    }
+
+    /// Sends the aide on an errand, which it runs beside the agent's turn; without an aide the
+    /// agent takes it as a turn of its own. Nothing else reaches the aide: what the owner says
+    /// goes to the agent alone.
+    fn errand(&mut self, text: String) {
+        match &mut self.aide {
+            Some(aide) => {
+                aide.talk.turn(text);
+                aide.errands += 1;
+                self.screen.busy();
+            }
+            None => self.tell(text, None),
+        }
+    }
+
+    /// The one place that turns what the aide did into screen updates: its text is shown once
+    /// whole, so that it never runs into the agent's reply.
+    fn aided(&mut self, heard: Heard) {
+        let Some(aide) = &mut self.aide else { return };
+        let said = |aide: &mut Aide, screen: &mut Screen| {
+            let said = std::mem::take(&mut aide.said);
+            if !said.trim().is_empty() {
+                screen.aside(said.trim());
+            }
+        };
+        match heard {
+            Heard::Event(Event::Text(chunk)) => aide.said.push_str(&chunk),
+            Heard::Event(Event::TextEnded) => said(aide, &mut self.screen),
+            Heard::Event(Event::ToolCalled { name, input, .. })
+                if name.parse::<Builtin>().is_ok() =>
+            {
+                let line = gist(&name, &input, self.session.header().workspace());
+                self.screen.tool(&line);
+            }
+            Heard::Event(Event::TurnEnded(end)) => {
+                said(aide, &mut self.screen);
+                aide.errands = aide.errands.saturating_sub(1);
+                match end.outcome {
+                    Outcome::Completed => {}
+                    Outcome::Interrupted => {
+                        self.screen.notice("The aide's errand was interrupted.")
+                    }
+                    Outcome::Failed(reason) => self
+                        .screen
+                        .error(&format!("The aide's errand failed: {}", Closing(reason))),
+                }
+            }
+            Heard::Event(_) | Heard::Restarted => {}
+            Heard::Lost(error) => {
+                self.aide = None;
+                self.screen.error(&format!(
+                    "The aide is gone, so the agent runs its errands from here: {}",
+                    Closing(error)
+                ));
+            }
+        }
+    }
+
+    /// Shows the screen at work while the agent or the aide is, and at rest once neither is.
+    fn rest(&mut self) {
+        let errands = self.aide.as_ref().is_some_and(|aide| aide.errands > 0);
+        match (&self.agent, errands) {
+            (Agent::Idle, false) => self.screen.idle(),
+            (Agent::Turn { .. }, _) | (_, true) => self.screen.busy(),
         }
     }
 
