@@ -177,7 +177,8 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
         commands,
         [
             "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
-            "dismiss", "restore", "kind", "skim", "standard", "thorough", "end"
+            "dismiss", "restore", "kind", "skim", "standard", "thorough", "dig", "back",
+            "bookmark", "next", "synopsis", "end"
         ]
     );
     assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
@@ -265,10 +266,7 @@ async fn a_whole_short_session() -> Outcome {
         view.status,
         "part 1/1 · file 1/2 · piece 1 · batch empty · the temperatures · lib.rs"
     );
-    assert_eq!(
-        ids(&view),
-        ["code", "plan", "synopsis", "feedback", "batch"]
-    );
+    assert_eq!(ids(&view), ["code", "plan", "feedback", "batch"]);
     assert_eq!(
         view.panes[0].body,
         Body::Code(Excerpt {
@@ -278,6 +276,8 @@ async fn a_whole_short_session() -> Outcome {
                 last: 8
             },
             delta: Delta::Unchanged,
+            trail: Vec::new(),
+            bookmarks: Vec::new(),
             places: vec![Place {
                 first: 1,
                 last: 8,
@@ -381,10 +381,7 @@ async fn a_whole_short_session() -> Outcome {
         view.status,
         "finished · batch ✓1 · every file walked or delegated"
     );
-    assert_eq!(
-        ids(&view),
-        ["plan", "synopsis", "feedback", "batch", "summary"]
-    );
+    assert_eq!(ids(&view), ["plan", "feedback", "batch", "summary"]);
     let tones: Vec<Tone> = items(&view, "plan").into_iter().map(|i| i.tone).collect();
     // The part, its first file, the lines skipped in it and the second file.
     assert_eq!(
@@ -686,10 +683,7 @@ async fn a_reference_shows_a_walked_file_without_walking_it() -> Outcome {
         view.status,
         "part 1/1 · file 2/2 · reference · batch empty · the temperatures · table.rs"
     );
-    assert_eq!(
-        ids(&view),
-        ["code", "plan", "synopsis", "feedback", "batch"]
-    );
+    assert_eq!(ids(&view), ["code", "plan", "feedback", "batch", "trail"]);
     assert_eq!(view.panes[0].title, "Reference: the conversion to f64");
     assert_eq!(
         view.panes[0].body,
@@ -700,6 +694,8 @@ async fn a_reference_shows_a_walked_file_without_walking_it() -> Outcome {
                 last: 14
             },
             delta: Delta::Unchanged,
+            trail: vec!["the first rows".into(), "the conversion to f64".into()],
+            bookmarks: Vec::new(),
             places: vec![Place {
                 first: 1,
                 last: 8,
@@ -742,6 +738,8 @@ async fn a_reference_shows_a_walked_file_without_walking_it() -> Outcome {
                 last: 20
             },
             delta: Delta::Unchanged,
+            trail: Vec::new(),
+            bookmarks: Vec::new(),
             places: vec![
                 Place {
                     first: 1,
@@ -814,7 +812,7 @@ async fn a_piece_over_the_limit_is_refused() -> Outcome {
                 .into()
         )
     );
-    assert_eq!(skill.render().await?.panes.len(), 4);
+    assert_eq!(skill.render().await?.panes.len(), 3);
     Ok(())
 }
 
@@ -1395,7 +1393,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
         .await??;
     let view = skill.render().await?;
     assert_eq!(
-        view.panes[3].body,
+        view.panes[2].body,
         Body::Prose(
             "The agent's read of the piece on screen shows here: what it makes of the piece, and \
              its observations, which you may batch, dismiss or open."
@@ -1416,11 +1414,8 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
         )
     );
     let view = skill.render().await?;
-    assert_eq!(
-        ids(&view),
-        ["code", "plan", "synopsis", "feedback", "batch"]
-    );
-    assert_eq!(view.panes[3].title, "Feedback");
+    assert_eq!(ids(&view), ["code", "plan", "feedback", "batch"]);
+    assert_eq!(view.panes[2].title, "Feedback");
     let rows: Vec<(String, String, u8, Tone, Vec<String>)> = items(&view, "feedback")
         .into_iter()
         .map(|item| (item.id, item.label, item.depth, item.tone, item.verbs))
@@ -1544,7 +1539,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
 
     // The pane holds only the read of the piece on screen, and an earlier read survives reopening.
     let view = skill.render().await?;
-    assert!(matches!(&view.panes[3].body, Body::Prose(_)));
+    assert!(matches!(&view.panes[2].body, Body::Prose(_)));
     let mut skill = skill.reopen().await?;
     skill
         .call("show", &piece("lib.rs", 1, 8, "the Celsius newtype"))

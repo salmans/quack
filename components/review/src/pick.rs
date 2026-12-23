@@ -1,16 +1,18 @@
 use crate::bindings::exports::quack::skill::session::{
-    Body, Effect, Item, Outline, Pane, Pick, Tone,
+    Body, Effect, Enter, Item, Outline, Pane, Pick, Tone,
 };
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{self, Kind, State};
 use crate::bindings::quack::walk::walker::{Omission, Part, Progress, Section, Skim};
 use crate::bindings::quack::workspace::files::Span;
+use crate::bookmarks::Marks;
 use crate::command;
 use crate::inner::Inner;
 use crate::refusal::Refusal;
 use crate::review::{Review, Target};
 use crate::stops::Stop;
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
+use crate::trail::Stack;
 use crate::view::{self, Chapter};
 
 /// Something the owner may do to an item.
@@ -41,6 +43,10 @@ pub(crate) trait Listing {
     /// How deep the subject sits under the subjects before it.
     fn depth(subject: &Self::Subject) -> u8;
     fn offers(subject: &Self::Subject) -> Vec<Self::Verb>;
+    /// What RET or a click on the subject does: lists its verbs, unless the pane says otherwise.
+    fn enter(_: &Self::Subject) -> Enter {
+        Enter::Choose
+    }
     fn apply(
         verb: Self::Verb,
         subject: Self::Subject,
@@ -59,6 +65,7 @@ pub(crate) fn pane<L: Listing>(inner: &impl Inner) -> Pane {
             detail: L::detail(subject),
             tone: L::tone(subject),
             depth: L::depth(subject),
+            enter: L::enter(subject),
             verbs: L::offers(subject)
                 .into_iter()
                 .map(|verb| verb.name().to_owned())
@@ -84,6 +91,8 @@ pub(crate) fn act(
         <Parts as Listing>::PANE => choose::<Parts>(review, inner, pick),
         <Findings as Listing>::PANE => choose::<Findings>(review, inner, pick),
         <Opinions as Listing>::PANE => choose::<Opinions>(review, inner, pick),
+        <Marks as Listing>::PANE => choose::<Marks>(review, inner, pick),
+        <Stack as Listing>::PANE => choose::<Stack>(review, inner, pick),
         _ => Err(Refusal::NoPane(pick.pane)),
     }
 }
@@ -1002,6 +1011,7 @@ mod tests {
                 ],
                 tone: Tone::Pending,
                 depth: 1,
+                enter: Enter::Choose,
                 verbs: vec!["delegate".into()],
             }
         );
@@ -1056,6 +1066,7 @@ mod tests {
             detail: verbs(detail),
             tone,
             depth,
+            enter: Enter::Choose,
             verbs: verbs(offered),
         };
         let grounds = ["∵ one authority per rule", "→ a newtype", "a.rs:1-2"];

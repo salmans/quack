@@ -98,7 +98,7 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::{Column, Said, Share, Visibility, Width, Zoom};
-use crate::board::{self, Board, Items, PaneId};
+use crate::board::{self, Board, Code, Items, PaneId};
 use crate::cue;
 use crate::focus::Focus;
 use crate::keymap::{self, Context, Hint, Pending};
@@ -749,6 +749,24 @@ pub(crate) fn text(width: u16) -> usize {
 }
 
 /// A pane's area without its frame: below the title bar, or inside the box.
+/// The fewest rows of a code pane's body that give one to the trail.
+const TRAILED: u16 = 4;
+
+/// A code pane's body split for the trail of what was dug through: its top row, when there is a
+/// trail and room under it, and the rows left for the code.
+pub(crate) fn dug(body: Rect, code: &Code) -> (Option<Rect>, Rect) {
+    if code.excerpt.trail.is_empty() || body.height < TRAILED {
+        return (None, body);
+    }
+    let trail = Rect { height: 1, ..body };
+    let rest = Rect {
+        y: body.y + 1,
+        height: body.height - 1,
+        ..body
+    };
+    (Some(trail), rest)
+}
+
 pub(crate) fn body(area: Rect, chrome: Chrome) -> Rect {
     match chrome {
         Chrome::Rules => Rect {

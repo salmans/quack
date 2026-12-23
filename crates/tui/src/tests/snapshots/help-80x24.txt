@@ -1,0 +1,24 @@
+ walk · piece 3 of 9 · Plan::advance                                      ready
+ [h] Help
+ Keys are written as Emacs writes them: C-n is Control and n, M-v is Alt and v
+ (or Esc, then v), and C-x o is Control and x, then o.
+
+ Everywhere
+ Tab C-x o  goes to the next pane, the conversation or the input line
+ S-Tab      goes to the one before
+ C-x        begins a chord; the hint line then shows the keys that end it
+ M-.        points at a name on the cursor's line of the code, to dig into;
+ with the code in your editor, digs into the symbol at its point
+ C-x C-e    has Emacs follow the code
+ C-x key    goes to the pane whose title bar shows that letter, and shows it if
+ hidden
+ C-x ?      shows this help, or puts it away                                   ↓
+ [c] conversation ──────────────────────────────────────────────────────────────
+
+
+
+
+
+ zoomed  [e] piece  [b] batch
+› Ask about the code, or type / for a command.
+ Help  C-n down  C-p up  C-v page  M-v back                  Tab pane  C-x more

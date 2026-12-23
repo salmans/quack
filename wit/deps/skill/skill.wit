@@ -38,6 +38,14 @@ interface session {
     muted,
   }
 
+  /// What RET, or a click, on an item does.
+  enum enter {
+    /// Lists the item's verbs, for the owner to choose one.
+    choose,
+    /// Applies the item's first verb at once.
+    first,
+  }
+
   record item {
     id: string,
     label: string,
@@ -48,6 +56,7 @@ interface session {
     depth: u8,
     /// What the owner may do to this item.
     verbs: list<string>,
+    enter: enter,
   }
 
   /// Lines a change put in a file, with the lines they took the place of.
@@ -85,6 +94,12 @@ interface session {
     delta: delta,
     /// The places the review stops at in the file, in its order; none when it named none.
     places: list<place>,
+    /// What was dug through to reach these lines, by title from where it began, with these
+    /// lines' own title last; none when they were not dug into. The owner may go back while
+    /// there is one.
+    trail: list<string>,
+    /// The first line of each place of the file the owner bookmarked, in its order.
+    bookmarks: list<u32>,
   }
 
   record outline {
@@ -150,10 +165,31 @@ interface session {
     verb: string,
   }
 
+  /// A name of the code the owner points at, to be shown what it leads to.
+  record pointer {
+    name: string,
+    /// The line it is pointed at on, when it is on one.
+    at: option<span>,
+  }
+
+  /// Which way the owner goes through their bookmarks.
+  enum way {
+    next,
+    previous,
+  }
+
   variant action {
     said(remark),
     picked(pick),
     command(string),
+    /// The owner digs into a name of the code.
+    dug(pointer),
+    /// The owner goes back from the code that was dug into to what it was laid over.
+    back,
+    /// The owner bookmarks these lines, or takes the bookmarks on them off.
+    bookmarked(span),
+    /// The owner goes to the bookmark after or before the one on screen.
+    hopped(way),
   }
 
   /// A document the host keeps with the session, never in the reviewed tree.

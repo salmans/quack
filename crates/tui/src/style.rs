@@ -284,6 +284,8 @@ pub(crate) const MORE: &str = "…";
 pub(crate) const TOOL: &str = "·";
 pub(crate) const ERROR: &str = "✗";
 pub(crate) const SELECTED: &str = "▸";
+/// Between two titles of a trail: the first led to the second.
+pub(crate) const LEADS: &str = "›";
 pub(crate) const ABOVE: &str = "↑";
 pub(crate) const BELOW: &str = "↓";
 pub(crate) const RULE: &str = "─";
@@ -321,6 +323,8 @@ pub(crate) const PIP: &str = "◆";
 pub(crate) const NO_PIP: &str = "◇";
 /// Beside the code: a place the review stops at, the part of the file in the pane, and the rest.
 pub(crate) const PLACE: &str = "◆";
+/// Beside a line the owner bookmarked, and at its place on the file's map.
+pub(crate) const BOOKMARK: &str = "⚑";
 pub(crate) const WINDOW: &str = "▐";
 pub(crate) const TRACK: &str = " ";
 /// The opening mark: a small duck, in ASCII so that every font draws it.

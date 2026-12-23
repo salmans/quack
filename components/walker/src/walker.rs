@@ -30,13 +30,16 @@ pub(crate) struct Plan {
     left_out: Vec<Omission>,
 }
 
-/// What the code pane shows over the walk's own `T`: that alone, or a reference laid over it
-/// until the next show or move of the walk.
-#[derive(Debug)]
-pub(crate) enum Screen<T> {
-    Walk(T),
-    Reference { reference: Reference, over: T },
+/// What the code pane shows: the walk's own `T`, and the references dug into over it, the last
+/// of which is on screen, until the next show or move of the walk.
+#[derive(Debug, Default)]
+pub(crate) struct Screen<T> {
+    own: T,
+    trail: Vec<Reference>,
 }
+
+/// The most references kept over the walk's own.
+const DEEPEST: usize = 9;
 
 /// A plan split at its current section.
 #[derive(Debug)]
@@ -134,6 +137,30 @@ impl Walker {
         }
     }
 
+    /// Takes the reference on screen away.
+    pub(crate) fn back(&mut self) -> Result<(), Refusal> {
+        let gone = self.trail()?.pop();
+        gone.map(drop).ok_or(Refusal::NothingDug)
+    }
+
+    /// Takes every reference away.
+    pub(crate) fn surface(&mut self) -> Result<(), Refusal> {
+        let trail = self.trail()?;
+        if trail.is_empty() {
+            return Err(Refusal::NothingDug);
+        }
+        trail.clear();
+        Ok(())
+    }
+
+    fn trail(&mut self) -> Result<&mut Vec<Reference>, Refusal> {
+        match self {
+            Self::Planning(_) => Err(self.refuse()),
+            Self::Walking(walking) => Ok(&mut walking.screen.trail),
+            Self::Finished { screen, .. } => Ok(&mut screen.trail),
+        }
+    }
+
     pub(crate) fn advance(&mut self) -> Result<(), Refusal> {
         self.walking()?.part.current.close()?;
         self.settle();
@@ -175,9 +202,9 @@ impl Walker {
     }
 
     pub(crate) fn position(&self) -> Position {
-        let screen = match self {
+        let trail = match self {
             Self::Walking(walking) => return walking.position(),
-            Self::Planning(_) => contract::Screen::Walk,
+            Self::Planning(_) => Vec::new(),
             Self::Finished { screen, .. } => screen.report(),
         };
         Position {
@@ -185,7 +212,7 @@ impl Walker {
             at: None,
             piece: None,
             pieces: 0,
-            screen,
+            trail,
         }
     }
 
@@ -234,7 +261,7 @@ impl Walker {
                         ahead: rest.collect(),
                         synopsis,
                         left_out,
-                        screen: Screen::Walk(None),
+                        screen: Screen::default(),
                         pieces: 0,
                     }));
                 }
@@ -247,7 +274,7 @@ impl Walker {
                 parts: behind,
                 left_out,
             },
-            screen: Screen::Walk(()),
+            screen: Screen::default(),
         }
     }
 
@@ -286,29 +313,34 @@ impl Plan {
     }
 }
 
-impl<T: Default> Screen<T> {
-    /// Lays a reference over the walk's own, in place of any earlier reference.
-    fn cover(&mut self, reference: Reference) {
-        let over = match mem::replace(self, Self::Walk(T::default())) {
-            Self::Walk(own) | Self::Reference { over: own, .. } => own,
-        };
-        *self = Self::Reference { reference, over };
-    }
-}
-
 impl<T> Screen<T> {
+    /// The walk's own alone on screen.
+    fn of(own: T) -> Self {
+        Self {
+            own,
+            trail: Vec::new(),
+        }
+    }
+
+    /// Lays a reference over what is on screen: in place of the one there when it is the same
+    /// lines, and at the cost of the oldest when there are as many as are kept.
+    fn cover(&mut self, reference: Reference) {
+        if self.trail.last().is_some_and(|top| top.same(&reference)) {
+            self.trail.pop();
+        }
+        if self.trail.len() == DEEPEST {
+            self.trail.remove(0);
+        }
+        self.trail.push(reference);
+    }
+
     /// The walk's own, under any reference.
     fn walk(&self) -> &T {
-        match self {
-            Self::Walk(own) | Self::Reference { over: own, .. } => own,
-        }
+        &self.own
     }
 
-    fn report(&self) -> contract::Screen {
-        match self {
-            Self::Walk(_) => contract::Screen::Walk,
-            Self::Reference { reference, .. } => contract::Screen::Reference(reference.report()),
-        }
+    fn report(&self) -> Vec<contract::Reference> {
+        self.trail.iter().map(Reference::report).collect()
     }
 }
 
@@ -368,7 +400,7 @@ impl Walking {
     fn show(&mut self, piece: Piece) -> Result<(), Refusal> {
         let site = self.part.current.site(&piece.span)?.sized()?;
         self.part.current.show(site);
-        self.screen = Screen::Walk(Some(Shown {
+        self.screen = Screen::of(Some(Shown {
             site,
             title: piece.title,
         }));
@@ -439,7 +471,7 @@ impl Walking {
                 title: shown.title.clone(),
             }),
             pieces: self.pieces,
-            screen: self.screen.report(),
+            trail: self.screen.report(),
         }
     }
 }
@@ -894,7 +926,7 @@ mod tests {
                 }),
                 piece: None,
                 pieces: 0,
-                screen: contract::Screen::Walk,
+                trail: Vec::new(),
             }
         );
         assert_eq!(
@@ -1232,13 +1264,16 @@ mod tests {
         walker.refer(reference)
     }
 
-    fn screen(walker: &Walker) -> contract::Screen {
-        walker.position().screen
+    /// The reference on screen, if one is.
+    fn screen(walker: &Walker) -> Option<contract::Reference> {
+        walker.position().trail.pop()
     }
 
-    fn on_screen(path: &str, first: u32, last: u32) -> contract::Screen {
-        contract::Screen::Reference(reference(path, first, last))
+    fn on_screen(path: &str, first: u32, last: u32) -> Option<contract::Reference> {
+        Some(reference(path, first, last))
     }
+
+    const WALK: Option<contract::Reference> = None;
 
     #[test]
     fn refer_while_planning_is_refused_before_the_file_is_measured() {
@@ -1261,7 +1296,7 @@ mod tests {
         let before = walker.plan();
         refer(&mut walker, &tree(), reference("c.rs", 2, 6)).unwrap();
         let position = walker.position();
-        assert_eq!(position.screen, on_screen("c.rs", 2, 6));
+        assert_eq!(position.trail.last().cloned(), on_screen("c.rs", 2, 6));
         assert_eq!(position.piece, Some(piece("a.rs", 1, 3)));
         assert_eq!(position.pieces, 1);
         assert_eq!(at(&walker), Some((0, 0)));
@@ -1285,13 +1320,56 @@ mod tests {
     }
 
     #[test]
-    fn a_second_reference_replaces_the_first() {
+    fn a_second_reference_lies_over_the_first_and_back_shows_each_again() {
         let mut walker = walking();
         walker.show(piece("a.rs", 1, 3)).unwrap();
         refer(&mut walker, &tree(), reference("b.rs", 1, 3)).unwrap();
         refer(&mut walker, &tree(), reference("c.rs", 4, 5)).unwrap();
-        assert_eq!(screen(&walker), on_screen("c.rs", 4, 5));
+        assert_eq!(
+            walker.position().trail,
+            [reference("b.rs", 1, 3), reference("c.rs", 4, 5)]
+        );
         assert_eq!(walker.position().piece, Some(piece("a.rs", 1, 3)));
+        walker.back().unwrap();
+        assert_eq!(screen(&walker), on_screen("b.rs", 1, 3));
+        walker.back().unwrap();
+        assert_eq!(screen(&walker), WALK);
+        assert_eq!(walker.back(), Err(Refusal::NothingDug));
+        assert_eq!(walker.position().piece, Some(piece("a.rs", 1, 3)));
+    }
+
+    #[test]
+    fn surfacing_takes_every_reference_away_and_is_refused_with_none() {
+        let mut walker = finished();
+        refer(&mut walker, &tree(), reference("b.rs", 1, 3)).unwrap();
+        refer(&mut walker, &tree(), reference("c.rs", 4, 5)).unwrap();
+        walker.surface().unwrap();
+        assert_eq!(screen(&walker), WALK);
+        assert_eq!(walker.surface(), Err(Refusal::NothingDug));
+        assert_eq!(planned().back(), Err(Refusal::WrongStage(Stage::Planning)));
+    }
+
+    #[test]
+    fn the_same_lines_again_take_the_place_of_the_reference_on_screen() {
+        let mut walker = walking();
+        refer(&mut walker, &tree(), reference("b.rs", 1, 3)).unwrap();
+        let retitled = contract::Reference {
+            title: "the callee".into(),
+            ..reference("b.rs", 1, 3)
+        };
+        refer(&mut walker, &tree(), retitled.clone()).unwrap();
+        assert_eq!(walker.position().trail, [retitled]);
+    }
+
+    #[test]
+    fn past_the_most_references_kept_the_oldest_is_dropped() {
+        let mut walker = walking();
+        for first in 1..=DEEPEST as u32 + 1 {
+            refer(&mut walker, &tree(), reference("b.rs", first, first)).unwrap();
+        }
+        let trail = walker.position().trail;
+        assert_eq!(trail.len(), DEEPEST);
+        assert_eq!(trail[0], reference("b.rs", 2, 2));
     }
 
     #[test]
@@ -1299,7 +1377,7 @@ mod tests {
         let mut walker = walking();
         refer(&mut walker, &tree(), reference("b.rs", 1, 3)).unwrap();
         walker.show(piece("a.rs", 4, 9)).unwrap();
-        assert_eq!(screen(&walker), contract::Screen::Walk);
+        assert_eq!(screen(&walker), WALK);
         assert_eq!(walker.position().piece, Some(piece("a.rs", 4, 9)));
     }
 
@@ -1325,7 +1403,7 @@ mod tests {
         walker.show(piece("a.rs", 1, 3)).unwrap();
         refer(&mut walker, &tree(), reference("c.rs", 1, 3)).unwrap();
         walker.advance().unwrap();
-        assert_eq!(screen(&walker), contract::Screen::Walk);
+        assert_eq!(screen(&walker), WALK);
     }
 
     #[test]
@@ -1335,7 +1413,7 @@ mod tests {
         walker.delegate(2).unwrap();
         assert_eq!(screen(&walker), on_screen("c.rs", 1, 3));
         walker.delegate(0).unwrap();
-        assert_eq!(screen(&walker), contract::Screen::Walk);
+        assert_eq!(screen(&walker), WALK);
     }
 
     #[test]
@@ -1346,17 +1424,17 @@ mod tests {
         refer(&mut walker, &tree(), reference("c.rs", 1, 3)).unwrap();
         walker.delegate(0).unwrap();
         assert_eq!(walker.position().stage, Stage::Finished);
-        assert_eq!(screen(&walker), contract::Screen::Walk);
+        assert_eq!(screen(&walker), WALK);
     }
 
     #[test]
-    fn a_finished_walk_holds_a_reference_and_the_next_replaces_it() {
+    fn a_finished_walk_holds_references_with_no_piece_under_them() {
         let mut walker = finished();
         refer(&mut walker, &tree(), reference("a.rs", 1, 3)).unwrap();
         refer(&mut walker, &tree(), reference("b.rs", 7, 9)).unwrap();
         let position = walker.position();
         assert_eq!(position.stage, Stage::Finished);
-        assert_eq!(position.screen, on_screen("b.rs", 7, 9));
+        assert_eq!(position.trail.last().cloned(), on_screen("b.rs", 7, 9));
         assert_eq!(position.piece, None);
     }
 

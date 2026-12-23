@@ -1,0 +1,24 @@
+ walk · piece 3 of 9 · Plan::advance                                      ready
+ [e] piece · src/walk.rs:43-58         43-55 of 90 │ [b] batch ────────────── 4
+ the fold › the caller › ▸ Plan::next     M-, back │▸? F1 advance skips empty
+▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │   sections
+  44▌         if cursor.piece + 1 < pieces {       │    advance moves to the
+  45▌             return Some(Cursor {             │    next section even when
+  46▌                 piece: cursor.piece + 1,     │    it has no pieces.
+  47▌                 ..cursor                     │     adopt   reject
+  48▌             });                              │ ✓ F2 Coverage::record…
+  49▌         }                                   ▐│ • F3 name the cast in…
+  50▌         if cursor.section + 1 < self.sectio ▐│ – F4 rename Kind to Weight
+  51▌             return Some(Cursor {             │
+  52▌                 section: cursor.section + 1  │
+  53▌                 piece: 0,                    │
+  54▌             });                              │
+  55▌         }                                    │
+ [c] conversation ──────────────────────────────────────────────────────────────
+
+
+
+
+
+› Ask about the code, or type / for a command.
+ piece  RET dig  C-f next name  C-b previous  C-g drop      M-, back · C-x more

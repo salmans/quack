@@ -8,8 +8,8 @@
 use std::io::{self, Write};
 
 use host::{
-    Body, Command, Count, Delta, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane, Remark,
-    Share, Span, Tone, View,
+    Body, Command, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane,
+    Remark, Share, Span, Tone, View,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -120,6 +120,8 @@ fn changed(width: u16, height: u16) -> Screen {
         span,
         delta,
         places: Vec::new(),
+        trail: Vec::new(),
+        bookmarks: Vec::new(),
     });
     screen.show(view);
     screen
@@ -441,6 +443,8 @@ fn view() -> View {
                     span: span("fn window"),
                     delta: Delta::Unchanged,
                     places: Vec::new(),
+                    trail: Vec::new(),
+                    bookmarks: Vec::new(),
                 }),
             },
             pane("plan", counted(plan())),
@@ -473,6 +477,7 @@ fn item(id: &str, label: &str, tone: Tone, depth: u8, detail: &[&str], verbs: &[
         detail: detail.iter().map(|d| d.to_string()).collect(),
         tone,
         depth,
+        enter: Enter::Choose,
         verbs: verbs.iter().map(|v| v.to_string()).collect(),
     }
 }

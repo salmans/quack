@@ -45,6 +45,10 @@ pub(crate) enum Refusal {
     },
     Usage(&'static Spec),
     EmptyRemark,
+    /// The owner asked for a bookmark and has none.
+    NoBookmarks,
+    /// The owner bookmarked what is on screen, and no code is.
+    NothingOnScreen,
     NoPane(String),
     NoItem {
         pane: &'static str,
@@ -185,6 +189,12 @@ impl Refusal {
             ),
             Self::Usage(spec) => format!("Usage: {}. {}", spec.synopsis(), spec.about),
             Self::EmptyRemark => "There is nothing to send: the remark is empty.".into(),
+            Self::NothingOnScreen => {
+                "No code is on screen to bookmark: name the lines, as /bookmark src/a.rs:12.".into()
+            }
+            Self::NoBookmarks => {
+                "You have no bookmarks yet: C-x ' on a line of code sets one.".into()
+            }
             Self::KindFixed(kind) => format!(
                 "This is {} and stays one: the kind is settled once the walk starts.",
                 kind.a()
@@ -404,6 +414,12 @@ fn walk(refusal: walker::Refusal, reader: Reader) -> String {
              that is pending or current.",
             Ordinal::of(index)
         ),
+        (R::NothingDug, Reader::Owner) => {
+            "There is nothing to go back from: the code pane shows the walk's own piece.".into()
+        }
+        (R::NothingDug, Reader::Agent) => {
+            "No reference is on screen, so there is nothing to go back from.".into()
+        }
         (R::NothingShown, _) => {
             "Nothing in this section has been shown or skipped yet. Show its first piece, or \
              skip its lines as plumbing, before calling next_section."
@@ -701,6 +717,7 @@ mod tests {
             walker::Refusal::TooLong(80),
             walker::Refusal::NoSuchSection(2),
             walker::Refusal::NothingShown,
+            walker::Refusal::NothingDug,
         ]
         .into_iter()
         .chain(

@@ -20,7 +20,7 @@ use host::{Delta, Span};
 use tokio::process::Command;
 use tui::Old;
 
-use super::{Fault, Marks, Paint, Piece, Selected};
+use super::{Fault, Marks, Paint, Piece, Pointed, Selected};
 use crate::highlight::Highlight;
 
 const PROGRAM: &str = "emacsclient";
@@ -310,6 +310,25 @@ FILE in hexadecimal; nil when the window shows no file."
                       (line-number-at-pos to t)
                       (quack--hex file))))))))
 
+  (defun quack-point ()
+    "\"LINE FILE NAME\" for the symbol at point in the owner's window, with FILE and NAME in
+hexadecimal; nil when the window shows no file or point is on no symbol."
+    (let* ((window (quack--window))
+           (buffer (window-buffer window))
+           (file (buffer-file-name buffer)))
+      (when file
+        (with-current-buffer buffer
+          (save-excursion
+            (save-restriction
+              (widen)
+              (goto-char (window-point window))
+              (let ((name (thing-at-point 'symbol t)))
+                (when name
+                  (format "%d %s %s"
+                          (line-number-at-pos (point) t)
+                          (quack--hex file)
+                          (quack--hex name))))))))))
+
   'quack-ready)"##;
 
 /// Which Emacs server to ask: the one `emacsclient` finds by itself, or one by name or socket.
@@ -375,6 +394,16 @@ impl Emacs {
             Fault::refused(format!(
                 "Emacs answered the question for its selection with {printed}, which quack does \
                  not understand"
+            ))
+        })
+    }
+
+    pub(super) async fn point(&self) -> Result<Pointed, Fault> {
+        let printed = self.eval("(quack-point)").await?;
+        pointed(&printed).ok_or_else(|| {
+            Fault::refused(format!(
+                "Emacs answered the question for the name at point with {printed}, which quack \
+                 does not understand"
             ))
         })
     }
@@ -502,6 +531,19 @@ fn selected(printed: &str) -> Option<Selected> {
     Some(Selected::Lines { file, first, last })
 }
 
+/// What `quack-point` printed: `nil`, or `"LINE HEX HEX"`.
+fn pointed(printed: &str) -> Option<Pointed> {
+    if printed == "nil" {
+        return Some(Pointed::Nothing);
+    }
+    let inner = printed.strip_prefix('"')?.strip_suffix('"')?;
+    let mut words = inner.splitn(3, ' ');
+    let line = words.next()?.parse().ok()?;
+    let file = PathBuf::from(String::from_utf8(unhex(words.next()?)?).ok()?);
+    let name = String::from_utf8(unhex(words.next()?)?).ok()?;
+    Some(Pointed::Name { name, file, line })
+}
+
 fn unhex(hex: &str) -> Option<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
         return None;
@@ -535,6 +577,16 @@ mod tests {
             })
         );
         assert_eq!(selected("\"3 x 2f\""), None);
+        assert_eq!(pointed("nil"), Some(Pointed::Nothing));
+        assert_eq!(
+            pointed("\"12 2f61 6170706c79\""),
+            Some(Pointed::Name {
+                name: "apply".into(),
+                file: PathBuf::from("/a"),
+                line: 12
+            })
+        );
+        assert_eq!(pointed("\"12 2f61\""), None);
         assert_eq!(selected("\"3 7 2\""), None);
     }
 }

@@ -380,6 +380,17 @@ owner selected lines, the message says which; answer about those lines.
   walked), put it in front of the owner with `refer` before you speak about it, as you do with `show` for a
   piece. A reference does not count as walked and does not move the walk; never tell the owner to go and open
   a file themselves. When the answer is done and the walk goes on, the next `show` takes the screen back.
+- References lie over each other: each `refer` is laid over what the owner sees, and the owner goes back
+  through them one at a time, themselves. So dig as deep as the question goes, one `refer` for each thing
+  worth seeing, and do not `show` the walk's piece again only to bring it back.
+- The owner digs too. A message that says the owner digs into a name asks for that name's definition: find
+  it with Grep and Read, `refer` to it titled with the name, and say in a line or two what it is and what it
+  means for the code under review. It does not move the walk and is no request for a finding. When the name
+  is defined outside what you can read, or the code does not say which of several definitions is meant, say
+  that in a line instead of guessing.
+- The owner also moves the code pane themselves, going back from what was dug into or to a bookmark of
+  theirs; a line of the owner's next message says what they see then. Speak of what is on screen as it is
+  then, and never set, move or mention bookmarks yourself: they are the owner's.
 - A claim about the code is checked in the code before you make it. A term from an outside authority (a book,
   a paper, a standard) is checked before it is asserted, or marked as from memory.
 - If settling a question needs a build or a run, say that it does and that you cannot run it here.

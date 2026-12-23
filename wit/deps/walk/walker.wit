@@ -84,7 +84,8 @@ interface walker {
     title: string,
   }
 
-  /// Lines of any file of the workspace put in front of the owner without being walked.
+  /// Lines of any file of the workspace put in front of the owner without being walked: a place
+  /// dug into from what was on screen.
   record reference {
     span: span,
     title: string,
@@ -95,14 +96,6 @@ interface walker {
     workspace,
     /// The change under review deleted it; carries how many lines it had.
     deleted(u32),
-  }
-
-  /// What the code pane shows.
-  variant screen {
-    /// The walk's piece, when there is one.
-    walk,
-    /// A reference, laid over the walk's piece until the next show or move of the walk.
-    reference(reference),
   }
 
   variant stage {
@@ -129,7 +122,9 @@ interface walker {
     piece: option<piece>,
     /// Pieces shown so far in the current section.
     pieces: u32,
-    screen: screen,
+    /// The references laid over the walk's piece, each dug into from the one before it, until
+    /// the next show or move of the walk. The last is on screen; with none the walk's piece is.
+    trail: list<reference>,
   }
 
   /// A path of the plan and why it could not be measured.
@@ -173,6 +168,8 @@ interface walker {
     no-such-part(u32),
     /// The current section has had no piece shown and nothing skipped; delegate it instead.
     nothing-shown,
+    /// Nothing lies over the walk's piece to go back from.
+    nothing-dug,
   }
 
   /// Sets the plan, replacing an earlier proposal. Only while planning.
@@ -181,9 +178,14 @@ interface walker {
   begin: func() -> result<_, refusal>;
 
   show: func(piece: piece) -> result<_, refusal>;
-  /// Puts a reference in front of the owner, replacing an earlier one; it changes nothing in the
-  /// walk. While walking or finished.
+  /// Puts a reference in front of the owner, over what was on screen; it changes nothing in the
+  /// walk. One of the lines already on screen takes that reference's place, and past the most
+  /// kept the oldest is dropped. While walking or finished.
   refer: async func(reference: reference, whereabouts: whereabouts) -> result<_, refusal>;
+  /// Takes the reference on screen away, so that what it was laid over shows again.
+  back: func() -> result<_, refusal>;
+  /// Takes every reference away, so that the walk's piece shows again.
+  surface: func() -> result<_, refusal>;
   /// Covers lines of the current section without showing them, with what they hold.
   skip: func(span: span, hint: option<string>) -> result<_, refusal>;
   /// Closes the current section as walked and makes the next pending one current.

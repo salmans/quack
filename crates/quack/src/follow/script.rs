@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use host::Delta;
 
-use super::{Fault, Kind, Order, Report, Selected};
+use super::{Fault, Kind, Order, Pointed, Report, Selected};
 
 /// A follower for tests: it records each order, as a line, and answers as it is told to.
 #[derive(Clone)]
@@ -15,6 +15,7 @@ struct State {
     sent: Vec<String>,
     fault: Option<Fault>,
     selected: Selected,
+    pointed: Pointed,
 }
 
 impl Script {
@@ -25,6 +26,7 @@ impl Script {
                 sent: Vec::new(),
                 fault: None,
                 selected: Selected::Nothing,
+                pointed: Pointed::Nothing,
             })),
         }
     }
@@ -55,6 +57,11 @@ impl Script {
         self.with(|state| state.selected = selected);
     }
 
+    /// Answers a question for the name at point with `pointed` from now on.
+    pub(crate) fn point(&self, pointed: Pointed) {
+        self.with(|state| state.pointed = pointed);
+    }
+
     pub(super) fn probe(&self) -> Result<(), Fault> {
         self.with(|state| state.fault.clone().map_or(Ok(()), Err))
     }
@@ -66,7 +73,8 @@ impl Script {
                 return Err(fault.clone());
             }
             Ok(match order {
-                Order::Select => Report::Selected(state.selected.clone()),
+                Order::Select(want) => Report::Selected(*want, state.selected.clone()),
+                Order::Point => Report::Pointed(state.pointed.clone()),
                 Order::Show(..) | Order::Mark(..) | Order::Clear | Order::Visit(_) => Report::Done,
             })
         })
@@ -92,6 +100,7 @@ fn line(order: &Order) -> String {
         Order::Mark(piece, marks) => format!("mark {} {:?}", piece.span.path, marks.old),
         Order::Clear => "clear".into(),
         Order::Visit(piece) => format!("visit {}:{}", piece.span.path, piece.span.first),
-        Order::Select => "select".into(),
+        Order::Select(_) => "select".into(),
+        Order::Point => "point".into(),
     }
 }

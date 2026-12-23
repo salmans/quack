@@ -1,6 +1,6 @@
 use host::{
-    Body, Command, Count, Delta, Excerpt, Gauge, Item, Manifest, Outline, Pane, Place, Share, Span,
-    Tone, View,
+    Body, Command, Count, Delta, Enter, Excerpt, Gauge, Item, Manifest, Outline, Pane, Place,
+    Share, Span, Tone, View,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -55,6 +55,8 @@ impl Views {
                 span,
                 delta,
                 places: Vec::new(),
+                trail: Vec::new(),
+                bookmarks: Vec::new(),
             }),
         )
     }
@@ -91,6 +93,26 @@ impl Views {
                     place(43, 58, Tone::Pending),
                     place(80, 84, Tone::Plain),
                 ];
+            }
+        }
+        self
+    }
+
+    /// The code shown was dug into through these titles, the last its own.
+    pub(crate) fn dug(mut self, trail: &[&str]) -> Self {
+        for pane in &mut self.view.panes {
+            if let Body::Code(excerpt) = &mut pane.body {
+                excerpt.trail = trail.iter().map(|title| title.to_string()).collect();
+            }
+        }
+        self
+    }
+
+    /// The owner bookmarked these lines of the code shown.
+    pub(crate) fn bookmarked(mut self, lines: &[u32]) -> Self {
+        for pane in &mut self.view.panes {
+            if let Body::Code(excerpt) = &mut pane.body {
+                excerpt.bookmarks = lines.to_vec();
             }
         }
         self
@@ -133,6 +155,7 @@ pub(crate) fn finding(id: &str, label: &str, tone: Tone, detail: &[&str]) -> Ite
         detail: detail.iter().map(|d| d.to_string()).collect(),
         tone,
         depth: 0,
+        enter: Enter::Choose,
         verbs: vec!["adopt".to_string(), "reject".to_string()],
     }
 }
@@ -220,6 +243,7 @@ pub(crate) fn plan(current: usize) -> Vec<Item> {
         detail,
         tone,
         depth,
+        enter: Enter::Choose,
         verbs: match tone {
             Tone::Plain | Tone::Pending => vec!["delegate".to_string()],
             Tone::Settled | Tone::Muted => Vec::new(),

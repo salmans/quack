@@ -5,13 +5,15 @@ use crate::bindings::quack::batch::findings::{Check, Finding, Status};
 use crate::bindings::quack::change::pulls::Pull;
 use crate::bindings::quack::feedback::reads::{Account, Author, Kind, Observation, State};
 use crate::bindings::quack::walk::walker::{
-    Omission, Part, Plan, Position, Progress, Reference, Screen, Section, Stage,
+    Omission, Part, Piece, Plan, Position, Progress, Reference, Section, Stage,
 };
 use crate::bindings::quack::workspace::files::Span;
+use crate::bookmarks::Marks;
 use crate::inner::{Inner, Walk};
 use crate::kind::{Choice, Kind as ReviewKind};
 use crate::pick::{self, Findings, Listing, Opinions, Parts};
 use crate::text::{Closing, Ordinal};
+use crate::trail::Stack;
 
 /// Where the walk stands, read from the walker each time it is needed.
 pub(crate) struct Spot {
@@ -30,6 +32,20 @@ pub(crate) struct Numbered<'a, T> {
 pub(crate) struct Here<'a> {
     pub(crate) part: Numbered<'a, Part>,
     pub(crate) section: Numbered<'a, Section>,
+}
+
+/// The id of the synopsis pane.
+pub(crate) const SYNOPSIS_PANE: &str = "synopsis";
+
+/// What a trail starts from when the walk has no piece on screen.
+pub(crate) const WALK: &str = "the walk";
+
+/// What the code pane shows.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Seen {
+    Piece(Piece),
+    Reference(Reference),
+    Nothing,
 }
 
 impl Here<'_> {
@@ -65,9 +81,30 @@ impl Spot {
 
     /// The reference on screen over the walk, if there is one.
     fn reference(&self) -> Option<&Reference> {
-        match &self.position.screen {
-            Screen::Walk => None,
-            Screen::Reference(reference) => Some(reference),
+        self.position.trail.last()
+    }
+
+    /// What was dug through to reach the reference on screen, by title: the walk's piece, or the
+    /// walk when it has none on screen, then each reference down to the one shown.
+    fn trail(&self) -> Vec<String> {
+        if self.position.trail.is_empty() {
+            return Vec::new();
+        }
+        let walk = match &self.position.piece {
+            Some(piece) => piece.title.clone(),
+            None => WALK.into(),
+        };
+        let dug = self.position.trail.iter();
+        let dug = dug.map(|reference| reference.title.clone());
+        [walk].into_iter().chain(dug).collect()
+    }
+
+    /// What the owner sees in the code pane.
+    pub(crate) fn seen(&self) -> Seen {
+        match (self.reference(), &self.position.piece) {
+            (Some(reference), _) => Seen::Reference(reference.clone()),
+            (None, Some(piece)) => Seen::Piece(piece.clone()),
+            (None, None) => Seen::Nothing,
         }
     }
 
@@ -272,11 +309,13 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
         },
         body: Body::Code(Excerpt {
             places: places(inner, &spot, span),
+            trail: spot.trail(),
+            bookmarks: inner.bookmarks(|bookmarks| bookmarks.of(&span.path)),
             ..inner.comparison(|comparison| comparison.excerpt(span))
         }),
     });
     let synopsis = Pane {
-        id: "synopsis".into(),
+        id: SYNOPSIS_PANE.into(),
         title: "Synopsis".into(),
         body: Body::Prose(plan.synopsis.clone()),
     };
@@ -286,6 +325,8 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
         .chain([pick::pane::<Parts>(inner), synopsis])
         .chain(feedback)
         .chain([pick::pane::<Findings>(inner)])
+        .chain(filled::<Marks>(inner))
+        .chain(filled::<Stack>(inner))
         .chain(closing(&spot, &inner.all()))
         .collect();
     View {
@@ -293,6 +334,13 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
         gauges: gauges(&spot, &inner.all()),
         panes,
     }
+}
+
+/// A pane that is there only while it lists something.
+fn filled<L: Listing>(inner: &impl Inner) -> Option<Pane> {
+    let pane = pick::pane::<L>(inner);
+    let listed = matches!(&pane.body, Body::Items(outline) if !outline.items.is_empty());
+    listed.then_some(pane)
 }
 
 /// The walk and the batch in measures, once there is a walk: the files done of all, and the
@@ -1136,6 +1184,8 @@ mod tests {
                 last,
                 tone: Tone::Pending,
             }],
+            trail: Vec::new(),
+            bookmarks: Vec::new(),
         }
     }
 
@@ -1383,15 +1433,38 @@ mod tests {
         );
         assert_eq!(
             ids(&view),
-            ["code", "plan", "synopsis", "feedback", "batch"]
+            ["code", "plan", "synopsis", "feedback", "batch", "trail"]
         );
         assert_eq!(view.panes[0].title, "Reference: the caller");
         assert_eq!(
             view.panes[0].body,
             Body::Code(Excerpt {
                 places: Vec::new(),
+                trail: vec!["the fold".into(), "the caller".into()],
                 ..unchanged("c.rs", 2, 6)
             })
+        );
+    }
+
+    #[test]
+    fn what_was_dug_through_is_the_trail_of_the_code_on_screen_from_the_walks_piece() {
+        let trail = |fake: &Fake| match &render(fake, Choice::Unsaid).panes[0].body {
+            Body::Code(excerpt) => excerpt.trail.clone(),
+            _ => panic!("the first pane is the code"),
+        };
+        let fake =
+            Fake::walking()
+                .shown(4, 9)
+                .referred("c.rs", 2, 6)
+                .dug("b.rs", 1, 3, "Ledger::apply");
+        assert_eq!(trail(&fake), ["the fold", "the caller", "Ledger::apply"]);
+        fake.back().unwrap();
+        assert_eq!(trail(&fake), ["the fold", "the caller"]);
+        fake.back().unwrap();
+        assert_eq!(trail(&fake), [""; 0]);
+        assert_eq!(
+            trail(&Fake::finished().referred("a.rs", 1, 3)),
+            ["the walk", "the caller"]
         );
     }
 
@@ -1400,12 +1473,13 @@ mod tests {
         let view = render(&Fake::walking().referred("b.rs", 1, 3), Choice::Unsaid);
         assert_eq!(
             ids(&view),
-            ["code", "plan", "synopsis", "feedback", "batch"]
+            ["code", "plan", "synopsis", "feedback", "batch", "trail"]
         );
         assert_eq!(
             view.panes[0].body,
             Body::Code(Excerpt {
                 places: Vec::new(),
+                trail: vec!["the walk".into(), "the caller".into()],
                 ..unchanged("b.rs", 1, 3)
             })
         );
@@ -1426,7 +1500,9 @@ mod tests {
         let view = render(&Fake::finished().referred("a.rs", 1, 3), Choice::Unsaid);
         assert_eq!(
             ids(&view),
-            ["code", "plan", "synopsis", "feedback", "batch", "summary"]
+            [
+                "code", "plan", "synopsis", "feedback", "batch", "trail", "summary"
+            ]
         );
         assert_eq!(view.panes[0].title, "Reference: the caller");
     }

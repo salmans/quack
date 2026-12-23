@@ -8,8 +8,8 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use host::{
-    Body, Command, Count, Delta, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane, Share, Span,
-    Tone, View,
+    Body, Command, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane, Share,
+    Span, Tone, View,
 };
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
@@ -83,6 +83,10 @@ struct Script {
     lines: Vec<String>,
     piece: usize,
     findings: Vec<Item>,
+    /// The names dug into over the piece, the last of which is on screen.
+    dug: Vec<String>,
+    /// The lines the owner bookmarked.
+    bookmarks: Vec<u32>,
     queue: VecDeque<Step>,
 }
 
@@ -93,6 +97,8 @@ impl Script {
             lines: SOURCE.lines().map(str::to_string).collect(),
             piece: 0,
             findings: findings(),
+            dug: Vec::new(),
+            bookmarks: Vec::new(),
             queue: VecDeque::new(),
         }
     }
@@ -135,7 +141,7 @@ impl Script {
                 ]),
             ],
             panes: vec![
-                pane("piece", Body::Code(self.excerpt(name))),
+                pane("piece", Body::Code(self.shown(name))),
                 pane(
                     "plan",
                     Body::Items(Outline {
@@ -155,6 +161,38 @@ impl Script {
         }
     }
 
+    /// The piece, or the definition last dug into over it with the trail that led there.
+    fn shown(&self, piece: &str) -> Excerpt {
+        let Some(name) = self.dug.last() else {
+            return self.excerpt(piece);
+        };
+        let title = piece.trim_start_matches("pub ").trim_start_matches("fn ");
+        let trail = [title.to_string()].into_iter().chain(self.dug.clone());
+        Excerpt {
+            span: self.span(&self.definition(name).unwrap_or_default()),
+            delta: Delta::Unchanged,
+            places: Vec::new(),
+            trail: trail.collect(),
+            bookmarks: self.bookmarks.clone(),
+        }
+    }
+
+    /// The text that opens the definition of `name` in the source, when it defines it.
+    fn definition(&self, name: &str) -> Option<String> {
+        let kinds = ["fn", "struct", "enum", "trait", "const", "type"];
+        let opens = kinds.iter().map(|kind| format!("{kind} {name}"));
+        let ends = |line: &str, at: usize| {
+            let next = line[at..].chars().next();
+            !next.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        };
+        opens.into_iter().find(|open| {
+            self.lines.iter().any(|line| {
+                line.find(open.as_str())
+                    .is_some_and(|at| ends(line, at + open.len()))
+            })
+        })
+    }
+
     /// The function whose signature contains `needle`, as if a change had just rewritten the line
     /// after its signature and dropped one above it.
     fn excerpt(&self, needle: &str) -> Excerpt {
@@ -172,6 +210,8 @@ impl Script {
             span,
             delta,
             places: Vec::new(),
+            trail: Vec::new(),
+            bookmarks: self.bookmarks.clone(),
         }
     }
 
@@ -289,9 +329,35 @@ impl Script {
                 screen.notice(&format!("would copy {} characters", text.chars().count()));
             }
             Intent::Yank => screen.notice("The demo does not read the clipboard."),
+            Intent::Dig(pointer) => match self.definition(&pointer.name) {
+                Some(_) => {
+                    self.dug.push(pointer.name);
+                    screen.show(self.view());
+                }
+                None => screen.notice(&format!(
+                    "{} is not defined in this file, which is all the demo can dig into.",
+                    pointer.name
+                )),
+            },
+            Intent::Point | Intent::Bookmark(None) => {
+                screen.notice("No editor follows the code in this demo.");
+            }
+            Intent::Bookmark(Some(span)) => {
+                match self.bookmarks.iter().position(|line| *line == span.first) {
+                    Some(at) => drop(self.bookmarks.remove(at)),
+                    None => self.bookmarks.push(span.first),
+                }
+                screen.show(self.view());
+            }
+            Intent::Hop(_) => screen.notice("The demo flags bookmarks and goes to none."),
+            Intent::Back => {
+                self.dug.pop();
+                screen.show(self.view());
+            }
             Intent::Command(name) => match name.as_str() {
                 "next" if self.piece + 1 < PIECES.len() => {
                     self.piece += 1;
+                    self.dug.clear();
                     screen.show(self.view());
                     self.explain();
                 }
@@ -321,6 +387,7 @@ fn plan(current: usize) -> Vec<Item> {
         ],
         tone: Tone::Plain,
         depth: 0,
+        enter: Enter::Choose,
         verbs: Vec::new(),
     }];
     for (n, (name, _)) in PIECES.iter().enumerate() {
@@ -335,6 +402,7 @@ fn plan(current: usize) -> Vec<Item> {
             detail: Vec::new(),
             tone,
             depth: 1,
+            enter: Enter::Choose,
             verbs: Vec::new(),
         });
     }
@@ -348,6 +416,7 @@ fn findings() -> Vec<Item> {
         detail: detail.iter().map(|d| d.to_string()).collect(),
         tone,
         depth: 0,
+        enter: Enter::Choose,
         verbs: vec!["adopt".to_string(), "reject".to_string()],
     };
     let question = |id: &str, label: &str| Item {

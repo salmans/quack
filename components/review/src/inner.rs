@@ -4,6 +4,7 @@ use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
 use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
+use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
 use crate::stops::Stops;
 
@@ -18,6 +19,8 @@ pub(crate) trait Walk {
         reference: walker::Reference,
         whereabouts: Whereabouts,
     ) -> Result<(), walker::Refusal>;
+    fn back(&self) -> Result<(), walker::Refusal>;
+    fn surface(&self) -> Result<(), walker::Refusal>;
     fn advance(&self) -> Result<(), walker::Refusal>;
     fn delegate(&self, section: u32) -> Result<(), walker::Refusal>;
     fn delegate_part(&self, part: u32) -> Result<(), walker::Refusal>;
@@ -78,7 +81,15 @@ pub(crate) trait Picked {
     fn stops<T>(&self, with: impl FnOnce(&mut Stops) -> T) -> T;
 }
 
-/// The four inner components, the history, the comparison and the plan's stops.
-pub(crate) trait Inner: Walk + Batch + Reads + History + Pulls + Compared + Picked {}
+/// The owner's bookmarks, which the review keeps itself.
+pub(crate) trait Flagged {
+    fn bookmarks<T>(&self, with: impl FnOnce(&mut Bookmarks) -> T) -> T;
+}
 
-impl<T: Walk + Batch + Reads + History + Pulls + Compared + Picked> Inner for T {}
+/// The four inner components, the history, the comparison, the plan's stops and the bookmarks.
+pub(crate) trait Inner:
+    Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged
+{
+}
+
+impl<T: Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged> Inner for T {}

@@ -10,12 +10,13 @@ use crate::bindings::quack::change::pulls::{self, Note, Pull, Touched};
 use crate::bindings::quack::feedback::reads::{self, Account, Author, Kind, Observation, State};
 use crate::bindings::quack::walk::walker::{
     self, Obstacle, Omission, Outline, Part, Piece, Place, Plan, Position, Progress, Proposal,
-    ProposedPart, Reference, Screen, Section, Stage, Whereabouts,
+    ProposedPart, Reference, Section, Stage, Whereabouts,
 };
 use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::bindings::quack::workspace::history;
+use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
-use crate::inner::{Batch, Compared, History, Picked, Pulls, Reads, Walk};
+use crate::inner::{Batch, Compared, Flagged, History, Picked, Pulls, Reads, Walk};
 use crate::stops::Stops;
 
 /// The longest piece the fake walker accepts.
@@ -45,6 +46,7 @@ pub(crate) struct Fake {
     asked: RefCell<Vec<String>>,
     comparison: RefCell<Comparison>,
     stops: RefCell<Stops>,
+    bookmarks: RefCell<Bookmarks>,
     forge: RefCell<Option<Result<Pull, pulls::Refusal>>>,
     opened: RefCell<Option<Pull>>,
 }
@@ -56,7 +58,7 @@ struct Walking {
     current: Option<usize>,
     piece: Option<Piece>,
     pieces: u32,
-    screen: Screen,
+    trail: Vec<Reference>,
 }
 
 impl Default for Walking {
@@ -67,7 +69,7 @@ impl Default for Walking {
             current: None,
             piece: None,
             pieces: 0,
-            screen: Screen::Walk,
+            trail: Vec::new(),
         }
     }
 }
@@ -200,9 +202,14 @@ impl Fake {
 
     /// With these lines on screen for reference, titled "the caller".
     pub(crate) fn referred(self, path: &str, first: u32, last: u32) -> Self {
+        self.dug(path, first, last, "the caller")
+    }
+
+    /// With these lines dug into over what is on screen, under this title.
+    pub(crate) fn dug(self, path: &str, first: u32, last: u32, title: &str) -> Self {
         let reference = Reference {
             span: span(path, first, last),
-            title: "the caller".into(),
+            title: title.into(),
         };
         ready(self.refer(reference, Whereabouts::Workspace)).unwrap();
         self
@@ -346,7 +353,7 @@ impl Walking {
     fn settle(&mut self) {
         self.piece = None;
         self.pieces = 0;
-        self.screen = Screen::Walk;
+        self.trail.clear();
         let pending = self
             .sections()
             .position(|section| section.progress == Progress::Pending);
@@ -458,7 +465,7 @@ impl Walk for Fake {
         walk.section(index).unwrap().shown += length;
         walk.piece = Some(piece);
         walk.pieces += 1;
-        walk.screen = Screen::Walk;
+        walk.trail.clear();
         Ok(())
     }
 
@@ -488,7 +495,21 @@ impl Walk for Fake {
         if span.last - span.first + 1 > LONGEST {
             return Err(walker::Refusal::TooLong(LONGEST));
         }
-        walk.screen = Screen::Reference(reference);
+        walk.trail.push(reference);
+        Ok(())
+    }
+
+    fn back(&self) -> Result<(), walker::Refusal> {
+        let gone = self.walk.borrow_mut().trail.pop();
+        gone.map(drop).ok_or(walker::Refusal::NothingDug)
+    }
+
+    fn surface(&self) -> Result<(), walker::Refusal> {
+        let mut walk = self.walk.borrow_mut();
+        if walk.trail.is_empty() {
+            return Err(walker::Refusal::NothingDug);
+        }
+        walk.trail.clear();
         Ok(())
     }
 
@@ -573,7 +594,7 @@ impl Walk for Fake {
             }),
             piece: walk.piece.clone(),
             pieces: walk.pieces,
-            screen: walk.screen.clone(),
+            trail: walk.trail.clone(),
         }
     }
 }
@@ -793,6 +814,12 @@ pub(crate) fn pull() -> Pull {
             text: "Ship it?".into(),
         }],
         more: false,
+    }
+}
+
+impl Flagged for Fake {
+    fn bookmarks<T>(&self, with: impl FnOnce(&mut Bookmarks) -> T) -> T {
+        with(&mut self.bookmarks.borrow_mut())
     }
 }
 

@@ -5,8 +5,8 @@ use std::process::ExitStatus;
 
 use agent::{Builtin, Event, Handler, Outcome, ToolName};
 use host::{
-    Action, Body, Delta, Document, Effect, Error, Excerpt, Failure, Manifest, Remark, Session,
-    Span, View,
+    Action, Body, Delta, Document, Effect, Error, Excerpt, Failure, Manifest, Pointer, Remark,
+    Session, Span, View,
 };
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use tokio::sync::{mpsc, oneshot};
@@ -17,8 +17,8 @@ use crate::clipboard;
 use crate::closing::Closing;
 use crate::editor::{Edit, Editor};
 use crate::follow::{
-    Choice, Emacs, Errand, Fault, Follow, Follower, Found, Kind, Marks, Order, Piece, Report,
-    Server, Trouble,
+    Choice, Emacs, Errand, Fault, Follow, Follower, Found, Kind, Marks, Order, Piece, Pointed,
+    Report, Selected, Server, Trouble, Want,
 };
 use crate::gist::gist;
 use crate::notes::Notes;
@@ -151,7 +151,7 @@ struct Following {
     reach: Reach,
     pane: Pane,
     /// The lines the editor was last told to show, until it was told to clear them.
-    sent: Option<Excerpt>,
+    sent: Option<Box<Excerpt>>,
 }
 
 /// Whether the editor answers: it did last time, it was just asked to follow and has not
@@ -298,7 +298,7 @@ impl Core {
                 launched = commands;
                 format!(
                     "Session {id} has started. Tell the agent below what to review; Tab moves \
-                     between panes and C-x C-c quits."
+                     between panes, /help shows every key and command, and C-x C-c quits."
                 )
             }
             Opening::Resumed => {
@@ -375,10 +375,7 @@ impl Core {
                 }
                 flow
             }
-            Input::Follow(report) => {
-                self.followed(report).await;
-                Flow::Go
-            }
+            Input::Follow(report) => self.followed(report).await,
             Input::Tick => {
                 self.screen.tick();
                 Flow::Go
@@ -413,8 +410,20 @@ impl Core {
             Intent::Pick(pick) => self.act(Action::Picked(pick)).await,
             Intent::Command(line) => self.act(Action::Command(line)).await,
             Intent::Edit(span) => self.edit(&span).map_or(Flow::Go, Flow::Edit),
+            Intent::Dig(pointer) => self.act(Action::Dug(pointer)).await,
+            Intent::Back => self.act(Action::Back).await,
             Intent::Selection => {
-                self.select();
+                self.ask(Order::Select(Want::Attach), "selection to attach");
+                Flow::Go
+            }
+            Intent::Bookmark(Some(span)) => self.act(Action::Bookmarked(span)).await,
+            Intent::Bookmark(None) => {
+                self.ask(Order::Select(Want::Bookmark), "selection to bookmark");
+                Flow::Go
+            }
+            Intent::Hop(way) => self.act(Action::Hopped(way)).await,
+            Intent::Point => {
+                self.ask(Order::Point, "name at its point to dig into");
                 Flow::Go
             }
             Intent::Toggle => {
@@ -470,7 +479,12 @@ impl Core {
     async fn act(&mut self, action: Action) -> Flow {
         let remark = match &action {
             Action::Said(remark) => Some(remark.clone()),
-            Action::Picked(_) | Action::Command(_) => None,
+            Action::Picked(_)
+            | Action::Command(_)
+            | Action::Dug(_)
+            | Action::Back
+            | Action::Bookmarked(_)
+            | Action::Hopped(_) => None,
         };
         let flow = match self.session.act(action).await {
             Ok(Ok(effects)) => self.apply(effects, remark).await,
@@ -569,18 +583,19 @@ impl Core {
     }
 
     /// Asks the following Emacs for its selection, which arrives later as a [`Report`].
-    fn select(&mut self) {
+    /// Asks the editor a question only Emacs answers, for what `wanted` names.
+    fn ask(&mut self, question: Order, wanted: &str) {
         match &self.reader {
             Reader::Editor(following) if following.follow.kind() == Kind::Emacs => {
-                following.follow.order(Order::Select);
+                following.follow.order(question);
             }
             Reader::Editor(following) => self.screen.notice(&format!(
-                "Selections need the Emacs follower; {} only shows the code.",
+                "A {wanted} needs the Emacs follower; {} only shows the code.",
                 following.follow.name()
             )),
-            Reader::Pane => self
-                .screen
-                .notice("No editor follows the code, so there is no selection to attach."),
+            Reader::Pane => self.screen.notice(&format!(
+                "No editor follows the code, so there is no {wanted}."
+            )),
         }
     }
 
@@ -635,25 +650,30 @@ impl Core {
     /// Takes what the editor made of an order: an answer brings it back if it was down, a fault
     /// takes it down with one notice per kind, and a selection is attached when it lies in the
     /// workspace.
-    async fn followed(&mut self, report: Report) {
+    async fn followed(&mut self, report: Report) -> Flow {
         let Reader::Editor(following) = &mut self.reader else {
-            return;
+            return Flow::Go;
         };
         let name = following.follow.name().to_owned();
-        let selected = match report {
-            Report::Done => None,
-            Report::Selected(selected) => Some(selected),
+        let (selected, pointed) = match report {
+            Report::Done => (None, None),
+            Report::Selected(want, selected) => (Some((want, selected)), None),
+            Report::Pointed(pointed) => (None, Some(pointed)),
             Report::Failed(errand, fault) => {
-                if errand == Errand::Select {
-                    self.screen.notice(&format!(
-                        "{name} did not say what is selected, so nothing was attached: {fault}"
-                    ));
+                let lost = match errand {
+                    Errand::Follow => None,
+                    Errand::Select => Some("what is selected, so nothing came of it"),
+                    Errand::Point => Some("what name its point is on, so nothing was dug into"),
+                };
+                if let Some(lost) = lost {
+                    self.screen
+                        .notice(&format!("{name} did not say {lost}: {fault}"));
                 }
                 if let Some(notice) = following.fail(&fault, &name) {
                     self.screen.notice(&notice);
                 }
                 self.screen.read(self.reading());
-                return;
+                return Flow::Go;
             }
         };
         let back = match following.reach {
@@ -669,10 +689,37 @@ impl Core {
             self.screen.notice(&back);
             self.screen.read(self.reading());
         }
-        if let Some(selected) = selected {
-            match selected.within(self.session.header().workspace()).await {
-                Ok(inside) => self.screen.attach(inside.span()),
-                Err(outside) => self.screen.notice(&outside.to_string()),
+        if let Some((want, selected)) = selected {
+            match (
+                selected.within(self.session.header().workspace()).await,
+                want,
+            ) {
+                (Ok(inside), Want::Attach) => self.screen.attach(inside.span()),
+                (Ok(inside), Want::Bookmark) => {
+                    return self.act(Action::Bookmarked(inside.span())).await;
+                }
+                (Err(outside), want) => self.screen.notice(&outside.said(want)),
+            }
+        }
+        match pointed {
+            None => Flow::Go,
+            Some(Pointed::Nothing) => {
+                self.screen.notice(&format!(
+                    "The point in {name} is on no name of a file, so there is nothing to dig \
+                     into: put it on one and press M-. again."
+                ));
+                Flow::Go
+            }
+            // A name pointed at outside the workspace is dug into by the name alone.
+            Some(Pointed::Name { name, file, line }) => {
+                let lines = Selected::Lines {
+                    file,
+                    first: line,
+                    last: line,
+                };
+                let at = lines.within(self.session.header().workspace()).await;
+                let at = at.ok().map(|inside| inside.span());
+                self.act(Action::Dug(Pointer { name, at })).await
             }
         }
     }
@@ -701,7 +748,7 @@ impl Core {
         let order = match (&self.reader, &shown) {
             (Reader::Pane, _) => return,
             (Reader::Editor(following), Some((shown, _)))
-                if following.sent.as_ref() == Some(shown) =>
+                if following.sent.as_deref() == Some(shown) =>
             {
                 return;
             }
@@ -714,7 +761,7 @@ impl Core {
         };
         if let Reader::Editor(following) = &mut self.reader {
             following.follow.order(order);
-            following.sent = shown.map(|(shown, _)| shown);
+            following.sent = shown.map(|(shown, _)| Box::new(shown));
         }
     }
 
@@ -873,7 +920,7 @@ impl Core {
                 self.record(&view.status).await;
                 self.load(&view).await;
                 self.shown = view.panes.iter().find_map(|pane| match &pane.body {
-                    Body::Code(excerpt) => Some((excerpt.clone(), pane.title.clone())),
+                    Body::Code(excerpt) => Some((excerpt.clone(), titled(pane, excerpt))),
                     Body::Items(_) | Body::Prose(_) => None,
                 });
                 self.screen.show(view);
@@ -966,6 +1013,15 @@ impl Following {
             "{name} stopped following the code, so it is shown in the pane: {fault} The next \
              piece is sent to {name} again."
         ))
+    }
+}
+
+/// What the editor calls the code a pane shows: the pane's title, or, for code that was dug
+/// into, the trail that led to it.
+fn titled(pane: &host::Pane, excerpt: &Excerpt) -> String {
+    match excerpt.trail.is_empty() {
+        true => pane.title.clone(),
+        false => excerpt.trail.join(" › "),
     }
 }
 

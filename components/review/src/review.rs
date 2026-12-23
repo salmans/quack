@@ -3,8 +3,10 @@ use crate::bindings::exports::quack::skill::session::{
 };
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
-use crate::bindings::quack::walk::walker::{Progress, Stage};
-use crate::command::{self, Command};
+use crate::bindings::quack::walk::walker::{self, Progress, Reference, Stage, Whereabouts};
+use crate::bindings::quack::workspace::files::Span;
+use crate::bookmarks::{self, Marks, Toggled};
+use crate::command::{self, Command, Steps};
 use crate::depth::{Depth, Left, Room};
 use crate::inner::Inner;
 use crate::kind::{Choice, Kind};
@@ -14,7 +16,31 @@ use crate::refusal::{Reader, Refusal};
 use crate::stops::{self, Stop};
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
 use crate::tools::{self, Made, Reply, Terms};
-use crate::view::{self, Spot};
+use crate::view::{self, Seen, Spot};
+
+/// Lays the bookmark an action goes to over the screen, in place of a bookmark already there.
+/// It waits for the file to be measured, so it runs before the review's own state is taken up.
+pub(crate) async fn go(inner: &impl Inner, action: &Action) -> Result<(), Refusal> {
+    let to = match action {
+        Action::Hopped(way) => Some(bookmarks::toward(inner, *way)?),
+        Action::Picked(pick) if pick.pane == <Marks as pick::Listing>::PANE => {
+            bookmarks::picked(inner, &pick.item, &pick.verb)
+        }
+        _ => None,
+    };
+    let Some(to) = to else {
+        return Ok(());
+    };
+    let reference = to.reference();
+    // Going from one bookmark to another leaves one of them over the screen, not both.
+    let shown = inner.position().trail.pop();
+    let shown = shown.filter(|shown| shown.span != reference.span);
+    if shown.is_some_and(|shown| bookmarks::holds(inner, &shown.span)) {
+        inner.back()?;
+    }
+    inner.refer(reference, Whereabouts::Workspace).await?;
+    Ok(())
+}
 
 pub(crate) fn manifest() -> Manifest {
     Manifest {
@@ -51,6 +77,10 @@ pub(crate) enum News {
     Chose(Kind),
     /// The owner said how deep the review goes, with what that leaves of the walk.
     Paced(Depth, Rest),
+    /// The owner went back from what was dug into, and sees this.
+    Back(Seen),
+    /// The owner went to a bookmark of theirs, which is this reference.
+    Hopped(Reference),
 }
 
 /// A file left of the walk, as a depth the owner chose leaves it.
@@ -183,6 +213,26 @@ impl News {
                     depth.writing()
                 )
             }
+            Self::Back(Seen::Piece(piece)) => format!(
+                "[tool] The owner went back from what was dug into: the code pane shows the \
+                 walk's piece, \"{}\", again.",
+                piece.title
+            ),
+            Self::Back(Seen::Reference(reference)) => format!(
+                "[tool] The owner went back from what was dug into: the code pane shows the \
+                 reference \"{}\", lines {} to {} of {}, again.",
+                reference.title, reference.span.first, reference.span.last, reference.span.path
+            ),
+            Self::Back(Seen::Nothing) => {
+                "[tool] The owner went back from what was dug into: the code pane shows no \
+                 code."
+                    .into()
+            }
+            Self::Hopped(reference) => format!(
+                "[tool] The owner went to a bookmark of theirs: the code pane shows lines {} to \
+                 {} of {}, laid over what it showed.",
+                reference.span.first, reference.span.last, reference.span.path
+            ),
             Self::Paced(depth, Rest::Nothing) => format!(
                 "[tool] The owner switched to {}. {}",
                 depth.a(),
@@ -223,6 +273,17 @@ pub(crate) struct Review {
     /// The room the files left have, once the owner changed the depth during the walk.
     room: Option<Room>,
     pace: Pace,
+    synopsis: Synopsis,
+}
+
+/// Where the synopsis pane is once the walk has begun; while planning it is always shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Synopsis {
+    /// Put away, as it is when the walk begins: it is read once.
+    #[default]
+    Away,
+    /// Shown again, as the owner asked.
+    Shown,
 }
 
 impl Review {
@@ -285,6 +346,10 @@ impl Review {
     /// The view, its plan named for the depth when the depth bounds it.
     pub(crate) fn view(&self, inner: &impl Inner) -> View {
         let mut view = view::render(inner, self.kind);
+        let planning = inner.position().stage == Stage::Planning;
+        if !planning && self.synopsis == Synopsis::Away {
+            view.panes.retain(|pane| pane.id != view::SYNOPSIS_PANE);
+        }
         let plan = view.panes.iter_mut().find(|pane| pane.id == "plan");
         if let (Some(plan), Some(_)) = (plan, self.depth.cap()) {
             plan.title = format!("{} · {}", plan.title, self.depth.word());
@@ -386,6 +451,101 @@ impl Review {
         vec![Effect::Notice(format!("{said} {then}"))]
     }
 
+    /// The owner digs into a name: the agent is asked for its definition, laid over what is on
+    /// screen.
+    pub(crate) fn dig(
+        &mut self,
+        inner: &impl Inner,
+        name: Text,
+        at: Option<Span>,
+    ) -> Result<Vec<Effect>, Refusal> {
+        let stage = inner.position().stage;
+        if stage == Stage::Planning {
+            return Err(walker::Refusal::WrongStage(stage).into());
+        }
+        let at = at.map_or(String::new(), |at| {
+            format!(", which they point at on line {} of {}", at.first, at.path)
+        });
+        Ok(vec![self.tell(format!(
+            "[tool] The owner digs into `{name}`{at}. Find where it is defined (Grep for it, \
+             then Read around the hit) and put the definition on screen with refer, titled with \
+             its name: it is laid over what they see, and they go back themselves. Then say in \
+             a line or two what it is and what it means for the code under review. Do not move \
+             the walk. If it is defined outside the directory you can read, or several \
+             definitions fit and the code does not say which is meant, say that in a line \
+             instead."
+        ))])
+    }
+
+    /// The owner goes back from what was dug into; the agent hears where to with their next
+    /// message.
+    pub(crate) fn back(
+        &mut self,
+        inner: &impl Inner,
+        steps: Steps,
+    ) -> Result<Vec<Effect>, Refusal> {
+        match steps {
+            Steps::One => inner.back()?,
+            Steps::Some(steps) => {
+                for _ in 0..steps {
+                    inner.back()?;
+                }
+            }
+            Steps::All => inner.surface()?,
+        }
+        self.moved(News::Back(Spot::read(inner).seen()));
+        Ok(Vec::new())
+    }
+
+    /// The owner moves the walk on with the command, which the agent hears as their word.
+    pub(crate) fn next(&mut self) -> Vec<Effect> {
+        vec![self.tell("next".into())]
+    }
+
+    /// Shows the synopsis pane during the walk, or puts it away again.
+    pub(crate) fn synopsis(&mut self) -> Vec<Effect> {
+        self.synopsis = match self.synopsis {
+            Synopsis::Away => Synopsis::Shown,
+            Synopsis::Shown => Synopsis::Away,
+        };
+        Vec::new()
+    }
+
+    /// The owner bookmarks lines, or takes the bookmarks on them off.
+    pub(crate) fn bookmark(&mut self, inner: &impl Inner, span: Span) -> Vec<Effect> {
+        let from = match Spot::read(inner).seen() {
+            Seen::Piece(piece) => piece.title,
+            Seen::Reference(reference) => reference.title,
+            Seen::Nothing => String::new(),
+        };
+        let place = view::place(&span);
+        let said = match inner.bookmarks(|bookmarks| bookmarks.toggle(span, from)) {
+            Toggled::Set(number) => format!(
+                "Bookmark {number} is {place}: C-x ] and C-x [ go through your bookmarks, and \
+                 C-x ' on its line takes it off."
+            ),
+            Toggled::Removed(1) => format!("The bookmark on {place} is taken off."),
+            Toggled::Removed(count) => format!("The {count} bookmarks on {place} are taken off."),
+        };
+        vec![Effect::Notice(said)]
+    }
+
+    /// The owner went to a bookmark, which [`go`] laid over the screen; the agent hears where
+    /// with their next message.
+    pub(crate) fn hopped(&mut self, inner: &impl Inner) -> Vec<Effect> {
+        if let Seen::Reference(reference) = Spot::read(inner).seen() {
+            self.moved(News::Hopped(reference));
+        }
+        Vec::new()
+    }
+
+    /// Keeps only the last place the owner moved the code pane to themselves.
+    fn moved(&mut self, news: News) {
+        self.news
+            .retain(|news| !matches!(news, News::Back(_) | News::Hopped(_)));
+        self.news.push(news);
+    }
+
     /// Offers the owner the next depth the way their last pieces lean, when there is one.
     fn offer(&self, leaning: Leaning) -> Option<Effect> {
         let (depth, seen, more) = match leaning {
@@ -463,9 +623,19 @@ impl Review {
                 self.pace.stop();
                 pick::act(self, inner, chosen)
             }
+            Action::Dug(pointer) => {
+                self.pace.stop();
+                let name = Text::new(&pointer.name).ok_or(Refusal::EmptyRemark);
+                name.and_then(|name| self.dig(inner, name, pointer.at))
+            }
+            Action::Back => self.back(inner, Steps::One),
+            Action::Bookmarked(span) => Ok(self.bookmark(inner, span)),
+            Action::Hopped(_) => Ok(self.hopped(inner)),
             Action::Command(line) => Command::parse(&line).and_then(|command| {
-                if command.dwells() {
-                    self.pace.stop();
+                match command {
+                    Command::Next if walking => leaning = self.pace.pass(),
+                    _ if command.dwells() => self.pace.stop(),
+                    _ => {}
                 }
                 command.run(self, inner)
             }),
@@ -814,9 +984,10 @@ fn moved(before: &Spot, after: &Spot) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bindings::exports::quack::skill::session::Way;
     use crate::bindings::quack::batch::findings::Status;
     use crate::bindings::quack::feedback::reads::{Kind, State};
-    use crate::fake::{Fake, sketch, span};
+    use crate::fake::{Fake, ready, sketch, span};
     use crate::inner::Walk;
 
     fn command(review: &mut Review, fake: &Fake, line: &str) -> Result<Vec<Effect>, String> {
@@ -867,7 +1038,7 @@ mod tests {
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
         assert_eq!(manifest.tools.len(), 12);
-        assert_eq!(manifest.commands.len(), 15);
+        assert_eq!(manifest.commands.len(), 20);
     }
 
     #[test]
@@ -1504,6 +1675,155 @@ mod tests {
     }
 
     #[test]
+    fn digging_asks_the_agent_for_the_definition_and_is_refused_before_the_walk() {
+        let fake = Fake::walking().shown(4, 9);
+        let mut review = Review::default();
+        let pointer = crate::bindings::exports::quack::skill::session::Pointer {
+            name: "apply".into(),
+            at: Some(span("a.rs", 6, 6)),
+        };
+        let effects = review.act(&fake, Action::Dug(pointer)).unwrap();
+        let [Effect::Tell(told)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert!(
+            told.starts_with(
+                "[tool] The owner digs into `apply`, which they point at on line 6 of a.rs. \
+                 Find where it is defined"
+            ),
+            "{told}"
+        );
+        let refused = command(&mut review, &Fake::planned(&["a.rs"]), "dig apply");
+        assert!(refused.is_err_and(|said| said.starts_with("The walk has not begun")));
+    }
+
+    #[test]
+    fn going_back_shows_what_lay_under_and_the_agent_hears_only_where_the_owner_ended() {
+        let fake =
+            Fake::walking()
+                .shown(4, 9)
+                .referred("c.rs", 2, 6)
+                .dug("b.rs", 1, 3, "Ledger::apply");
+        let mut review = Review::default();
+        assert_eq!(review.act(&fake, Action::Back), Ok(Vec::new()));
+        assert_eq!(fake.position().trail.len(), 1);
+        assert_eq!(command(&mut review, &fake, "back all"), Ok(Vec::new()));
+        assert_eq!(fake.position().trail, []);
+        assert_eq!(
+            command(&mut review, &fake, "back"),
+            Err(
+                "There is nothing to go back from: the code pane shows the walk's own piece."
+                    .into()
+            )
+        );
+        let said = Action::Said(Remark {
+            text: "ok".into(),
+            about: None,
+        });
+        assert_eq!(
+            review.act(&fake, said),
+            tell(
+                "[tool] The owner went back from what was dug into: the code pane shows the \
+                 walk's piece, \"the fold\", again.\nok"
+            )
+        );
+    }
+
+    #[test]
+    fn a_bookmark_is_set_gone_to_over_the_screen_and_taken_off_by_the_owner() {
+        let fake = Fake::walking().shown(4, 9);
+        let mut review = Review::default();
+        let act = |review: &mut Review, action: Action| {
+            ready(go(&fake, &action))?;
+            Ok::<_, Refusal>(review.act(&fake, action))
+        };
+        let hop = |way| Action::Hopped(way);
+        assert_eq!(
+            act(&mut review, hop(Way::Next)).unwrap_err(),
+            Refusal::NoBookmarks
+        );
+        assert_eq!(
+            act(&mut review, Action::Bookmarked(span("c.rs", 2, 2))).unwrap(),
+            Ok(vec![Effect::Notice(
+                "Bookmark 1 is c.rs:2: C-x ] and C-x [ go through your bookmarks, and C-x ' on \
+                 its line takes it off."
+                    .into()
+            )])
+        );
+        act(&mut review, Action::Bookmarked(span("b.rs", 1, 3)))
+            .unwrap()
+            .unwrap();
+        act(&mut review, hop(Way::Next)).unwrap().unwrap();
+        act(&mut review, hop(Way::Next)).unwrap().unwrap();
+        let trail = fake.position().trail;
+        assert_eq!(trail.len(), 1, "{trail:?}");
+        assert_eq!(trail[0].title, "bookmark 2");
+        assert_eq!(trail[0].span, span("b.rs", 1, 3));
+        let view = review.view(&fake);
+        let marks = view.panes.iter().find(|pane| pane.id == "marks").unwrap();
+        assert_eq!(marks.title, "Bookmarks");
+        assert_eq!(
+            act(&mut review, Action::Bookmarked(span("b.rs", 2, 2))).unwrap(),
+            Ok(vec![Effect::Notice(
+                "The bookmark on b.rs:2 is taken off.".into()
+            )])
+        );
+        let said = Action::Said(Remark {
+            text: "ok".into(),
+            about: None,
+        });
+        assert_eq!(
+            act(&mut review, said).unwrap(),
+            tell(
+                "[tool] The owner went to a bookmark of theirs: the code pane shows lines 1 to \
+                 3 of b.rs, laid over what it showed.\nok"
+            )
+        );
+    }
+
+    #[test]
+    fn the_synopsis_is_put_away_once_the_walk_begins_and_comes_back_on_asking() {
+        let shown = |review: &Review, fake: &Fake| {
+            let view = review.view(fake);
+            view.panes.iter().any(|pane| pane.id == "synopsis")
+        };
+        let mut review = Review::default();
+        assert!(shown(&review, &Fake::planned(&["a.rs"])));
+        let fake = Fake::walking();
+        assert!(!shown(&review, &fake));
+        assert_eq!(command(&mut review, &fake, "synopsis"), Ok(Vec::new()));
+        assert!(shown(&review, &fake));
+        command(&mut review, &fake, "synopsis").unwrap();
+        assert!(!shown(&review, &fake));
+    }
+
+    #[test]
+    fn next_and_bookmark_are_commands_too() {
+        let fake = Fake::walking().shown(4, 9);
+        let mut review = Review::default();
+        assert_eq!(command(&mut review, &fake, "next"), tell("next"));
+        let set = command(&mut review, &fake, "bookmark").unwrap();
+        let [Effect::Notice(said)] = &set[..] else {
+            panic!("{set:?}");
+        };
+        assert!(said.starts_with("Bookmark 1 is a.rs:4-9:"), "{said}");
+        let off = command(&mut review, &fake, "bookmark a.rs:5");
+        assert_eq!(
+            off,
+            Ok(vec![Effect::Notice(
+                "The bookmark on a.rs:5 is taken off.".into()
+            )])
+        );
+        assert_eq!(
+            command(&mut review, &Fake::walking(), "bookmark"),
+            Err(
+                "No code is on screen to bookmark: name the lines, as /bookmark src/a.rs:12."
+                    .into()
+            )
+        );
+    }
+
+    #[test]
     fn news_goes_ahead_of_a_begin() {
         let fake = Fake::planned(&["a.rs"]);
         let mut review = Review::default();
@@ -1641,7 +1961,8 @@ mod tests {
             command(&mut Review::default(), &Fake::walking(), "go"),
             Err(
                 "There is no command \"go\". The commands are begin, delegate, adopt, reopen, \
-                 remove, aside, answer, batch, dismiss, restore, kind, skim, standard, thorough, end."
+                 remove, aside, answer, batch, dismiss, restore, kind, skim, standard, thorough, dig, back, \
+                 bookmark, next, synopsis, end."
                     .into()
             )
         );

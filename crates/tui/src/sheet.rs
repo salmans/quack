@@ -215,6 +215,8 @@ mod tests {
             },
             delta: Delta::Edited(hunks),
             places: Vec::new(),
+            trail: Vec::new(),
+            bookmarks: Vec::new(),
         }
     }
 

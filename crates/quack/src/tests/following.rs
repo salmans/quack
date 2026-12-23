@@ -12,7 +12,7 @@ use super::review::{PLAN, SHOW, script};
 use super::{Bench, fixture, text};
 use crate::editor::Editor;
 use crate::failure::Failure;
-use crate::follow::{self, Fault, Follower, Found, Kind, Selected};
+use crate::follow::{self, Fault, Follower, Found, Kind, Pointed, Selected};
 use crate::notes::Notes;
 
 const SECOND: &str = r#"{"path": "lib.rs", "first": 10, "last": 16, "title": "the conversion"}"#;
@@ -92,7 +92,7 @@ async fn a_reference_is_followed_and_the_next_piece_takes_its_place() {
         editor.sent(),
         [
             "show lib.rs:1-8 the Celsius newtype",
-            "show scale.rs:1-4 Reference: the scales",
+            "show scale.rs:1-4 the Celsius newtype › the scales",
             "show lib.rs:10-16 the conversion"
         ]
     );
@@ -312,7 +312,7 @@ async fn a_template_follower_has_no_selection_and_open_uses_the_editor() {
     ctrl_x(&mut bench, 'a').await;
     assert!(
         bench.said().contains(
-            "Selections need the Emacs follower; the scripted editor only shows the code."
+            "A selection to attach needs the Emacs follower; the scripted editor only shows"
         ),
         "{}",
         bench.said()
@@ -466,4 +466,102 @@ async fn the_feedback_box_shows_the_read_and_open_sends_an_observations_lines_to
         "{:?}",
         editor.sent()
     );
+}
+
+#[tokio::test]
+async fn the_name_at_the_editors_point_is_dug_into_and_going_back_shows_the_piece_again() {
+    let editor = scripted(Kind::Emacs);
+    let agent = script()
+        .turn([text("And the conversion.")], super::completed())
+        .turn([text("Scale is the unit.")], super::completed());
+    let found = Found::Live(Follower::Script(editor.clone()), None);
+    let mut bench =
+        Bench::summoning(agent.clone(), Editor::Unset, found, scripted(Kind::Emacs)).await;
+    bench.line("Review lib.rs and scale.rs.").await;
+    assert!(bench.call("propose_plan", PLAN).await.is_ok());
+    bench.settle().await;
+    bench.line("/begin").await;
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.settle().await;
+    bench.drain().await;
+
+    editor.point(Pointed::Name {
+        name: "Scale".into(),
+        file: fixture().join("scale.rs"),
+        line: 3,
+    });
+    let meta = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
+    bench.key(meta('.')).await;
+    bench.drain().await;
+    assert_eq!(editor.sent().last().map(String::as_str), Some("point"));
+    let heard = agent.heard();
+    let dug = heard.last().unwrap();
+    assert!(
+        dug.starts_with(
+            "[tool] The owner digs into `Scale`, which they point at on line 3 of scale.rs."
+        ),
+        "{dug}"
+    );
+    let definition = r#"{"path": "scale.rs", "first": 1, "last": 4, "title": "Scale"}"#;
+    assert!(bench.call("refer", definition).await.is_ok());
+    bench.settle().await;
+    bench.drain().await;
+    assert_eq!(
+        editor.sent().last().map(String::as_str),
+        Some("show scale.rs:1-4 the Celsius newtype › Scale")
+    );
+
+    bench.key(meta(',')).await;
+    bench.drain().await;
+    assert_eq!(
+        editor.sent().last().map(String::as_str),
+        Some("show lib.rs:1-8 the Celsius newtype")
+    );
+    bench.key(meta(',')).await;
+    assert!(!bench.said().contains("nothing to go back from"));
+
+    editor.point(Pointed::Nothing);
+    bench.key(meta('.')).await;
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(screen.contains("is on no name of a file"), "{screen}");
+}
+
+#[tokio::test]
+async fn a_bookmark_set_at_the_editors_point_is_gone_to_and_come_back_from() {
+    let editor = scripted(Kind::Emacs);
+    let mut bench = shown(&editor).await;
+    editor.select(Selected::Lines {
+        file: fixture().join("scale.rs"),
+        first: 3,
+        last: 3,
+    });
+    ctrl_x(&mut bench, '\'').await;
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(screen.contains("Bookmark 1 is scale.rs:3"), "{screen}");
+
+    ctrl_x(&mut bench, ']').await;
+    bench.drain().await;
+    assert_eq!(
+        editor.sent().last().map(String::as_str),
+        Some("show scale.rs:3-3 the Celsius newtype › bookmark 1")
+    );
+    let back = KeyEvent::new(KeyCode::Char(','), KeyModifiers::ALT);
+    bench.key(back).await;
+    bench.drain().await;
+    assert_eq!(
+        editor.sent().last().map(String::as_str),
+        Some("show lib.rs:1-8 the Celsius newtype")
+    );
+
+    ctrl_x(&mut bench, '\'').await;
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(
+        screen.contains("The bookmark on scale.rs:3 is taken off."),
+        "{screen}"
+    );
+    ctrl_x(&mut bench, ']').await;
+    assert!(bench.said().contains("You have no bookmarks yet"));
 }

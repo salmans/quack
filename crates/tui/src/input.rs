@@ -1,4 +1,4 @@
-use host::{Delta, Pick, Remark, Span};
+use host::{Delta, Enter, Pick, Pointer, Remark, Span};
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
@@ -8,11 +8,13 @@ use crate::conversation::{Opener, Way};
 use crate::draft::Direction;
 use crate::draw;
 use crate::focus::{Focus, Mark, Verbs};
+use crate::help;
 use crate::keymap::{self, Found, Op, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::message;
+use crate::name::{self, Name};
 use crate::rearrange::Toward;
-use crate::screen::Screen;
+use crate::screen::{Reading, Screen};
 use crate::select::Selection;
 use crate::sheet::Sheet;
 
@@ -40,6 +42,18 @@ pub enum Intent {
     /// The owner changed the arrangement of the screen; this is the arrangement now, for the
     /// caller to keep and give back with [`Screen::arrange`] next time.
     Arranged(Arrangement),
+    /// Dig into this name of the code, which the owner pointed at.
+    Dig(Pointer),
+    /// Dig into the name at the point of the owner's editor, with [`Screen::notice`] when it has
+    /// none.
+    Point,
+    /// Go back from the code that was dug into.
+    Back,
+    /// Bookmark these lines, or take the bookmarks on them off; with none, the lines selected in
+    /// the owner's editor.
+    Bookmark(Option<Span>),
+    /// Go to the bookmark this way from the one on screen.
+    Hop(host::Way),
     /// Put this text, which the owner chose or killed, on the owner's clipboard.
     Copy(String),
     /// Paste the clipboard's text with [`Screen::paste`].
@@ -142,7 +156,7 @@ impl Screen {
                 let (width, height) = (usize::from(area.width), usize::from(area.height));
                 self.conversation.toggle(row, width, height);
             }
-            return None;
+            return self.click(click.start());
         }
         let text = self.selection.as_ref()?.text(&draw::picture(self));
         (!text.trim().is_empty()).then_some(Intent::Copy(text))
@@ -179,6 +193,7 @@ impl Screen {
             Op::NextPane => self.cycle(1),
             Op::PrevPane => self.cycle(-1),
             Op::Panes => self.list(),
+            Op::Help => self.help(),
             Op::Visit => self.visit(),
             Op::Flip => self.toggle(),
             Op::Hide => self.hide(),
@@ -195,7 +210,7 @@ impl Screen {
             Op::Mark => self.mark(),
             Op::Attach => self.take_mark(),
             Op::Ask => self.home(),
-            Op::Choose => self.choose(),
+            Op::Choose => return self.choose(),
             Op::Piece => self.with_code(self.focused(), |code, _| code.recenter()),
             Op::Complete => {
                 let names = self.commands.iter().map(|c| c.name.as_str());
@@ -220,6 +235,15 @@ impl Screen {
             Op::Newer => self.draft.recall(Direction::Forward),
             Op::Down | Op::Up | Op::PageDown | Op::PageUp | Op::Top | Op::Bottom => {
                 self.scroll(op);
+                // On another line the pointing starts from its first name.
+                if let Focus::Code {
+                    mark: Mark::Name(n),
+                    ..
+                } = &mut self.focus
+                {
+                    *n = 0;
+                    self.show_name();
+                }
             }
             Op::Left | Op::Right | Op::Start | Op::End => self.sideways(op),
             Op::PrevTurn | Op::NextTurn | Op::LastTurn => {
@@ -231,7 +255,12 @@ impl Screen {
                     _ => talk.latest(&rows, width, height),
                 }
             }
-            Op::Dig => {
+            Op::Dig => return self.dig(),
+            Op::Back => return Some(Intent::Back),
+            Op::Bookmark => return self.bookmark(),
+            Op::NextMark => return Some(Intent::Hop(host::Way::Next)),
+            Op::PrevMark => return Some(Intent::Hop(host::Way::Previous)),
+            Op::Unfold => {
                 let area = self.body(Stop::Conversation);
                 let (width, height) = (usize::from(area.width), usize::from(area.height));
                 self.conversation.dig(width, height);
@@ -290,7 +319,7 @@ impl Screen {
     fn cancel(&mut self) {
         match &mut self.focus {
             Focus::Code {
-                mark: mark @ Mark::From(_),
+                mark: mark @ (Mark::From(_) | Mark::Name(_)),
                 ..
             } => *mark = Mark::Off,
             Focus::Items {
@@ -374,7 +403,7 @@ impl Screen {
         let code = self.code()?;
         let span = match mark {
             Mark::From(from) => code.range(*from),
-            Mark::Off => code.range(code.cursor),
+            Mark::Off | Mark::Name(_) => code.range(code.cursor),
         };
         if let Delta::Deleted(_) = code.excerpt.delta {
             self.notice("The change deletes this file, so there is nothing to open in the editor.");
@@ -383,13 +412,155 @@ impl Screen {
         Some(Intent::Edit(span))
     }
 
-    fn choose(&mut self) {
-        let verbs = self
-            .items()
-            .and_then(Items::current)
-            .map_or(0, |i| i.verbs.len());
+    /// The names on the cursor's line of the focused code pane.
+    pub(crate) fn names(&self) -> Vec<Name> {
+        let line = self.code().and_then(|code| {
+            let source = self.sources.get(&code.excerpt.span.path)?;
+            source.lines.get(code.cursor)
+        });
+        line.map_or_else(Vec::new, |line| name::names(&line.to_string()))
+    }
+
+    /// The name pointed at in the focused code pane, if one is.
+    pub(crate) fn pointed(&self) -> Option<Name> {
+        let Focus::Code {
+            mark: Mark::Name(n),
+            ..
+        } = self.focus
+        else {
+            return None;
+        };
+        let mut names = self.names();
+        let last = names.len().checked_sub(1)?;
+        Some(names.swap_remove(n.min(last)))
+    }
+
+    /// Scrolls the focused code pane sideways as far as it takes to show the name pointed at.
+    fn show_name(&mut self) {
+        let (Some(name), Some(n)) = (self.pointed(), self.focused()) else {
+            return;
+        };
+        let lines = self.code().map_or(0, |code| {
+            self.lines(&code.excerpt.span.path, row(code.excerpt.span.last) + 1)
+        });
+        let width = usize::from(self.body(Stop::Pane(n)).width);
+        let room = width.saturating_sub(draw::gutter(lines) + 2).max(1);
+        let end = name.column + name.text.chars().count();
+        self.with_code(Some(n), |code, _| {
+            if name.column < code.left {
+                code.left = name.column;
+            } else if end > code.left + room {
+                code.left = end - room;
+            }
+        });
+    }
+
+    /// In a code pane, points at the first name of the cursor's line, or digs into the name
+    /// pointed at. Elsewhere, asks for the name at the editor's point while the code is read
+    /// there, and else goes to the code pane to point.
+    fn dig(&mut self) -> Option<Intent> {
+        if let Focus::Code { .. } = self.focus {
+            let at = self.code().map(|code| code.range(code.cursor));
+            let (pointed, none) = (self.pointed(), self.names().is_empty());
+            let Focus::Code { mark, .. } = &mut self.focus else {
+                return None;
+            };
+            match (pointed, none) {
+                (Some(name), _) => {
+                    *mark = Mark::Off;
+                    let name = name.text;
+                    return Some(Intent::Dig(Pointer { name, at }));
+                }
+                (None, true) => {
+                    self.notice(
+                        "There is no name on this line to dig into: move to a line with one.",
+                    );
+                }
+                (None, false) => {
+                    *mark = Mark::Name(0);
+                    self.show_name();
+                }
+            }
+            return None;
+        }
+        if self.reading != Reading::Pane {
+            return Some(Intent::Point);
+        }
+        let mut panes = self.panes.iter();
+        let code = panes.position(|pane| matches!(pane.board, Board::Code(_)));
+        match code {
+            Some(n) => {
+                self.close();
+                self.reach(Stop::Pane(n));
+                match self.focus {
+                    Focus::Code { .. } => return self.dig(),
+                    _ => self.notice("The code pane has no room on the screen to point in."),
+                }
+            }
+            None => self.notice("No code is on screen to dig into."),
+        }
+        None
+    }
+
+    /// The lines to bookmark: those marked or the cursor's in the focused code pane; elsewhere
+    /// the editor's while the code is read only there, and else the cursor's line of the code
+    /// pane.
+    fn bookmark(&mut self) -> Option<Intent> {
+        if let Focus::Code { mark, .. } = &mut self.focus {
+            let from = match std::mem::replace(mark, Mark::Off) {
+                Mark::From(from) => Some(from),
+                Mark::Off | Mark::Name(_) => None,
+            };
+            let code = self.code()?;
+            let span = code.range(from.unwrap_or(code.cursor));
+            return Some(Intent::Bookmark(Some(span)));
+        }
+        if self.reading == Reading::Editor {
+            return Some(Intent::Bookmark(None));
+        }
+        let code = self.panes.iter().find_map(|pane| match &pane.board {
+            Board::Code(code) => Some(code.range(code.cursor)),
+            Board::Items(_) | Board::Prose(_) => None,
+        });
+        if code.is_none() {
+            self.notice("No code is on screen to bookmark.");
+        }
+        code.map(|span| Intent::Bookmark(Some(span)))
+    }
+
+    /// Opens the selected item's verbs, or applies its first at once when the item says so.
+    fn choose(&mut self) -> Option<Intent> {
+        let item = self.items().and_then(Items::current)?;
+        let (verbs, enter) = (item.verbs.len(), item.enter);
         if let (Focus::Items { verbs: open, .. }, 1..) = (&mut self.focus, verbs) {
             *open = Verbs::Open(0);
+        }
+        match enter {
+            Enter::First => self.pick(),
+            Enter::Choose => None,
+        }
+    }
+
+    /// A click on an item selects it, and does what RET does when the item acts at once or was
+    /// selected already.
+    fn click(&mut self, at: Position) -> Option<Intent> {
+        let Focus::Items { verbs, .. } = &mut self.focus else {
+            return None;
+        };
+        *verbs = Verbs::Closed;
+        let area = self.body(self.focus.stop(&self.panes));
+        let Some(Board::Items(items)) = self.board_mut() else {
+            return None;
+        };
+        let hit = draw::item_at(area, items, at)?;
+        let again = hit == items.selected;
+        items.choose(hit);
+        let direct = items
+            .current()
+            .is_some_and(|item| item.enter == Enter::First);
+        match again || direct {
+            true => self.choose(),
+            false => None,
         }
     }
 
@@ -418,6 +589,11 @@ impl Screen {
         if let Some(line) = self.draft.command() {
             let line = line.trim().to_string();
             let name = line.split_whitespace().next().unwrap_or_default();
+            if name == help::NAME {
+                self.draft.take();
+                self.help();
+                return None;
+            }
             if !self.commands.iter().any(|c| c.name == name) {
                 let known: Vec<String> = self
                     .commands
@@ -509,7 +685,15 @@ impl Screen {
             .items()
             .and_then(Items::current)
             .map_or(0, |i| i.verbs.len());
+        let names = self.names().len();
         match self.focus {
+            Focus::Code {
+                mark: Mark::Name(ref mut n),
+                ..
+            } => {
+                *n = n.saturating_add_signed(delta).min(names.saturating_sub(1));
+                self.show_name();
+            }
             Focus::Code { .. } => self.with_code(self.focused(), |code, _| code.shift(delta * 8)),
             Focus::Items {
                 verbs: Verbs::Open(ref mut n),

@@ -1,8 +1,10 @@
 mod arranging;
 mod capping;
 mod changing;
+mod digging;
 mod drawing;
 mod fixture;
+mod helping;
 mod homing;
 mod keys;
 mod looks;

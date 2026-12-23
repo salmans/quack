@@ -123,6 +123,8 @@ fn with_the_marks_off_only_a_deleted_file_is_still_told_apart() {
                 body: Body::Code(Excerpt {
                     span,
                     delta,
+                    trail: Vec::new(),
+                    bookmarks: Vec::new(),
                     places: Vec::new(),
                 }),
             }],

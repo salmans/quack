@@ -21,6 +21,7 @@ use crate::layout::{
     self, Areas, Chrome, Lead, MIN_HEIGHT, MIN_WIDTH, Meter, Placement, State, Stop, Strip,
 };
 use crate::message;
+use crate::name::Name;
 use crate::screen::{Reading, Screen, TICK};
 use crate::select::Selection;
 use crate::sheet::{self, Old, Row, Sheet, Touch};
@@ -83,6 +84,7 @@ pub(crate) fn text_area(areas: &Areas, stop: Stop, screen: &Screen) -> Option<Re
             let Board::Code(code) = &screen.panes.get(n)?.board else {
                 return Some(body);
             };
+            let body = layout::dug(body, code).1;
             let lines = screen
                 .sources
                 .get(&code.excerpt.span.path)
@@ -102,7 +104,7 @@ pub(crate) fn text_area(areas: &Areas, stop: Stop, screen: &Screen) -> Option<Re
 }
 
 /// The width of a code pane's line numbers and the space around them, for a file of `lines`.
-fn gutter(lines: usize) -> usize {
+pub(crate) fn gutter(lines: usize) -> usize {
     lines.to_string().len().max(3) + 3
 }
 
@@ -580,6 +582,10 @@ fn pane(
     };
     match &shown.board {
         Board::Code(code) => {
+            let (crumbs, body) = layout::dug(body, code);
+            if let Some(row) = crumbs {
+                trail(buf, row, &code.excerpt.trail);
+            }
             let source = screen.sources.get(&code.excerpt.span.path);
             let lines = source.map_or(0, |s| s.lines.len());
             let sheet = code.sheet(screen.old, lines);
@@ -607,7 +613,8 @@ fn pane(
             };
             let cursor = focused.then_some(code.cursor);
             let colours = style::code(screen.look);
-            let owner = (marked.as_ref(), cursor);
+            let pointed = screen.pointed().filter(|_| focused);
+            let owner = (marked.as_ref(), cursor, pointed.as_ref());
             code_body(
                 buf,
                 body,
@@ -668,6 +675,13 @@ fn map(buf: &mut Buffer, area: Rect, code: &Code, sheet: &Sheet, lines: usize) -
             let first = hunk.first as usize;
             meets(first, first + (hunk.added as usize).saturating_sub(1))
         });
+        let flagged = |line: &u32| (from..=to).contains(&(*line as usize));
+        if code.excerpt.bookmarks.iter().any(flagged) {
+            buf[(x, y)]
+                .set_symbol(style::BOOKMARK)
+                .set_style(Role::Warning.style());
+            continue;
+        }
         let (symbol, role) = match (place, put) {
             (Some(place), _) => (style::PLACE, style::tone(place.tone).1),
             (None, true) => (style::ADDED, Role::Good),
@@ -687,7 +701,7 @@ fn code_body(
     area: Rect,
     code: &Code,
     (source, sheet): (Option<&Source>, &Sheet),
-    (marked, cursor): (Option<&host::Span>, Option<usize>),
+    (marked, cursor, pointed): (Option<&host::Span>, Option<usize>, Option<&Name>),
     old: Old,
     colours: &style::Code,
 ) {
@@ -758,11 +772,17 @@ fn code_body(
                 (false, false) => wash,
             },
         );
+        let flagged = u32::try_from(r + 1).is_ok_and(|n| code.excerpt.bookmarks.contains(&n));
         let (lead, number) = match (cursor == Some(r), in_mark, in_span) {
             (true, _, _) => (style::SELECTED, Role::Chip),
             (false, true, _) => (style::MARKING, Role::Strong),
             (false, false, true) => (" ", Role::Strong),
             (false, false, false) => (" ", Role::Quiet),
+        };
+        // A bookmark shows in the lead unless the cursor or a mark is drawn there.
+        let (lead, lead_role) = match (flagged, lead) {
+            (true, " ") => (style::BOOKMARK, Role::Warning),
+            _ => (lead, Role::Accent),
         };
         let (stripe, role) = match mark {
             None => (" ", Role::Text),
@@ -773,7 +793,7 @@ fn code_body(
             Some(Touch::GoneBelow) => (style::GONE_BELOW, Role::Bad),
         };
         let mut spans = vec![
-            Span::styled(lead, Role::Accent.style()),
+            Span::styled(lead, lead_role.style()),
             Span::styled(format!("{:>digits$}", r + 1), number.style()),
             bar(in_span),
             Span::styled(stripe, role.style()),
@@ -782,7 +802,67 @@ fn code_body(
             spans.extend(clip(text, code.left, text_width).spans);
         }
         Line::from(spans).render(rect, buf);
+        // The name pointed at, as far as it is inside the text shown.
+        if let (Some(name), true) = (pointed, cursor == Some(r)) {
+            let from = name.column.max(code.left);
+            let to = (name.column + name.text.chars().count()).min(code.left + text_width);
+            let x = gutter(lines) + from - code.left;
+            if let (true, Ok(x), Ok(width)) =
+                (from < to, u16::try_from(x), u16::try_from(to - from))
+            {
+                let chip = Rect::new(rect.x.saturating_add(x), rect.y, width, 1);
+                buf.set_style(chip.intersection(rect), Role::Key.style());
+            }
+        }
     }
+}
+
+/// What was dug through to reach the code shown, on one row: each title after the one it was
+/// reached from, the one shown strong and marked, the earliest left out when the row is short
+/// of room, and at the right the key that goes back.
+fn trail(buf: &mut Buffer, area: Rect, trail: &[String]) {
+    let back = Line::from(vec![
+        Span::styled("M-,", Role::Literal.style()),
+        Span::styled(" back ", Role::Quiet.style()),
+    ]);
+    let room = usize::from(area.width).saturating_sub(back.width() + 2);
+    let join = format!(" {} ", style::LEADS);
+    let Some((shown, under)) = trail.split_last() else {
+        return;
+    };
+    let mut used = shown.width() + 3;
+    // As many of the titles under the one shown as fit, the nearest first.
+    let mut kept = 0;
+    for title in under.iter().rev() {
+        let more = if kept + 1 < under.len() {
+            style::MORE.width() + join.width()
+        } else {
+            0
+        };
+        if used + title.width() + join.width() + more > room {
+            break;
+        }
+        used += title.width() + join.width();
+        kept += 1;
+    }
+    let mut spans = vec![Span::raw(" ")];
+    if kept < under.len() {
+        spans.push(Span::styled(
+            format!("{}{join}", style::MORE),
+            Role::Quiet.style(),
+        ));
+    }
+    for title in &under[under.len() - kept..] {
+        spans.push(Span::styled(title.clone(), Role::Quiet.style()));
+        spans.push(Span::styled(join.clone(), Role::Quiet.style()));
+    }
+    spans.push(Span::styled(
+        format!("{} ", style::SELECTED),
+        Role::Accent.style(),
+    ));
+    spans.push(Span::styled(shown.clone(), Role::Strong.style()));
+    clip(&Line::from(spans), 0, room + 1).render(area, buf);
+    back.right_aligned().render(area, buf);
 }
 
 fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused: bool) {
@@ -794,9 +874,34 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
         .render(area, buf);
         return;
     }
+    let laid = laid(area, items, verbs, focused);
+    rows_into(buf, area, laid.rows.into_iter().map(|(line, _)| line));
+    signs(buf, area, laid.above, laid.below);
+}
+
+/// The item drawn at a place in the body of an items pane.
+pub(crate) fn item_at(area: Rect, items: &Items, at: Position) -> Option<usize> {
+    if !area.contains(at) {
+        return None;
+    }
+    let laid = laid(area, items, Verbs::Closed, false);
+    let row = usize::from(at.y - area.y);
+    laid.rows.get(row).map(|(_, item)| *item)
+}
+
+/// The rows of an items pane that fit its body, each with the item it belongs to, and whether
+/// there are more above and below them.
+struct Laid {
+    rows: Vec<(Line<'static>, usize)>,
+    above: bool,
+    below: bool,
+}
+
+fn laid(area: Rect, items: &Items, verbs: Verbs, focused: bool) -> Laid {
     let width = layout::text(area.width);
     let capped = items.capped(width, usize::from(area.height));
     let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut owners: Vec<usize> = Vec::new();
     let mut selected = (0, 0);
     // The rows of the items above, by depth, that head the item being drawn.
     let mut heads: Vec<(u8, usize)> = Vec::new();
@@ -847,6 +952,7 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
             selected = (start, rows.len());
             reach = rows.len();
         }
+        owners.resize(rows.len(), n);
     }
     // The selection is kept in view with as many of the rows it heads as fit, paged as far as the
     // owner paged it; when its heading would scroll away, the heading stays as the first row.
@@ -864,24 +970,28 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
         }
     };
     let top = window(height);
+    let count = rows.len();
+    let all: Vec<(Line<'static>, usize)> = rows.into_iter().zip(owners).collect();
     let pinned = heading
         .filter(|row| *row < top && height > 1)
-        .and_then(|row| rows.get(row).cloned());
-    let count = rows.len();
-    let (top, shown) = match pinned {
-        Some(line) => {
+        .and_then(|row| all.get(row).cloned());
+    let (top, shown, rows) = match pinned {
+        Some(head) => {
             let top = window(height - 1);
-            let shown = iter::once(line).chain(rows.into_iter().skip(top));
-            rows_into(buf, area, shown);
-            (top, height - 1)
+            let rest = all.into_iter().skip(top).take(height - 1);
+            (top, height - 1, iter::once(head).chain(rest).collect())
         }
-        None => {
-            rows_into(buf, area, rows.into_iter().skip(top));
-            (top, height)
-        }
+        None => (
+            top,
+            height,
+            all.into_iter().skip(top).take(height).collect(),
+        ),
     };
-    let above = top > usize::from(height > shown);
-    signs(buf, area, above, top + shown < count);
+    Laid {
+        rows,
+        above: top > usize::from(height > shown),
+        below: top + shown < count,
+    }
 }
 
 /// How an item's row shows the selection: as a chip across the row in a focused pane, by its

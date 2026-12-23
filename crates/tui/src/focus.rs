@@ -24,11 +24,13 @@ pub(crate) enum Focus {
     },
 }
 
-/// A range of code lines being marked, from the row where marking began to the cursor.
+/// What is under way in a code pane: a range of lines being marked, from the row where marking
+/// began to the cursor, or a name of the cursor's line pointed at, counted among its names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
     Off,
     From(usize),
+    Name(usize),
 }
 
 /// Whether the selected item's verbs are open, and which one is chosen.

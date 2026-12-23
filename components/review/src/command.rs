@@ -1,6 +1,7 @@
 use crate::bindings::exports::quack::skill::session::{self, Effect};
 use crate::bindings::quack::batch::findings;
 use crate::bindings::quack::feedback::reads;
+use crate::bindings::quack::workspace::files::Span;
 use crate::depth::Depth;
 use crate::inner::Inner;
 use crate::kind::Kind;
@@ -8,6 +9,7 @@ use crate::pick::{self, Entry, FindingVerb, Findings, Handling, Line, Opinions, 
 use crate::refusal::{Among, Refusal, Unplaced};
 use crate::review::{Review, Target};
 use crate::text::{Asked, Known, Noted, Ordinal, Reference, Text};
+use crate::view::Spot;
 
 /// A command the owner gave, parsed and ready to run.
 #[derive(Debug, PartialEq, Eq)]
@@ -27,6 +29,38 @@ pub(crate) enum Command {
     End,
     /// A verb of the feedback box, done to the observation with this number.
     Treat(Treatment, reads::Number),
+    /// Asks for the definition of a name, laid over what is on screen.
+    Dig(Text),
+    /// Goes back from what was dug into.
+    Back(Steps),
+    /// Bookmarks the lines named, or those on screen, or takes the bookmarks on them off.
+    Bookmark(Option<Span>),
+    /// Moves the walk on, as saying "next" does.
+    Next,
+    /// Shows the synopsis pane during the walk, or puts it away again.
+    Synopsis,
+}
+
+/// Lines of a file as the owner types them: `<path>:<line>` or `<path>:<first>-<last>`.
+fn lines(word: &str) -> Option<Span> {
+    let (path, lines) = word.rsplit_once(':')?;
+    let (first, last) = lines.split_once('-').unwrap_or((lines, lines));
+    let (first, last): (u32, u32) = (first.parse().ok()?, last.parse().ok()?);
+    (!path.is_empty() && 0 < first && first <= last).then(|| Span {
+        path: path.into(),
+        first,
+        last,
+    })
+}
+
+/// How far back the owner goes from what was dug into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Steps {
+    One,
+    /// This many steps.
+    Some(u32),
+    /// To the walk's own piece.
+    All,
 }
 
 /// The question an answer is for, as far as the owner named it.
@@ -55,7 +89,7 @@ pub(crate) struct Spec {
     parse: fn(&mut Words<'_>) -> Option<Command>,
 }
 
-static SPECS: [Spec; 15] = [
+static SPECS: [Spec; 20] = [
     Spec {
         name: "begin",
         args: "",
@@ -172,6 +206,49 @@ static SPECS: [Spec; 15] = [
         parse: |_| Some(Command::Depth(Depth::Thorough)),
     },
     Spec {
+        name: "dig",
+        args: "<name...>",
+        about: "Digs into a name of the code: the agent finds where it is defined and lays that \
+                over what the code pane shows, as deep as you go. M-. on a line of code points \
+                at its names and digs into the one you choose.",
+        parse: |words| Some(Command::Dig(words.rest()?)),
+    },
+    Spec {
+        name: "back",
+        args: "[all]",
+        about: "Goes back from what was dug into to what it was laid over, as M-, does; with \
+                the word all, straight back to the walk's own piece.",
+        parse: |words| match words.word() {
+            None => Some(Command::Back(Steps::One)),
+            Some("all") => Some(Command::Back(Steps::All)),
+            Some(_) => None,
+        },
+    },
+    Spec {
+        name: "bookmark",
+        args: "[<path>:<line>[-<last>]]",
+        about: "Bookmarks lines of the code, or takes the bookmarks on them off, as C-x ' does \
+                on the cursor's line; without lines, those the code pane shows. C-x ] and \
+                C-x [ go through the bookmarks.",
+        parse: |words| match words.word() {
+            None => Some(Command::Bookmark(None)),
+            Some(word) => Some(Command::Bookmark(Some(lines(word)?))),
+        },
+    },
+    Spec {
+        name: "next",
+        args: "",
+        about: "Moves the walk on to its next piece, as saying next to the agent does.",
+        parse: |_| Some(Command::Next),
+    },
+    Spec {
+        name: "synopsis",
+        args: "",
+        about: "Shows the synopsis pane, which is put away once the walk begins, or puts it \
+                away again.",
+        parse: |_| Some(Command::Synopsis),
+    },
+    Spec {
         name: "end",
         args: "",
         about: "Closes quack and erases this session for good: its log, the batch and every \
@@ -232,7 +309,15 @@ impl Command {
     pub(crate) fn dwells(&self) -> bool {
         !matches!(
             self,
-            Self::Begin | Self::Kind(_) | Self::Depth(_) | Self::Batch | Self::End
+            Self::Begin
+                | Self::Kind(_)
+                | Self::Depth(_)
+                | Self::Batch
+                | Self::End
+                | Self::Back(_)
+                | Self::Bookmark(_)
+                | Self::Next
+                | Self::Synopsis
         )
     }
 
@@ -259,6 +344,15 @@ impl Command {
             }
             Self::Batch => Ok(review.keep(inner)),
             Self::End => Ok(vec![Effect::End]),
+            Self::Dig(name) => review.dig(inner, name, None),
+            Self::Back(steps) => review.back(inner, steps),
+            Self::Bookmark(lines) => {
+                let on_screen = || Spot::read(inner).on_screen().cloned();
+                let lines = lines.or_else(on_screen).ok_or(Refusal::NothingOnScreen)?;
+                Ok(review.bookmark(inner, lines))
+            }
+            Self::Next => Ok(review.next()),
+            Self::Synopsis => Ok(review.synopsis()),
             Self::Treat(treatment, number) => {
                 let noted = Noted::find(inner, number)?;
                 let line = Line::Observation(noted.clone());
@@ -599,7 +693,8 @@ mod tests {
             parse("  "),
             Err(
                 "Type a command. The commands are begin, delegate, adopt, reopen, remove, aside, answer, \
-                 batch, dismiss, restore, kind, skim, standard, thorough, end."
+                 batch, dismiss, restore, kind, skim, standard, thorough, dig, back, \
+                 bookmark, next, synopsis, end."
                     .into()
             )
         );
@@ -643,7 +738,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
-                "dismiss", "restore", "kind", "skim", "standard", "thorough", "end"
+                "dismiss", "restore", "kind", "skim", "standard", "thorough", "dig", "back",
+                "bookmark", "next", "synopsis", "end"
             ]
         );
         assert_eq!(
@@ -679,6 +775,50 @@ mod tests {
         );
         assert_eq!(parse("dismiss"), usage("dismiss"));
         assert_eq!(parse("dismiss \"the fold\" no"), usage("dismiss"));
+    }
+
+    #[test]
+    fn dig_takes_a_name_of_any_number_of_words() {
+        assert_eq!(
+            parse("dig Ledger::apply"),
+            Ok(Command::Dig(text("Ledger::apply")))
+        );
+        assert_eq!(
+            parse("dig the fold here"),
+            Ok(Command::Dig(text("the fold here")))
+        );
+        assert_eq!(parse("dig"), usage("dig"));
+    }
+
+    #[test]
+    fn bookmark_takes_a_line_or_lines_of_a_file_or_nothing() {
+        let span = |first, last| {
+            Some(Span {
+                path: "src/a.rs".into(),
+                first,
+                last,
+            })
+        };
+        assert_eq!(parse("bookmark"), Ok(Command::Bookmark(None)));
+        assert_eq!(
+            parse("bookmark src/a.rs:12"),
+            Ok(Command::Bookmark(span(12, 12)))
+        );
+        assert_eq!(
+            parse("bookmark src/a.rs:12-20"),
+            Ok(Command::Bookmark(span(12, 20)))
+        );
+        assert_eq!(parse("bookmark src/a.rs"), usage("bookmark"));
+        assert_eq!(parse("bookmark src/a.rs:9-3"), usage("bookmark"));
+        assert_eq!(parse("next"), Ok(Command::Next));
+        assert_eq!(parse("synopsis"), Ok(Command::Synopsis));
+    }
+
+    #[test]
+    fn back_goes_one_step_or_all_the_way() {
+        assert_eq!(parse("back"), Ok(Command::Back(Steps::One)));
+        assert_eq!(parse("back all"), Ok(Command::Back(Steps::All)));
+        assert_eq!(parse("back 2"), usage("back"));
     }
 
     #[test]

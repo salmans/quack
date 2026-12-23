@@ -50,6 +50,14 @@ impl Guest for Component {
         STATE.with_borrow_mut(|w| w.refer(reference))
     }
 
+    fn back() -> Result<(), Refusal> {
+        STATE.with_borrow_mut(|w| w.back())
+    }
+
+    fn surface() -> Result<(), Refusal> {
+        STATE.with_borrow_mut(|w| w.surface())
+    }
+
     fn advance() -> Result<(), Refusal> {
         STATE.with_borrow_mut(|w| w.advance())
     }

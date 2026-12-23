@@ -240,7 +240,7 @@ impl Screen {
         }
     }
 
-    fn hidden(&self, stop: Stop) -> bool {
+    pub(crate) fn hidden(&self, stop: Stop) -> bool {
         let visibility = match stop {
             Stop::Pane(n) => self.arrangement.visibility(&self.panes[n].id),
             Stop::Conversation => self.arrangement.conversation,

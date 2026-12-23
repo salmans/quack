@@ -94,8 +94,30 @@ pub(crate) enum Order {
     Clear,
     /// Open the piece's first line for the owner to work at, without a highlight.
     Visit(Piece),
-    /// Say what the owner has selected.
-    Select,
+    /// Say what the owner has selected, which is wanted for this.
+    Select(Want),
+    /// Say what name the owner's point is on.
+    Point,
+}
+
+/// What the owner's selection in the editor is wanted for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Want {
+    /// To attach to the owner's next remark.
+    Attach,
+    /// To bookmark, or to take the bookmarks on it off.
+    Bookmark,
+}
+
+/// What the editor's point is on: no name, or a name on a line of a file.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Pointed {
+    Nothing,
+    Name {
+        name: String,
+        file: PathBuf,
+        line: u32,
+    },
 }
 
 /// What the editor has selected: nothing in a file, or lines of a file.
@@ -146,15 +168,19 @@ impl Inside {
     }
 }
 
-impl fmt::Display for Outside {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Outside {
+    /// What the owner is told came of a selection wanted for this.
+    pub(crate) fn said(&self, want: Want) -> String {
+        let (nothing, lines) = match want {
+            Want::Attach => ("nothing was attached", "attached"),
+            Want::Bookmark => ("nothing was bookmarked", "bookmarked"),
+        };
         match self {
             Self::NoFile => {
-                f.write_str("The selected window in Emacs shows no file, so nothing was attached.")
+                format!("The selected window in Emacs shows no file, so {nothing}.")
             }
-            Self::Elsewhere(file) => write!(
-                f,
-                "{} is outside the reviewed directory, so its lines were not attached.",
+            Self::Elsewhere(file) => format!(
+                "{} is outside the reviewed directory, so its lines were not {lines}.",
                 file.display()
             ),
         }
@@ -213,8 +239,10 @@ impl fmt::Display for Fault {
 pub(crate) enum Report {
     /// The editor carried out a show, a clear or a visit.
     Done,
-    /// The editor said what is selected.
-    Selected(Selected),
+    /// The editor said what is selected, which was wanted for this.
+    Selected(Want, Selected),
+    /// The editor said what name its point is on.
+    Pointed(Pointed),
     /// The editor did not carry out the order.
     Failed(Errand, Fault),
 }
@@ -224,6 +252,7 @@ pub(crate) enum Report {
 pub(crate) enum Errand {
     Follow,
     Select,
+    Point,
 }
 
 /// What came of defining the highlight when the editor was probed.
@@ -307,14 +336,21 @@ impl Follower {
             (Self::Emacs(server), Order::Mark(piece, marks)) => server.mark(piece, marks).await,
             (Self::Emacs(server), Order::Clear) => server.clear().await,
             (Self::Emacs(server), Order::Visit(piece)) => server.visit(piece).await,
-            (Self::Emacs(server), Order::Select) => {
-                return server.selection().await.map(Report::Selected);
+            (Self::Emacs(server), Order::Select(want)) => {
+                let selected = server.selection().await?;
+                return Ok(Report::Selected(*want, selected));
             }
             (Self::Template(template), Order::Show(piece, _) | Order::Visit(piece)) => {
                 template.show(piece).await
             }
+            (Self::Emacs(server), Order::Point) => {
+                return server.point().await.map(Report::Pointed);
+            }
             (Self::Template(_), Order::Clear | Order::Mark(..)) => Ok(()),
-            (Self::Template(_), Order::Select) => return Ok(Report::Selected(Selected::Nothing)),
+            (Self::Template(_), Order::Select(want)) => {
+                return Ok(Report::Selected(*want, Selected::Nothing));
+            }
+            (Self::Template(_), Order::Point) => return Ok(Report::Pointed(Pointed::Nothing)),
             #[cfg(test)]
             (Self::Script(script), order) => return script.carry(order),
         }
@@ -340,7 +376,8 @@ impl Follow {
         tokio::spawn(async move {
             while let Some(order) = waiting.recv().await {
                 let errand = match order {
-                    Order::Select => Errand::Select,
+                    Order::Select(_) => Errand::Select,
+                    Order::Point => Errand::Point,
                     Order::Show(..) | Order::Mark(..) | Order::Clear | Order::Visit(_) => {
                         Errand::Follow
                     }

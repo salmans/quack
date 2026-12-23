@@ -194,6 +194,39 @@ sets it apart from what the agent writes.
 `just eval` runs the real agent over a seeded change at each depth and prints how often it planned within
 the depth and kept the seeded bug as a key place. It uses subscription quota and is not part of the gate.
 
+### Digging deeper, and bookmarks
+
+At any stop you can dig into what the code on screen leads to, as deep as you like, and come back the
+way you went. What you dig into is laid over the piece; the walk does not move, and nothing dug into
+counts as walked.
+
+- `M-.` in the code pane points at the first name on the cursor's line. `C-f` and `C-b` (or `→`, `←`,
+  `Tab`) move along the line's names, `C-n` and `C-p` to another line, and `RET` or `M-.` again digs into
+  the name pointed at: the agent finds where it is defined and shows it. `C-g` drops the pointing. From
+  anywhere else `M-.` goes to the code pane and points. `/dig <name>` digs into a name you type.
+- While Emacs follows the code, `M-.` in quack digs into the symbol at point in Emacs.
+- Asking the agent for something ("show me the caller") digs the same way: each thing it shows for
+  reference is laid over the last.
+- A row over the code shows the trail, as `the fold › the caller › ▸ Ledger::apply`. `M-,` goes back
+  one step, from anywhere; `/back all` goes straight back to the walk's piece. Emacs shows each step
+  as it changes.
+- The Stack pane (`C-x t`) lists the same, the piece first and each thing dug into under the one it
+  was dug into from; it is there only while something is dug into. `RET` on a row, or a click on it,
+  goes straight back to it.
+- The trail is dropped when the walk moves on: the next piece starts from nothing.
+
+Bookmarks are yours alone; the agent never sets or removes one.
+
+- `C-x '` bookmarks the cursor's line of the code pane, or the lines you marked, and takes the bookmark
+  off a line that has one. While Emacs follows the code it bookmarks Emacs's region or its current line.
+  `/bookmark` does the same to the lines the code pane shows, and `/bookmark src/a.rs:12` or
+  `/bookmark src/a.rs:12-20` to the lines you name.
+- A bookmarked line has a `⚑` beside its number and on the file's map, and the Bookmarks pane lists
+  them all: `go` shows one, `remove` takes it off.
+- `C-x ]` and `C-x [` go to the next and the previous bookmark, around the ends. Going to a bookmark
+  lays it over what the code pane shows, so `M-,` brings you back.
+- Bookmarks last as long as the session, through quitting and resuming.
+
 ### What a change did
 
 When the review is of a change (a pull request, a branch, a commit, or what you have not committed),
@@ -260,6 +293,8 @@ your colours change, and yours never is. For example:
 | `C-x C-e` | asks Emacs to follow the code from now on, or stops the editor that follows; the session remembers the choice |
 | `C-x p` | shows or hides the code pane for this run while the editor follows |
 | `C-x a` | attaches Emacs's region, or its current line, to your next remark, as marking in the code pane does |
+| `M-.` | digs into the symbol at point in Emacs; `M-,` goes back (see Digging deeper, and bookmarks) |
+| `C-x '` | bookmarks Emacs's region, or its current line, or takes its bookmark off |
 | `C-x C-f` in code | opens the line in Emacs while it follows, with the frame raised, else in `$VISUAL` or `$EDITOR` |
 
 The `follow` setting chooses: `emacs`, `emacs:<server name or socket>` for a named server, `none` for
@@ -297,16 +332,20 @@ line starts with the focused pane's name and lists the keys that work there.
 |---|---|
 | type, `RET` | says the text to the agent; while it is busy the text waits for its turn |
 | `M-RET`, `C-j` | starts a new line in the input; pasted text keeps its lines and is not sent |
+| `/help` `RET`, or `C-x ?` | shows every key, by where it works, and every command, in a pane zoomed on; again puts it away |
+| `/next` `RET` | moves the walk on to its next piece, as saying "next" does |
 | `/begin` `RET` | accepts the proposed plan; `/` then `Tab` completes the commands (`/batch` writes the batch) |
 | `Tab`, `S-Tab`, `C-x o` | moves between the panes, the conversation and the input line |
 | `C-x` and a pane's key | jumps to that pane; each title bar shows its key, as `[b] Batch` |
 | `C-o`, or a click on a `▸` line | goes deeper: opens the next fold of the turn you are reading, and closes them all once every one is open; a click opens or closes one |
-| click, wheel | focuses the pane, the conversation or the input line under the pointer; the wheel also scrolls it |
+| click, wheel | focuses the pane, the conversation or the input line under the pointer; the wheel also scrolls it; a click on an item selects it, and a click on the selected item opens its verbs |
 | drag | selects text in the pane or the conversation it starts in, without frames or line numbers, and copies it to the clipboard when you let go (OSC 52, and `pbcopy` on macOS); the selection stays marked until the next key or press |
 | `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
 | `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, `remove`, ...), applies it; focus stays on the pane, and a verb that drafts a command (`answer`) puts you in the input line |
 | `C-SPC` in code, move, `RET` | marks lines and attaches them to your next remark (`C-x SPC` marks too) |
 | `C-x C-f` in code | opens the line in `$VISUAL` or `$EDITOR` |
+| `M-.` in code, `C-f` `C-b`, `RET` | points at a name on the line and digs into it; `M-,` goes back (see Digging deeper, and bookmarks) |
+| `C-x '`, `C-x ]`, `C-x [` | sets or removes a bookmark on the line, goes to the next one, the previous one |
 | `C-c` | interrupts the agent's turn |
 | `C-x C-b` | lists the panes, to show, hide, move or go to any of them (see Arranging the screen) |
 | `C-x C-c` | quits |
@@ -316,7 +355,10 @@ the view's order takes the first letter of its id that is still free, skipping t
 `C-x` chords use (`a`, `o`, `p`; the keys that arrange the screen take no letter); an id with no free
 letter takes the first free letter of the alphabet. A pane's id never changes, so its key does not
 either, whatever its title becomes: the review's code pane is `d`, its plan `l`, its synopsis `s`,
-its feedback `f` and its batch `b`.
+its feedback `f`, its batch `b`, its bookmarks `m` and its stack `t`.
+
+The synopsis is read once, so the review puts its pane away when the walk begins: `/synopsis` shows
+it again, and puts it away again.
 
 All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table):
 
@@ -324,7 +366,7 @@ All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table
 |---|---|
 | input line | `RET` send · `M-RET` `C-j` newline · `C-b` `C-f` `←` `→` a character · `M-b` `M-f` `M-←` `M-→` `C-←` `C-→` a word · `C-a` `Home` start of the row, again for the start of the line · `C-e` `End` end of the row, again for the end of the line · `M-<` `M->` start and end of the text · `↑` `↓` `C-p` `C-n` a row, past the first or last row the history · `M-p` `M-n` history · `DEL` `C-h` erase back · `C-d` `Del` erase forward · `M-DEL` `C-w` the word back · `M-d` `M-Del` the word forward · `C-k` to the end of the line · `C-u` to its start · `C-g` detaches attached lines · `PgDn` `PgUp` `C-v` `M-v` page the code · `M-{` (or `M-↑`) scrolls the conversation to the start of the latest turn, focus staying here · `C-SPC` set the mark, `M-w` copy and `C-w` kill from there to the cursor, `C-y` yank the clipboard; what `C-k`, `C-u`, `C-w`, `M-d` and `M-DEL` delete goes to the clipboard too · `C-g` drops the mark |
 | `/` command line | `Tab` completes, `RET` runs |
-| code pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` `PgDn` `PgUp` a page · `M-<` `M->` `Home` `End` top and bottom · `C-b` `C-f` `←` `→` sideways · `C-l` back to the piece · `C-SPC` or `C-x SPC` mark · `RET` ask · `C-x C-f` editor · `C-x C-d` show or hide the lines a change removed |
+| code pane | `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` `PgDn` `PgUp` a page · `M-<` `M->` `Home` `End` top and bottom · `C-b` `C-f` `←` `→` sideways · `C-l` back to the piece · `C-SPC` or `C-x SPC` mark · `RET` ask · `M-.` point at a name, then `C-f` `C-b` `Tab` along the names and `RET` or `M-.` to dig into it · `C-x '` bookmark the line or the marked lines, or take the bookmark off · `C-x C-f` editor · `C-x C-d` show or hide the lines a change removed |
 | marking | `RET`, `C-SPC` or `C-x SPC` attach · `M-w` copy the marked lines · `C-g` `Esc` drop |
 | items pane | `C-n` `C-p` `↓` `↑` select · a number selects the item of that number (`1` then `2` is item 12 when there is one) · `M-<` `M->` first and last · `C-v` `M-v` `PgDn` `PgUp` page through a long detail · `RET` verbs · `M-w` copy the selected item with its detail |
 | verbs open | `C-f` `C-b` `→` `←` choose · `RET` apply · `C-g` `Esc` close |
@@ -332,7 +374,7 @@ All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table
 | conversation | `M-{` `M-}` the start of the previous and the next turn (also `M-↑` `M-↓` and `C-↑` `C-↓`; past the last turn it follows the latest) · `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom (`M->` follows the latest) |
 | any pane | `C-g` `Esc` back to the input line; a letter goes there too · `C-x ↑` `C-x ↓` move the pane up or down its column · `C-x ←` `C-x →` move it to the main or the side column · `C-x ^` `C-x -` give it more or less of its column's height |
 | pane list | `C-n` `C-p` `↓` `↑` select · `RET` go there, showing it · `C-t` show or hide · `M-p` `M-n` (also `M-↑` `M-↓`, `C-x ↑` `C-x ↓`) move up or down its column · `C-b` `C-f` `←` `→` move to the main or the side column · `C-g` `Esc` close |
-| everywhere | `C-o` open the next fold, or close them all · `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x C-e` follows in Emacs, or stops following · `C-x a`, `C-x p` while your editor follows |
+| everywhere | `C-o` open the next fold, or close them all · `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x C-e` follows in Emacs, or stops following · `C-x a`, `C-x p` while your editor follows · `M-.` dig · `M-,` back from what was dug into · `C-x ?` the help · `C-x '` bookmark · `C-x ]` `C-x [` the next and the previous bookmark |
 
 Meta keys reach quack as `ESC` and the key, so `M-b`, `M-f`, `M-d` and `M-RET` need Option to act as
 Meta: "Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2, `macos_option_as_alt` in kitty;

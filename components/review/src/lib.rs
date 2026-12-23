@@ -1,4 +1,5 @@
 mod bindings;
+mod bookmarks;
 mod change;
 mod command;
 mod depth;
@@ -14,4 +15,5 @@ mod review;
 mod stops;
 mod text;
 mod tools;
+mod trail;
 mod view;

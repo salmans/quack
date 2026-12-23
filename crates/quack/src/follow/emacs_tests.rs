@@ -11,7 +11,9 @@ use host::{Delta, Hunk, Span};
 use tempfile::TempDir;
 use tui::Old;
 
-use super::{Emacs, Follower, Marks, Order, Paint, Piece, Report, Selected, Server, Trouble};
+use super::{
+    Emacs, Follower, Marks, Order, Paint, Piece, Pointed, Report, Selected, Server, Trouble, Want,
+};
 use crate::follow::emacs::lisp;
 use crate::highlight::Highlight;
 
@@ -395,7 +397,7 @@ async fn the_selection_is_the_active_region_or_points_line() {
         )
         .await
     ));
-    let Report::Selected(selected) = carry(&daemon, Order::Select).await else {
+    let Report::Selected(_, selected) = carry(&daemon, Order::Select(Want::Attach)).await else {
         panic!("no selection");
     };
     assert_eq!(
@@ -411,7 +413,7 @@ async fn the_selection_is_the_active_region_or_points_line() {
         "(with-selected-window (frame-selected-window) (transient-mark-mode 1) \
          (goto-char (point-min)) (forward-line 4) (push-mark (point) t t) (forward-line 4))",
     );
-    let Report::Selected(selected) = carry(&daemon, Order::Select).await else {
+    let Report::Selected(_, selected) = carry(&daemon, Order::Select(Want::Attach)).await else {
         panic!("no selection");
     };
     assert_eq!(
@@ -423,7 +425,7 @@ async fn the_selection_is_the_active_region_or_points_line() {
         }
     );
     daemon.eval("(set-window-buffer (frame-selected-window) (get-buffer-create \"*scratch*\"))");
-    let Report::Selected(selected) = carry(&daemon, Order::Select).await else {
+    let Report::Selected(_, selected) = carry(&daemon, Order::Select(Want::Attach)).await else {
         panic!("no selection");
     };
     assert_eq!(selected, Selected::Nothing);
@@ -808,4 +810,43 @@ async fn a_graphical_frame_has_the_marks_in_the_fringe_and_keeps_its_margin() {
         "(nil ((left-fringe quack-bar success) (left-fringe quack-bar error) \
          (left-fringe quack-above error)))"
     );
+}
+
+#[tokio::test]
+async fn the_name_at_point_is_said_with_its_line_and_none_off_a_symbol() {
+    let Some(daemon) = Daemon::start() else {
+        return;
+    };
+    let file = daemon.root.join("names.rs");
+    std::fs::write(&file, "fn apply() {}\n\nlet total = fold_all(3);\n").unwrap();
+    let file = file.canonicalize().unwrap();
+    assert!(done(
+        &carry(
+            &daemon,
+            Order::Show(daemon.piece("names.rs", 3, 3, "t"), plain())
+        )
+        .await
+    ));
+    daemon.eval(
+        "(with-selected-window (frame-selected-window) (goto-char (point-min)) \
+         (forward-line 2) (search-forward \"fold\"))",
+    );
+    let Report::Pointed(pointed) = carry(&daemon, Order::Point).await else {
+        panic!("no answer for the point");
+    };
+    assert_eq!(
+        pointed,
+        Pointed::Name {
+            name: "fold_all".into(),
+            file,
+            line: 3
+        }
+    );
+    daemon.eval(
+        "(with-selected-window (frame-selected-window) (goto-char (point-min)) (forward-line 1))",
+    );
+    let Report::Pointed(pointed) = carry(&daemon, Order::Point).await else {
+        panic!("no answer for the point");
+    };
+    assert_eq!(pointed, Pointed::Nothing);
 }

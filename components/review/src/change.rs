@@ -64,6 +64,8 @@ impl Comparison {
                 .cloned()
                 .unwrap_or(Delta::Unchanged),
             places: Vec::new(),
+            trail: Vec::new(),
+            bookmarks: Vec::new(),
         }
     }
 }

@@ -503,9 +503,11 @@ fn unread(inner: &impl Inner, left: Option<Piece>) -> Option<String> {
 /// definition, another file, a file already walked), to support a finding, or when the owner
 /// asks to see something; a file the change deletes is shown as it was. Call it before you speak about those lines, and never tell the owner
 /// to open a file themselves. A reference does not count as walked: it changes neither the
-/// coverage, nor the walk's piece, nor the section. The next show takes the screen back for the
-/// walk. It is allowed while walking and after the walk has finished, and has the length limit
-/// of a piece.
+/// coverage, nor the walk's piece, nor the section. It is laid over what the owner sees, so one
+/// after another digs deeper, and the owner goes back through them one at a time; the same lines
+/// again take the place of the reference on screen. The next show takes the screen back for the
+/// walk and drops them all. It is allowed while walking and after the walk has finished, and has
+/// the length limit of a piece.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Refer {
     path: Path,
@@ -548,6 +550,15 @@ impl Tool for Refer {
         }
         let unmarked = change::mark(inner).await.unwrap_or_default();
         let position = inner.position();
+        // A first reference keeps the reply it had before they lay over each other.
+        let deep = position.trail.len();
+        let under = deep.checked_sub(2).and_then(|at| position.trail.get(at));
+        let under = under.map_or(String::new(), |under| {
+            format!(
+                " It lies over \"{}\", {deep} deep, and the owner goes back one at a time.",
+                under.title
+            )
+        });
         let walk = match (position.piece, position.stage) {
             (Some(piece), _) => format!(
                 "The walk's piece, \"{}\", is unchanged and comes back with the next show.",
@@ -560,7 +571,7 @@ impl Tool for Refer {
                 "The walk is unchanged, and the next show puts its piece on screen.".into()
             }
         };
-        Ok(format!("{seen}{gone} {walk}{unmarked}").into())
+        Ok(format!("{seen}{gone}{under} {walk}{unmarked}").into())
     }
 }
 
@@ -1611,11 +1622,19 @@ mod tests {
         let position = fake.position();
         assert_eq!(position.pieces, 1);
         assert_eq!(
-            position.screen,
-            walker::Screen::Reference(walker::Reference {
+            position.trail,
+            [walker::Reference {
                 span: span(Path("c.rs".into()), First(2), Last(6)),
                 title: "the caller".into(),
-            })
+            }]
+        );
+        let deeper = agent(&fake, "refer", reference("b.rs", 1, 3)).unwrap();
+        assert!(
+            deeper.contains(
+                "not count as walked. It lies over \"the caller\", 2 deep, and the owner goes \
+                 back one at a time. The walk's piece, \"the fold\", is unchanged"
+            ),
+            "{deeper}"
         );
     }
 

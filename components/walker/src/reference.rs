@@ -33,6 +33,11 @@ pub(crate) struct Reference {
 }
 
 impl Reference {
+    /// Whether both are the same lines of the same file.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        (&self.path, &self.site) == (&other.path, &other.site)
+    }
+
     pub(crate) fn report(&self) -> contract::Reference {
         contract::Reference {
             span: self.site.span(&self.path),

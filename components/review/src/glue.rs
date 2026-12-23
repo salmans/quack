@@ -7,8 +7,9 @@ use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
 use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
+use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
-use crate::inner::{Batch, Compared, History, Picked, Pulls, Reads, Walk};
+use crate::inner::{Batch, Compared, Flagged, History, Picked, Pulls, Reads, Walk};
 use crate::refusal::Reader;
 use crate::review::{self, Review};
 use crate::stops::Stops;
@@ -19,6 +20,7 @@ thread_local! {
     static STATE: RefCell<Review> = RefCell::new(Review::default());
     static COMPARISON: RefCell<Comparison> = RefCell::new(Comparison::default());
     static STOPS: RefCell<Stops> = RefCell::new(Stops::default());
+    static BOOKMARKS: RefCell<Bookmarks> = RefCell::new(Bookmarks::default());
 }
 
 struct Component;
@@ -39,6 +41,9 @@ impl Guest for Component {
     }
 
     async fn act(action: Action) -> Result<Vec<Effect>, String> {
+        review::go(&Imports, &action)
+            .await
+            .map_err(|refusal| refusal.explain(Reader::Owner))?;
         STATE.with_borrow_mut(|r| r.act(&Imports, action))
     }
 
@@ -72,6 +77,14 @@ impl Walk for Imports {
         whereabouts: Whereabouts,
     ) -> Result<(), walker::Refusal> {
         walker::refer(reference, whereabouts).await
+    }
+
+    fn back(&self) -> Result<(), walker::Refusal> {
+        walker::back()
+    }
+
+    fn surface(&self) -> Result<(), walker::Refusal> {
+        walker::surface()
     }
 
     fn advance(&self) -> Result<(), walker::Refusal> {
@@ -195,6 +208,12 @@ impl Compared for Imports {
 impl Picked for Imports {
     fn stops<T>(&self, with: impl FnOnce(&mut Stops) -> T) -> T {
         STOPS.with_borrow_mut(with)
+    }
+}
+
+impl Flagged for Imports {
+    fn bookmarks<T>(&self, with: impl FnOnce(&mut Bookmarks) -> T) -> T {
+        BOOKMARKS.with_borrow_mut(with)
     }
 }
 

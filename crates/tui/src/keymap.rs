@@ -17,6 +17,10 @@ pub(crate) enum Context {
     Pane,
     Code,
     Marking,
+    /// A name of a line of code is pointed at.
+    Pointing,
+    /// The code shown was dug into, so there is something to go back to.
+    Dug,
     Items,
     Choosing,
     Prose,
@@ -39,6 +43,7 @@ impl Context {
                 | Context::Following
                 | Context::Changed
                 | Context::Folded
+                | Context::Dug
         )
     }
 }
@@ -101,7 +106,16 @@ pub(crate) enum Op {
     /// Scroll the conversation to the start of the latest turn.
     LastTurn,
     /// Open the next fold of the turn being read, or close them all.
+    Unfold,
+    /// Point at a name of the code, or dig into the one pointed at.
     Dig,
+    /// Go back from the code that was dug into.
+    Back,
+    /// Bookmark the lines of code in hand, or take the bookmarks on them off.
+    Bookmark,
+    /// Go to the bookmark after the one on screen, or the one before it.
+    NextMark,
+    PrevMark,
     /// Show every line the change removed from the file, or only those in the piece.
     Old,
     /// Open the pane list.
@@ -127,6 +141,8 @@ pub(crate) enum Op {
     Narrow,
     /// Put the screen back as it is when the owner has said nothing.
     Reset,
+    /// Show the help, or put it away.
+    Help,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,10 +303,22 @@ const KEYMAP: &[Binding] = &[
     also_after_ctrl_x(C::Marking, char(' '), Op::Attach),
     bind(C::Marking, ctrl('g'), Op::Cancel, "drop"),
     also(C::Marking, key(K::Esc), Op::Cancel),
+    bind(C::Pointing, key(K::Enter), Op::Dig, "dig"),
+    also(C::Pointing, meta('.'), Op::Dig),
+    bind(C::Pointing, ctrl('f'), Op::Right, "next name"),
+    also(C::Pointing, key(K::Right), Op::Right),
+    also(C::Pointing, key(K::Tab), Op::Right),
+    bind(C::Pointing, ctrl('b'), Op::Left, "previous"),
+    also(C::Pointing, key(K::Left), Op::Left),
+    also(C::Pointing, key(K::BackTab), Op::Left),
+    bind(C::Pointing, ctrl('g'), Op::Cancel, "drop"),
+    also(C::Pointing, key(K::Esc), Op::Cancel),
     bind(C::Code, ctrl(' '), Op::Mark, "mark"),
     also_after_ctrl_x(C::Code, char(' '), Op::Mark),
     bind(C::Code, key(K::Enter), Op::Ask, "ask"),
+    bind(C::Code, meta('.'), Op::Dig, "dig"),
     after_ctrl_x(C::Code, ctrl('f'), Op::Edit, "editor"),
+    after_ctrl_x(C::Code, char('\''), Op::Bookmark, "bookmark"),
     bind(C::Code, ctrl('l'), Op::Piece, "piece"),
     bind(C::Code, ctrl('n'), Op::Down, "down"),
     also(C::Code, key(K::Down), Op::Down),
@@ -444,7 +472,8 @@ const KEYMAP: &[Binding] = &[
     after_ctrl_x(C::Arrange, char('{'), Op::Narrow, "narrower"),
     after_ctrl_x(C::Arrange, char('+'), Op::Reset, "reset"),
     bind(C::Busy, ctrl('c'), Op::Interrupt, "interrupt"),
-    bind(C::Folded, ctrl('o'), Op::Dig, "deeper"),
+    bind(C::Folded, ctrl('o'), Op::Unfold, "deeper"),
+    bind(C::Dug, meta(','), Op::Back, "back"),
     after_ctrl_x(C::Changed, ctrl('d'), Op::Old, "old lines"),
     after_ctrl_x(C::Following, char('a'), Op::Selection, "region"),
     after_ctrl_x(C::Following, char('p'), Op::Toggle, "code"),
@@ -453,6 +482,7 @@ const KEYMAP: &[Binding] = &[
     also(C::Global, key(K::BackTab), Op::PrevPane),
     bind(C::Global, ctrl('x'), Op::Prefix, "more"),
     after_ctrl_x(C::Global, char('o'), Op::NextPane, "other"),
+    also(C::Global, meta('.'), Op::Dig),
     after_ctrl_x(C::Global, ctrl('e'), Op::Follow, "emacs"),
     Binding {
         context: C::Global,
@@ -460,8 +490,179 @@ const KEYMAP: &[Binding] = &[
         op: Op::Jump,
         listing: Listing::As("jump"),
     },
+    // The hint line has no room for the help either: the opening names its command.
+    also_after_ctrl_x(C::Global, char('?'), Op::Help),
     after_ctrl_x(C::Global, ctrl('c'), Op::Quit, "quit"),
+    // The hint line has no room for these everywhere: the code pane names the first, and the
+    // notice of a bookmark set names the two that go through them.
+    also_after_ctrl_x(C::Global, char('\''), Op::Bookmark),
+    also_after_ctrl_x(C::Global, char(']'), Op::NextMark),
+    also_after_ctrl_x(C::Global, char('['), Op::PrevMark),
 ];
+
+/// The keys of one state of the screen, for the help: each thing a key does there, under every
+/// key that does it.
+pub(crate) struct Section {
+    pub(crate) title: &'static str,
+    pub(crate) keys: Vec<(Vec<String>, &'static str)>,
+}
+
+/// The states the help tells of, in its order, each with the contexts whose keys it lists.
+const GUIDE: [(&str, &[Context]); 12] = [
+    (
+        "Everywhere",
+        &[
+            C::Global,
+            C::Arrange,
+            C::Busy,
+            C::Folded,
+            C::Dug,
+            C::Changed,
+        ],
+    ),
+    ("While your editor follows the code", &[C::Following]),
+    ("The input line", &[C::Input]),
+    ("A command in the input line", &[C::CommandLine]),
+    ("The code pane", &[C::Code]),
+    ("Lines marked in the code pane", &[C::Marking]),
+    ("A name pointed at in the code pane", &[C::Pointing]),
+    ("A pane of items", &[C::Items]),
+    ("An item's verbs", &[C::Choosing]),
+    ("A pane of text", &[C::Prose]),
+    ("The conversation", &[C::Conversation]),
+    ("Any pane, and the pane list", &[C::Pane, C::List]),
+];
+
+/// Every binding of the table as the help lists it.
+pub(crate) fn guide() -> Vec<Section> {
+    let section = |(title, contexts): &(&'static str, &'static [Context])| {
+        let mut keys: Vec<(Vec<String>, &'static str)> = Vec::new();
+        let of = |context: &'static Context| KEYMAP.iter().filter(move |b| b.context == *context);
+        for binding in contexts.iter().flat_map(of) {
+            let does = about(binding.context, binding.op);
+            let key = label(binding.chord);
+            match keys.iter_mut().find(|(_, told)| *told == does) {
+                Some((same, _)) if !same.contains(&key) => same.push(key),
+                Some(_) => {}
+                None => keys.push((vec![key], does)),
+            }
+        }
+        Section { title, keys }
+    };
+    GUIDE.iter().map(section).collect()
+}
+
+/// What an op does in a context, as the help says it.
+fn about(context: Context, op: Op) -> &'static str {
+    match (op, context) {
+        (Op::NextPane, _) => "goes to the next pane, the conversation or the input line",
+        (Op::PrevPane, _) => "goes to the one before",
+        (Op::Prefix, _) => "begins a chord; the hint line then shows the keys that end it",
+        (Op::Jump, _) => {
+            "goes to the pane whose title bar shows that letter, and shows it if hidden"
+        }
+        (Op::Number, _) => "selects the item of that number",
+        (Op::Cancel, C::List) => "closes the pane list",
+        (Op::Cancel, C::Marking) => "drops the mark",
+        (Op::Cancel, C::Pointing) => "stops pointing",
+        (Op::Cancel, C::Choosing) => "closes the verbs",
+        (Op::Cancel, C::Input) => "detaches the lines attached to your remark, or drops the mark",
+        (Op::Cancel, _) => "goes back to the input line",
+        (Op::Interrupt, _) => "interrupts the agent's turn",
+        (Op::Quit, _) => "quits; the session can be resumed",
+        (Op::Down, C::List | C::Items) => "selects the next one",
+        (Op::Down, C::Input) => "goes down a row, and past the last to the newer remark",
+        (Op::Down, _) => "goes down a line",
+        (Op::Up, C::List | C::Items) => "selects the one before",
+        (Op::Up, C::Input) => "goes up a row, and past the first to the older remark",
+        (Op::Up, _) => "goes up a line",
+        (Op::PageDown, C::Input) => "pages the code down",
+        (Op::PageDown, C::Items) => "pages down through a long detail",
+        (Op::PageDown, _) => "goes a page down",
+        (Op::PageUp, C::Input) => "pages the code up",
+        (Op::PageUp, C::Items) => "pages up through a long detail",
+        (Op::PageUp, _) => "goes a page up",
+        (Op::Top, C::Items) => "selects the first item",
+        (Op::Top, C::Input) => "goes to the start of the text",
+        (Op::Top, _) => "goes to the top",
+        (Op::Bottom, C::Items) => "selects the last item",
+        (Op::Bottom, C::Input) => "goes to the end of the text",
+        (Op::Bottom, C::Conversation) => "goes to the end, and follows what is said again",
+        (Op::Bottom, _) => "goes to the bottom",
+        (Op::Left, C::Pointing) => "points at the name before",
+        (Op::Left, C::Choosing) => "goes to the verb before",
+        (Op::Left, C::Code) => "scrolls to the left",
+        (Op::Left, _) => "goes a character back",
+        (Op::Right, C::Pointing) => "points at the next name of the line",
+        (Op::Right, C::Choosing) => "goes to the next verb",
+        (Op::Right, C::Code) => "scrolls to the right",
+        (Op::Right, _) => "goes a character forward",
+        (Op::WordLeft, _) => "goes a word back",
+        (Op::WordRight, _) => "goes a word forward",
+        (Op::Piece, _) => "goes back to the piece",
+        (Op::Mark, C::Input) => "sets the mark, to copy or kill from there to the cursor",
+        (Op::Mark, _) => "starts marking lines at the cursor",
+        (Op::Attach, _) => "attaches the marked lines to your next remark",
+        (Op::Copy, C::Marking) => "copies the marked lines",
+        (Op::Copy, C::Items) => "copies the selected item with its detail",
+        (Op::Copy, C::Input) => "copies from the mark to the cursor",
+        (Op::Copy, _) => "copies the text",
+        (Op::Yank, _) => "yanks the clipboard's text",
+        (Op::Ask, _) => "attaches the cursor's line to your next remark",
+        (Op::Edit, _) => "opens the cursor's line in your editor",
+        (Op::Selection, _) => "attaches the editor's region, or its line, to your next remark",
+        (Op::Toggle, _) => "shows or hides the code pane",
+        (Op::Follow, C::Following) => "stops the editor following the code",
+        (Op::Follow, _) => "has Emacs follow the code",
+        (Op::Choose, _) => "opens the item's verbs, or acts at once where the item says so",
+        (Op::Apply, _) => "applies the verb",
+        (Op::Send, C::CommandLine) => "runs the command",
+        (Op::Send, _) => "sends your remark to the agent",
+        (Op::Newline, _) => "starts a new line",
+        (Op::Erase, _) => "erases the character before",
+        (Op::EraseNext, _) => "erases the character after",
+        (Op::Start, _) => "goes to the start of the row, again for the start of the line",
+        (Op::End, _) => "goes to the end of the row, again for the end of the line",
+        (Op::KillEnd, _) => "kills to the end of the line",
+        (Op::KillStart, _) => "kills to the start of the line",
+        (Op::KillWord, _) => "kills the word before",
+        (Op::KillNextWord, _) => "kills the word after",
+        (Op::Older, _) => "brings the remark before from the history",
+        (Op::Newer, _) => "brings the remark after from the history",
+        (Op::Complete, _) => "completes the command's name",
+        (Op::PrevTurn, _) => "goes to the start of the turn before",
+        (Op::NextTurn, _) => "goes to the start of the turn after",
+        (Op::LastTurn, _) => "scrolls the conversation to the start of the latest turn",
+        (Op::Unfold, _) => "opens the next fold of the turn being read, or closes them all",
+        (Op::Dig, C::Pointing) => "digs into the name pointed at",
+        (Op::Dig, _) => {
+            "points at a name on the cursor's line of the code, to dig into; with the code in \
+             your editor, digs into the symbol at its point"
+        }
+        (Op::Back, _) => "goes back one step from the code dug into",
+        (Op::Bookmark, _) => {
+            "bookmarks the cursor's line or the marked lines, or takes their bookmark off"
+        }
+        (Op::NextMark, _) => "goes to the next bookmark",
+        (Op::PrevMark, _) => "goes to the bookmark before",
+        (Op::Old, _) => "shows every line the change removed from the file, or only the piece's",
+        (Op::Panes, _) => "opens the pane list, to show, hide, move or go to any pane",
+        (Op::Hide, _) => "hides the focused pane, or ends a zoom",
+        (Op::Zoom, _) => "zooms on the focused pane, and again ends the zoom",
+        (Op::Flip, _) => "shows the pane if it is hidden, and hides it if not",
+        (Op::Visit, _) => "goes to the pane",
+        (Op::Raise, _) => "moves the pane up its column",
+        (Op::Lower, _) => "moves the pane down its column",
+        (Op::Move(Column::Main), _) => "moves the pane to the main column",
+        (Op::Move(Column::Side), _) => "moves the pane to the side column",
+        (Op::Grow, _) => "makes the pane taller",
+        (Op::Shrink, _) => "makes the pane shorter",
+        (Op::Widen, _) => "makes the side column wider",
+        (Op::Narrow, _) => "makes the side column narrower",
+        (Op::Reset, _) => "puts the screen back as it is by default",
+        (Op::Help, _) => "shows this help, or puts it away",
+    }
+}
 
 /// The op a key has in the first of the contexts in force that binds it.
 pub(crate) fn find(contexts: &[Context], pending: Pending, event: KeyEvent) -> Found {
@@ -649,6 +850,20 @@ mod tests {
         match find(contexts, Pending::Nothing, event) {
             Found::Op(op) => Some(op),
             Found::Prefix | Found::Unbound => None,
+        }
+    }
+
+    #[test]
+    fn the_guide_lists_every_key_of_the_table() {
+        let guide = guide();
+        for binding in KEYMAP {
+            let at = GUIDE
+                .iter()
+                .position(|(_, contexts)| contexts.contains(&binding.context));
+            let section = at.map(|at| &guide[at]);
+            let key = label(binding.chord);
+            let told = section.is_some_and(|s| s.keys.iter().any(|(keys, _)| keys.contains(&key)));
+            assert!(told, "{:?} {key}", binding.context);
         }
     }
 

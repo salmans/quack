@@ -288,6 +288,15 @@ impl Items {
             .min(self.items.len().saturating_sub(1));
     }
 
+    /// Selects the item at `n`, which the owner pointed at.
+    pub(crate) fn choose(&mut self, n: usize) {
+        if n < self.items.len() && n != self.selected {
+            self.anchor = Anchor::Owner;
+            self.paged = 0;
+            self.selected = n;
+        }
+    }
+
     /// Selects the item whose id is `number`, when there is one, and says whether there is.
     pub(crate) fn seek(&mut self, number: &str) -> bool {
         let found = self.items.iter().position(|item| item.id == number);

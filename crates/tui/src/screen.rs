@@ -9,6 +9,7 @@ use crate::board::{Board, Items, PaneId, Shown};
 use crate::conversation::{Agent, Conversation, Entry, Opener, Rows, Transcript};
 use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
+use crate::help;
 use crate::keymap::{self, Context, Hint, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::select::Selection;
@@ -76,7 +77,12 @@ impl Screen {
             sources: HashMap::new(),
             conversation: Conversation::new(),
             draft: Draft::new(),
-            commands: manifest.commands.clone(),
+            commands: manifest
+                .commands
+                .iter()
+                .cloned()
+                .chain([help::command()])
+                .collect(),
             focus: Focus::Input,
             pending: Pending::Nothing,
             number: String::new(),
@@ -230,6 +236,10 @@ impl Screen {
                 Shown::carry(pane, old)
             })
             .collect();
+        // The help is the screen's own pane, which no view sends.
+        if let Some(n) = before.iter().position(|b| b.id.0 == help::PANE) {
+            self.panes.push(before.swap_remove(n));
+        }
         for label in finished {
             self.notice(&format!("Done: {}.", label.trim_end_matches('.')));
         }
@@ -386,6 +396,10 @@ impl Screen {
                 mark: Mark::From(_),
                 ..
             } => vec![Context::Marking, Context::Code],
+            Focus::Code {
+                mark: Mark::Name(_),
+                ..
+            } => vec![Context::Pointing, Context::Code],
             Focus::Code { .. } => vec![Context::Code],
             Focus::Items {
                 verbs: Verbs::Open(_),
@@ -415,9 +429,20 @@ impl Screen {
         if self.conversation.folded() {
             contexts.push(Context::Folded);
         }
+        if self.dug() {
+            contexts.push(Context::Dug);
+        }
         contexts.push(Context::Arrange);
         contexts.push(Context::Global);
         contexts
+    }
+
+    /// Whether the code shown was dug into.
+    fn dug(&self) -> bool {
+        self.panes.iter().any(|pane| match &pane.board {
+            Board::Code(code) => !code.excerpt.trail.is_empty(),
+            Board::Items(_) | Board::Prose(_) => false,
+        })
     }
 
     /// Whether the code shown is from a file the change removed lines of.
@@ -436,11 +461,15 @@ impl Screen {
             return Rect::default();
         };
         match stop {
-            Stop::Pane(n) => areas
-                .panes
-                .iter()
-                .find(|(i, _)| *i == n)
-                .map_or_else(Rect::default, |(_, area)| layout::body(*area, areas.chrome)),
+            Stop::Pane(n) => {
+                let area = areas.panes.iter().find(|(i, _)| *i == n);
+                let body =
+                    area.map_or_else(Rect::default, |(_, area)| layout::body(*area, areas.chrome));
+                match self.panes.get(n).map(|pane| &pane.board) {
+                    Some(Board::Code(code)) => layout::dug(body, code).1,
+                    _ => body,
+                }
+            }
             Stop::Conversation => areas
                 .conversation
                 .map_or_else(Rect::default, |area| layout::body(area, areas.chrome)),
