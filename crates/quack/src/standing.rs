@@ -118,6 +118,8 @@ impl Standing {
             Key::Code | Key::Outside => Takes::Word(words(&["allow", "ask", "deny"])),
             Key::Folders => Takes::Text(words(&["none", "~/.cargo/registry/src"])),
             Key::Never => Takes::Text(words(&[".env, *.pem", "none"])),
+            Key::Web => Takes::Word(words(&["ask", "deny"])),
+            Key::Sites => Takes::Text(words(&["none", "docs.rs, doc.rust-lang.org"])),
             Key::Changes | Key::Blind | Key::Motion | Key::Git | Key::GitHub => {
                 Takes::Word(words(&["on", "off"]))
             }

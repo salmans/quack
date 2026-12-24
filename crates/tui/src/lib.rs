@@ -33,7 +33,7 @@ mod wrap;
 mod tests;
 
 pub use arrangement::{Arrangement, Damage};
-pub use asking::{Answer, Question};
+pub use asking::{Answer, Question, Subject};
 pub use conversation::Transcript;
 pub use draw::draw;
 pub use help::help;

@@ -9,12 +9,14 @@ use crate::bindings::quack::workspace::forge::{self, Source};
 use crate::bindings::quack::workspace::history::{self, Refusal};
 use crate::bindings::quack::workspace::search;
 use crate::bindings::quack::workspace::types::{Failure, Span};
+use crate::bindings::quack::workspace::web;
 use crate::files::{LineCount, Lines, Workspace};
 use crate::forge::{Checkout, Get};
 use crate::history::Git;
 use crate::log;
 use crate::search::{Glob, Grep};
 use crate::session::{Difference, Divergence};
+use crate::web::{Fetch, Search};
 
 /// A host import the component may call: what it asks, and how the workspace answers.
 pub(crate) trait Import:
@@ -53,6 +55,8 @@ pub(crate) enum Read {
     Git(Answered<Git>),
     Get(Answered<Get>),
     Checkout(Answered<Checkout>),
+    Fetch(Answered<Fetch>),
+    Search(Answered<Search>),
 }
 
 impl Read {
@@ -66,6 +70,8 @@ impl Read {
             Self::Git(answered) => shown(&answered.question),
             Self::Get(answered) => shown(&answered.question),
             Self::Checkout(answered) => shown(&answered.question),
+            Self::Fetch(answered) => shown(&answered.question),
+            Self::Search(answered) => shown(&answered.question),
         }
     }
 }
@@ -319,5 +325,23 @@ impl forge::HostWithStore<Reads> for Imports {
         source: Source,
     ) -> wasmtime::Result<Result<String, forge::Failure>> {
         ask(accessor, Checkout { source }).await
+    }
+}
+
+impl web::Host for Reads {}
+
+impl web::HostWithStore<Reads> for Imports {
+    async fn fetch(
+        accessor: &Accessor<Reads, Self>,
+        address: String,
+    ) -> wasmtime::Result<Result<web::Page, web::Refusal>> {
+        ask(accessor, Fetch { address }).await
+    }
+
+    async fn search(
+        accessor: &Accessor<Reads, Self>,
+        query: String,
+    ) -> wasmtime::Result<Result<web::Found, web::Refusal>> {
+        ask(accessor, Search { query }).await
     }
 }

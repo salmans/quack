@@ -11,6 +11,7 @@ mod reader;
 mod search;
 mod session;
 mod skill;
+mod web;
 
 pub use bindings::exports::quack::skill::session::{
     Action, Aide, Command, Document, Effect, Manifest, Pick, Pointer, Remark, Way,
@@ -21,10 +22,14 @@ pub use bindings::quack::skill::view::{
     Tone, View,
 };
 pub use bindings::quack::workspace::types::{Failure, Span};
+pub use bindings::quack::workspace::web::{Found, Link};
 pub use error::Error;
 pub use files::Workspace;
 pub use log::Header;
-pub use permit::{Asker, Leave, Permissions, Permit, Request, Secrets, Switch, Want};
+pub use permit::{
+    Asker, Consent, Leave, Permissions, Permit, Request, Secrets, Sites, Switch, Want, Wanted,
+};
 pub use reader::{Caller, Reader};
 pub use session::{Difference, Divergence, During, Position, Replayed, Session};
 pub use skill::Runtime;
+pub use web::Finder;

@@ -14,7 +14,7 @@ use crate::{
     script::Scripted,
 };
 
-const PROGRAM: &str = "claude";
+pub(crate) const PROGRAM: &str = "claude";
 const GRACE: Duration = Duration::from_secs(5);
 const STDERR_LINES: usize = 20;
 
@@ -147,23 +147,15 @@ struct Process {
 
 impl Process {
     fn spawn(mut command: Command, session: Session, tools: ToolServer) -> Result<Link, Error> {
-        for (key, _) in std::env::vars_os() {
-            if key.to_str().is_some_and(inherited) {
-                command.env_remove(&key);
-            }
-        }
+        apart(&mut command);
         command
-            .env_remove("ANTHROPIC_API_KEY")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => {
-                Error::NotFound(command.as_std().get_program().to_string_lossy().into())
-            }
-            _ => Error::Spawn(e),
-        })?;
+        let mut child = command
+            .spawn()
+            .map_err(|error| Error::spawning(&command, error))?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -283,6 +275,17 @@ impl Process {
             let _ = child.kill().await;
         }
     }
+}
+
+/// Starts the command apart from any Claude Code session quack itself runs in, and on the owner's
+/// subscription.
+pub(crate) fn apart(command: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(inherited) {
+            command.env_remove(&key);
+        }
+    }
+    command.env_remove("ANTHROPIC_API_KEY");
 }
 
 /// Variables a parent Claude Code session sets, which would change how the child behaves.

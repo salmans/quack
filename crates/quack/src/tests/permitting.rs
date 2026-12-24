@@ -24,7 +24,17 @@ impl Bench {
         let inbox = self.inbox.clone();
         let session = self.core.session_mut();
         let reader = session.reader(caller, core::asker(caller, inbox.clone()));
-        let reading = ["Read", "Grep", "Glob", "git"].map(String::from).to_vec();
+        let reading = ["Read", "Grep", "Glob", "git", "fetch_page", "search_web"]
+            .map(String::from)
+            .to_vec();
+        let reader = reader.finding(std::sync::Arc::new(|query| {
+            Box::pin(async move {
+                Ok(host::Found {
+                    links: Vec::new(),
+                    summary: format!("Looked for {query}."),
+                })
+            })
+        }));
         let serving = core::serve(inbox, reader, reading);
         let tool = tool.parse().unwrap();
         tokio::spawn(async move { serving.call(tool, args.to_string()).await })
@@ -142,12 +152,12 @@ async fn leave_for_the_session_covers_the_project_but_never_a_secret() {
         "{shown}"
     );
     for name in [
-        "code", "outside", "folders", "never", "git", "github", "session",
+        "code", "outside", "folders", "never", "git", "github", "web", "sites", "session",
     ] {
         assert!(shown.contains(name), "{name} is not in\n{shown}");
     }
-    bench.keys(&[KeyCode::Up; 9]).await;
-    bench.keys(&[KeyCode::Down; 6]).await;
+    bench.keys(&[KeyCode::Up; 10]).await;
+    bench.keys(&[KeyCode::Down; 8]).await;
     bench.keys(&[KeyCode::Delete, KeyCode::Esc]).await;
     let again = bench.reads(Caller::Agent, "Read", file(&project.join("src/lib.rs")));
     bench.drain().await;
@@ -221,4 +231,64 @@ async fn what_was_read_and_allowed_is_written_beside_the_session() {
     );
     assert_eq!(line["asked"][0]["allowed"], true);
     assert!(!access.contains("beyond"), "{access}");
+}
+
+#[tokio::test]
+async fn each_search_of_the_web_is_shown_word_for_word_and_agreed_to_once() {
+    let (mut bench, _dir, _) = bench(Script::new()).await;
+    let query = serde_json::json!({"query": "serde   untagged enum error"});
+    for _ in 0..2 {
+        let call = bench.reads(Caller::Agent, "search_web", query.clone());
+        bench.drain().await;
+        let shown = bench.text();
+        assert!(
+            shown.contains("The agent asks to search the web for"),
+            "{shown}"
+        );
+        assert!(shown.contains("│ serde untagged enum error "), "{shown}");
+        // Leave for longer is not offered, and not given when it is asked for.
+        assert!(!shown.contains("M-2") && !shown.contains("M-3"), "{shown}");
+        bench.meta('2').await;
+        assert!(!call.is_finished());
+        bench.meta('1').await;
+        let found = answered(call).await.unwrap();
+        assert!(
+            found.contains("Looked for serde untagged enum error."),
+            "{found}"
+        );
+    }
+    bench.drain().await;
+    let said = bench.said();
+    assert!(said.contains("search_web \"serde"), "{said}");
+}
+
+#[tokio::test]
+async fn a_page_is_asked_about_by_its_whole_address_and_the_web_can_be_turned_off() {
+    let (mut bench, _dir, _) = bench(Script::new()).await;
+    let page = serde_json::json!({"address": "https://example.com/a?b=c#d"});
+    let call = bench.reads(Caller::Agent, "fetch_page", page.clone());
+    bench.drain().await;
+    let shown = bench.text();
+    assert!(
+        shown.contains("The agent asks to open a page of the web"),
+        "{shown}"
+    );
+    assert!(shown.contains("https://example.com/a?b=c "), "{shown}");
+    bench.line("/deny").await;
+    let refused = answered(call).await.unwrap_err();
+    assert!(refused.contains("did not agree"), "{refused}");
+
+    bench.line("/permissions").await;
+    bench.keys(&[KeyCode::Down; 6]).await;
+    bench.keys(&[KeyCode::Right, KeyCode::Esc]).await;
+    for (tool, args) in [
+        ("fetch_page", page),
+        ("search_web", serde_json::json!({"query": "serde"})),
+    ] {
+        let call = bench.reads(Caller::Agent, tool, args);
+        let refused = answered(call).await.unwrap_err();
+        assert!(refused.contains("turned the web off"), "{refused}");
+    }
+    let kept = config::read(&bench.shelf.config()).await.unwrap();
+    assert_eq!(kept.web, Some(host::Consent::Refused));
 }

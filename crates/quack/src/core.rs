@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use agent::{Builtin, Event, Handler, Outcome, ToolName};
 use host::{
-    Action, Asker, Body, Caller, Delta, Document, Effect, Error, Excerpt, Failure, Manifest,
-    Pointer, Reader as Reads, Remark, Request, Session, Span, View, Want as Wanted,
+    Action, Asker, Body, Caller, Delta, Document, Effect, Error, Excerpt, Failure, Finder, Link,
+    Manifest, Pointer, Reader as Reads, Remark, Request, Session, Span, View, Want as Access,
+    Wanted,
 };
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use tokio::sync::{mpsc, oneshot};
-use tui::{Answer, Dial, Intent, Question, Reading, Screen, Takes, Transcript, Turn};
+use tui::{Answer, Dial, Intent, Question, Reading, Screen, Subject, Takes, Transcript, Turn};
 
 use crate::arrangement::Place;
 use crate::clipboard;
@@ -260,6 +261,22 @@ pub(crate) fn asker(caller: Caller, inbox: mpsc::UnboundedSender<Input>) -> Aske
     Arc::new(move |request| {
         // With the core gone the request is dropped, which refuses it.
         let _sent = inbox.send(Input::Ask(caller, request));
+    })
+}
+
+/// Searches the web on the owner's subscription, for a query they have agreed to.
+pub(crate) fn finder() -> Finder {
+    Arc::new(|query| {
+        Box::pin(async move {
+            let found = agent::search(&query)
+                .await
+                .map_err(|error| format!("{error}."))?;
+            let link = |(title, address)| Link { title, address };
+            Ok(host::Found {
+                links: found.links.into_iter().map(link).collect(),
+                summary: found.summary,
+            })
+        })
     })
 }
 
@@ -718,14 +735,28 @@ impl Core {
                 Caller::Agent => "agent",
                 Caller::Aide => "aide",
             };
-            let does = match request.want {
-                Wanted::Read => "read",
-                Wanted::Search => "search",
+            let (does, what, folder) = match &request.wanted {
+                Wanted::Path { path, folder, want } => {
+                    let does = match want {
+                        Access::Read => "read",
+                        Access::Search => "search",
+                    };
+                    let folder = folder.as_deref().map(short);
+                    (does, Subject::Path(short(path)), folder)
+                }
+                Wanted::Page(address) => (
+                    "open a page of the web",
+                    Subject::Whole(address.clone()),
+                    None,
+                ),
+                Wanted::Search(query) => {
+                    ("search the web for", Subject::Whole(query.clone()), None)
+                }
             };
             Question {
                 wants: format!("The {who} asks to {does}"),
-                path: short(&request.path),
-                folder: request.folder.as_deref().map(short),
+                what,
+                folder,
                 more: self.requests.len() - 1,
             }
         });
@@ -737,7 +768,10 @@ impl Core {
         let Some((_, request)) = self.requests.pop_front() else {
             return;
         };
-        let folder = request.folder.clone();
+        let folder = match &request.wanted {
+            Wanted::Path { folder, .. } => folder.clone(),
+            Wanted::Page(_) | Wanted::Search(_) => None,
+        };
         match (answer, folder) {
             (Answer::No, _) => request.refuse(),
             (Answer::Once, _) | (_, None) => request.allow(),

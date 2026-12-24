@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -6,13 +7,25 @@ use serde::{Deserialize, Serialize};
 use crate::bindings::quack::workspace::types::{Failure, Span};
 use crate::permit::{Gate, Want};
 use crate::read::{Answered, Import, Read};
+use crate::web::Finder;
 
 /// A read-only view of the directory under review, and of what else the owner lets the agent
 /// read.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Workspace {
     root: PathBuf,
     gate: Gate,
+    /// What searches the web, where something does.
+    finder: Option<Finder>,
+}
+
+impl fmt::Debug for Workspace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Workspace")
+            .field("root", &self.root)
+            .field("gate", &self.gate)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A path to be read: one the gate let through, or one the owner is shown.
@@ -23,6 +36,7 @@ impl Workspace {
         Ok(Self {
             root: root.as_ref().canonicalize()?,
             gate: Gate::default(),
+            finder: None,
         })
     }
 
@@ -31,6 +45,7 @@ impl Workspace {
         Self {
             root: root.to_owned(),
             gate: Gate::default(),
+            finder: None,
         }
     }
 
@@ -47,7 +62,20 @@ impl Workspace {
         Self {
             root: self.root.clone(),
             gate,
+            finder: self.finder.clone(),
         }
+    }
+
+    /// The same view, with the web searched by `finder`.
+    pub(crate) fn finding(self, finder: Finder) -> Self {
+        Self {
+            finder: Some(finder),
+            ..self
+        }
+    }
+
+    pub(crate) fn finder(&self) -> Option<&Finder> {
+        self.finder.as_ref()
     }
 
     /// Every line of a file, for showing it to the owner, whom nothing is kept from.

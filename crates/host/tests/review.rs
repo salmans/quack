@@ -170,6 +170,8 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
             "Grep",
             "Glob",
             "git",
+            "fetch_page",
+            "search_web",
         ]
     );
     for tool in &manifest.tools {

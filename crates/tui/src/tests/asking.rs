@@ -4,13 +4,13 @@
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::fixture::{key, meta, render, screen, view};
-use crate::{Answer, Intent, Question, Screen};
+use crate::{Answer, Intent, Question, Screen, Subject};
 
 fn asked(folder: Option<&str>) -> Screen {
     let mut screen = screen(100, 30, view("walk").code(43, 58).build());
     screen.question(Some(Question {
         wants: "The agent asks to read".into(),
-        path: "~/.cargo/registry/src/index/serde-1.0.0/src/lib.rs".into(),
+        what: Subject::Path("~/.cargo/registry/src/index/serde-1.0.0/src/lib.rs".into()),
         folder: folder.map(str::to_owned),
         more: 2,
     }));
@@ -107,7 +107,7 @@ fn a_long_path_keeps_its_end_on_a_narrow_screen() {
     let mut screen = asked(Some("/dep"));
     screen.question(Some(Question {
         wants: "The agent asks to read".into(),
-        path: format!("/{}src/lib.rs", "deep/".repeat(20)),
+        what: Subject::Path(format!("/{}src/lib.rs", "deep/".repeat(20))),
         folder: None,
         more: 0,
     }));
@@ -115,4 +115,47 @@ fn a_long_path_keeps_its_end_on_a_narrow_screen() {
     let shown = render(&screen);
     let kept = shown.contains("│ …") && shown.contains("/src/lib.rs │");
     assert!(kept, "{shown}");
+}
+
+#[test]
+fn an_address_is_shown_to_its_last_character_or_cannot_be_agreed_to() {
+    let mut screen = screen(80, 24, view("walk").code(43, 58).build());
+    let address = format!("https://a.org/{}END", "0123456789".repeat(40));
+    screen.question(Some(Question {
+        wants: "The agent asks to open a page".into(),
+        what: Subject::Whole(address.clone()),
+        folder: None,
+        more: 0,
+    }));
+    let shown = render(&screen);
+    let rows = shown.lines().filter_map(|row| row.strip_prefix("│ "));
+    let joined: String = rows
+        .map(|row| row.trim_end_matches('│').trim_end())
+        .collect();
+    assert!(joined.contains(&address), "{shown}");
+    assert!(
+        shown.contains("M-1  allow this once") && !shown.contains("M-2"),
+        "{shown}"
+    );
+    assert_eq!(
+        click(&mut screen, "allow this once"),
+        Some(Intent::Answer(Answer::Once))
+    );
+    assert_eq!(screen.press(meta('1')), Some(Intent::Answer(Answer::Once)));
+
+    screen.question(Some(Question {
+        wants: "The agent asks to search the web for".into(),
+        what: Subject::Whole("型".repeat(300)),
+        folder: None,
+        more: 0,
+    }));
+    screen.resize(60, 16);
+    let shown = render(&screen);
+    assert!(
+        shown.contains("larger") && !shown.contains("M-1  allow"),
+        "{shown}"
+    );
+    assert_eq!(screen.press(meta('1')), None);
+    assert_eq!(typed(&mut screen, "/allow"), None);
+    assert_eq!(screen.press(meta('0')), Some(Intent::Answer(Answer::No)));
 }

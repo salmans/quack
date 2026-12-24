@@ -55,7 +55,7 @@ async fn a_mistake_in_the_config_file_stops_quack_with_one_sentence() {
         format!(
             "The config file {} has a mistake on line 2. There is no setting named \"folow\"; \
              the settings are model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent, \
-             motion, reads, code, outside, folders, never, git and github.",
+             motion, reads, code, outside, folders, never, git, github, web and sites.",
             path.display()
         )
     );

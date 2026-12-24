@@ -12,21 +12,33 @@ use crate::keymap::{self, Op};
 use crate::layout::{self, Placement};
 use crate::screen::Screen;
 use crate::style::Role;
-use crate::wrap::shorten;
+use crate::wrap::{shorten, wrap};
 
 /// The widest the box is.
 const WIDTH: u16 = 100;
 
+const CRAMPED: &str = "Make the window larger to read all of it; until then it can only be denied.";
+
 /// What an agent asks the owner's leave for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
-    /// Who asks and to do what, such as `The agent asks to read`.
+    /// Who asks to do what, such as `The agent asks to read`.
     pub wants: String,
-    pub path: String,
+    pub what: Subject,
     /// The directory that leave for longer than this once covers, when there is one.
     pub folder: Option<String>,
     /// How many more wait behind it.
     pub more: usize,
+}
+
+/// What the question is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Subject {
+    /// A path, of which the end is enough where it is too long for a line.
+    Path(String),
+    /// Text that leaves the owner's machine as it stands. It can be agreed to only where all of
+    /// it is in sight.
+    Whole(String),
 }
 
 /// The owner's answer.
@@ -62,11 +74,15 @@ impl Answer {
     }
 }
 
-impl Question {
-    fn answers(&self) -> Vec<(Op, String)> {
-        let offered = |(op, leave): (Op, Answer)| Some((op, leave.meaning(self)?));
-        ANSWERS.into_iter().filter_map(offered).collect()
-    }
+/// The box as it lies on the screen.
+struct Laid {
+    outer: Rect,
+    inner: Rect,
+    /// What is asked about, in rows.
+    what: Vec<String>,
+    answers: Vec<(Op, String)>,
+    /// Whether there is no room for all that the owner must read.
+    cramped: bool,
 }
 
 impl Screen {
@@ -82,8 +98,16 @@ impl Screen {
             return None;
         };
         let (_, leave) = ANSWERS.into_iter().find(|(own, _)| *own == op)?;
+        let hidden = match question.what {
+            Subject::Path(_) => false,
+            Subject::Whole(_) => lay(self).is_none_or(|laid| laid.cramped),
+        };
+        if hidden && leave != Answer::No {
+            self.notice(CRAMPED);
+            return None;
+        }
         if leave.meaning(question).is_none() {
-            self.notice("Leave for that directory would cover too much, so it is given once only.");
+            self.notice("Leave for this is given once only.");
             return None;
         }
         Some(Intent::Answer(leave))
@@ -91,33 +115,43 @@ impl Screen {
 
     /// What a click on the box answers, or none when it is outside it.
     pub(crate) fn asked(&mut self, at: Position) -> Option<Option<Intent>> {
-        let (outer, rows) = place(self)?;
-        if !outer.contains(at) {
+        let laid = lay(self)?;
+        if !laid.outer.contains(at) {
             return None;
         }
-        let row = usize::from(at.y.saturating_sub(rows.y));
-        let op = self
-            .question
-            .as_ref()?
-            .answers()
-            .get(row.checked_sub(1)?)?
-            .0;
+        let row = usize::from(at.y.saturating_sub(laid.inner.y));
+        let op = laid.answers.get(row.checked_sub(laid.what.len())?)?.0;
         Some(self.answer(op))
     }
 }
 
-/// The box over the input line and what is inside its frame, while something is asked.
-fn place(screen: &Screen) -> Option<(Rect, Rect)> {
+/// The box over the input line, while something is asked.
+fn lay(screen: &Screen) -> Option<Laid> {
     let question = screen.question.as_ref()?;
     let Placement::Fits(areas) = layout::place(screen.area, screen) else {
         return None;
     };
-    let height = u16::try_from(question.answers().len()).ok()? + 3;
-    let height = height.min(areas.input.y.saturating_sub(screen.area.y));
+    let width = areas.input.width.min(WIDTH);
+    let within = usize::from(width.saturating_sub(4));
+    let mut what = match &question.what {
+        Subject::Path(path) => vec![tail(path, within)],
+        Subject::Whole(text) => wrap(text, within),
+    };
+    let offered = |(op, leave): (Op, Answer)| Some((op, leave.meaning(question)?));
+    let mut answers: Vec<_> = ANSWERS.into_iter().filter_map(offered).collect();
+    let room = usize::from(areas.input.y.saturating_sub(screen.area.y)).saturating_sub(2);
+    let whole = matches!(question.what, Subject::Whole(_));
+    let cramped = whole && what.len() + answers.len() > room;
+    if cramped {
+        answers.retain(|(op, _)| *op == Op::Deny);
+        what.truncate(room.saturating_sub(2));
+        what.push(shorten(CRAMPED, within));
+    }
+    let height = u16::try_from((what.len() + answers.len()).min(room) + 2).ok()?;
     let outer = Rect {
         x: areas.input.x,
         y: areas.input.y - height,
-        width: areas.input.width.min(WIDTH),
+        width,
         height,
     };
     let inner = Rect {
@@ -126,18 +160,24 @@ fn place(screen: &Screen) -> Option<(Rect, Rect)> {
         width: outer.width.saturating_sub(4),
         height: outer.height.saturating_sub(2),
     };
-    Some((outer, inner))
+    Some(Laid {
+        outer,
+        inner,
+        what,
+        answers,
+        cramped,
+    })
 }
 
 pub(crate) fn draw(buf: &mut Buffer, screen: &Screen) {
-    let (Some(question), Some((outer, inner))) = (&screen.question, place(screen)) else {
+    let (Some(question), Some(laid)) = (&screen.question, lay(screen)) else {
         return;
     };
     let more = match question.more {
         0 => String::new(),
         n => format!(" {n} more after this ─"),
     };
-    Clear.render(outer, buf);
+    Clear.render(laid.outer, buf);
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Role::Accent.style())
@@ -146,13 +186,10 @@ pub(crate) fn draw(buf: &mut Buffer, screen: &Screen) {
             Role::Accent.style(),
         ))
         .title(Line::from(Span::styled(more, Role::Quiet.style())).right_aligned())
-        .render(outer, buf);
-    let width = usize::from(inner.width);
-    let path = Line::from(Span::styled(
-        tail(&question.path, width),
-        Role::Strong.style(),
-    ));
-    let answers = question.answers();
+        .render(laid.outer, buf);
+    let width = usize::from(laid.inner.width);
+    let what = laid.what.into_iter();
+    let what = what.map(|row| Line::from(Span::styled(row, Role::Strong.style())));
     let answer = |(op, meaning): (Op, String)| {
         let key = keymap::keys(op).into_iter().next().unwrap_or_default();
         let room = width.saturating_sub(key.chars().count() + 2);
@@ -162,12 +199,12 @@ pub(crate) fn draw(buf: &mut Buffer, screen: &Screen) {
             Span::styled(shorten(&meaning, room), Role::Text.style()),
         ])
     };
-    let lines = std::iter::once(path).chain(answers.into_iter().map(answer));
-    for (line, y) in lines.zip(inner.top()..inner.bottom()) {
+    let lines = what.chain(laid.answers.into_iter().map(answer));
+    for (line, y) in lines.zip(laid.inner.top()..laid.inner.bottom()) {
         let row = Rect {
             y,
             height: 1,
-            ..inner
+            ..laid.inner
         };
         line.render(row, buf);
     }

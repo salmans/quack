@@ -10,9 +10,10 @@ use tokio::io::AsyncWriteExt;
 
 use crate::error::Error;
 use crate::files::Workspace;
-use crate::permit::{Answer, Asker, Gate};
+use crate::permit::{Answer, Asker, Gate, Thing};
 use crate::read::Recorder;
 use crate::skill::Program;
+use crate::web::Finder;
 
 /// The file in the session's directory that says what was read, a line for each call.
 const ACCESS: &str = "access.jsonl";
@@ -49,7 +50,8 @@ struct Access<'a> {
 
 #[derive(Serialize)]
 struct Asked {
-    path: PathBuf,
+    #[serde(flatten)]
+    thing: Thing,
     allowed: bool,
 }
 
@@ -70,6 +72,12 @@ impl Reader {
         }
     }
 
+    /// The same, with searches of the web answered by `finder`.
+    pub fn finding(mut self, finder: Finder) -> Self {
+        self.workspace = self.workspace.finding(finder);
+        self
+    }
+
     /// Runs one call. What it read is on disk before its result is handed back.
     pub async fn call(&self, tool: &str, args: &str) -> Result<Result<String, String>, Error> {
         let permit = self.workspace.gate().permit().clone();
@@ -77,8 +85,8 @@ impl Reader {
         let recorder = Recorder::new(self.workspace.through(gate.clone()));
         let mut skill = self.program.start().await?;
         let (result, reads) = skill.call_reading(tool, args, recorder.into()).await;
-        let asked = gate.asked().into_iter().map(|(path, answer)| Asked {
-            path,
+        let asked = gate.asked().into_iter().map(|(thing, answer)| Asked {
+            thing,
             allowed: answer == Answer::Yes,
         });
         let access = Access {

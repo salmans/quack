@@ -1,0 +1,45 @@
+package quack:workspace@0.1.0;
+
+/// The web, read-only. The owner is asked about every page and search, but for pages of the sites
+/// they trust, so only a tool that only reads reaches it.
+interface web {
+  record page {
+    /// Where the page was in the end, after the site sent the request on.
+    address: string,
+    /// Its media type, such as `text/html`.
+    kind: string,
+    text: string,
+    /// Whether there was more than the host gives.
+    cut: bool,
+  }
+
+  record link {
+    title: string,
+    address: string,
+  }
+
+  record found {
+    links: list<link>,
+    /// What the search engine's model made of the pages. It can be wrong.
+    summary: string,
+  }
+
+  variant refusal {
+    /// The address or the search is not one the host sends; the sentence says why.
+    not-allowed(string),
+    /// The owner said no, or could not be asked.
+    refused,
+    /// The site answered with this status in place of a page.
+    status(u16),
+    /// The page is of this media type, which is no text.
+    not-text(string),
+    failed(string),
+    /// It took longer than this many seconds and was stopped.
+    too-slow(u32),
+  }
+
+  /// The page at an `https` address. A move within its site is followed; one to another site is
+  /// asked about as a page of its own.
+  fetch: async func(address: string) -> result<page, refusal>;
+  search: async func(query: string) -> result<found, refusal>;
+}

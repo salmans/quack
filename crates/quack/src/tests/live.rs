@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use agent::{Agent, Event, Model, ToolName, ToolServer};
 use host::Body;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
 
 use super::{Bench, Shelf, fixture};
@@ -288,6 +289,44 @@ async fn a_second_look_says_what_became_of_each_finding() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription and opens a page of the web"]
+async fn the_agent_searches_the_web_and_opens_a_page_as_the_owner_agrees_to_each() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("gate.rs"), GATE).unwrap();
+    let calls = Calls::default();
+    let mut bench = haiku(repo.path(), &calls).await;
+    let line = "Before any review: search the web once for the documentation of Rust's \
+                std::collections::VecDeque, then open its page on doc.rust-lang.org, whole and without \
+                `about`, and tell me in \
+                one line what push_back does. Propose no plan yet.";
+    assert!(matches!(bench.line(line).await, Flow::Go));
+    let mut agreed = 0;
+    while !bench.core.idle() {
+        let input = bench.next(TURN).await;
+        assert!(matches!(bench.core.handle(input).await, Flow::Go));
+        let shown = bench.text();
+        if shown.contains("asks to") {
+            eprintln!("{shown}");
+            let key = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT);
+            bench.key(key).await;
+            agreed += 1;
+        }
+    }
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    for (tool, args, result) in calls.iter() {
+        let said: String = format!("{result:?}").chars().take(700).collect();
+        eprintln!("--- call {tool} {args}\n    -> {said}");
+    }
+    let had = |tool: &str| {
+        let mut calls = calls.iter();
+        calls.any(|(name, _, result)| name == tool && result.is_ok())
+    };
+    assert!(had("search_web") && had("fetch_page"));
+    // A long page reaches the agent itself, and not as a file it must ask to read.
+    assert_eq!(agreed, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "runs the real claude CLI on the subscription"]
 async fn the_agent_waits_minutes_for_leave_and_then_reads_the_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -377,6 +416,7 @@ pub(super) async fn opened(repo: &Path, calls: &Calls, commands: Vec<String>) ->
     let (inbox, inputs) = mpsc::unbounded_channel();
     let agent = host::Caller::Agent;
     let reader = session.reader(agent, core::asker(agent, inbox.clone()));
+    let reader = reader.finding(core::finder());
     let serving = core::serve(inbox.clone(), reader, terms.kit.reading.clone());
     let tools = ToolServer::start(terms.kit.tools.clone(), recording(serving, calls.clone()))
         .await

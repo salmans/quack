@@ -6,5 +6,6 @@ world skill {
   import quack:workspace/search@0.1.0;
   import quack:workspace/history@0.1.0;
   import quack:workspace/forge@0.1.0;
+  import quack:workspace/web@0.1.0;
   export session;
 }

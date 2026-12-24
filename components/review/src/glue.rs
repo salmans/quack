@@ -8,9 +8,10 @@ use crate::bindings::exports::quack::skill::session::{Action, Effect, Guest, Man
 use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
-use crate::bindings::quack::reading::toolbox;
+use crate::bindings::quack::reading::toolbox as reading;
 use crate::bindings::quack::skill::view::View;
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
+use crate::bindings::quack::web::toolbox as web;
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
 use crate::inner::{
@@ -203,11 +204,17 @@ impl Reads for Imports {
 
 impl Toolbox for Imports {
     fn tools(&self) -> Vec<Tool> {
-        toolbox::tools()
+        let mut tools = reading::tools();
+        tools.extend(web::tools());
+        tools
     }
 
     async fn call(&self, name: &str, args: &str) -> Result<String, String> {
-        toolbox::call(name.to_owned(), args.to_owned()).await
+        let (name, args) = (name.to_owned(), args.to_owned());
+        match web::tools().iter().any(|tool| tool.name == name) {
+            true => web::call(name, args).await,
+            false => reading::call(name, args).await,
+        }
     }
 }
 

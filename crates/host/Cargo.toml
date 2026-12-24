@@ -8,10 +8,11 @@ publish.workspace = true
 
 [dependencies]
 wasmtime.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 ignore.workspace = true
 globset.workspace = true
 regex.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 humantime.workspace = true

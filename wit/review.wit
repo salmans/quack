@@ -8,6 +8,7 @@ world review {
   import quack:feedback/reads@0.1.0;
   import quack:change/pulls@0.1.0;
   import quack:reading/toolbox@0.1.0;
+  import quack:web/toolbox@0.1.0;
   import quack:workspace/history@0.1.0;
   export quack:skill/session@0.1.0;
 }

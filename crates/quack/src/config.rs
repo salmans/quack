@@ -365,7 +365,7 @@ mod tests {
                 2,
                 "There is no setting named \"colour\"; the settings are model, follow, theme, \
                  highlight, zoom, changes, depth, aide, blind, accent, motion, reads, code, \
-                 outside, folders, never, git and github.",
+                 outside, folders, never, git, github, web and sites.",
             ),
             (
                 "\n\ntheme = \"dim\"",

@@ -59,6 +59,9 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 - Claude Code gives up on a request to an HTTP server after 60 s, and on an idle call after 5 minutes. A tool
   may wait for the owner's leave, so the server's entry in `--mcp-config` has a `timeout` of a day, in
   milliseconds, which raises both.
+- An answer longer than 50,000 characters is saved to a file under `~/.claude/projects/` and the agent is told its
+  path, which it would then have to ask the owner to read. Each tool in `tools/list` therefore carries
+  `_meta["anthropic/maxResultSizeChars"]`, which raises that to more than any tool gives.
 - Each `tools/call` carries `_meta["claudecode/toolUseId"]`, equal to the `tool_use` id on stdout.
 - The handler runs 2 to 5 ms after the `tool_use` block completes on stdout, always after the `assistant` event.
 - Tools are declared at run time from a skill's manifest (name, description, JSON Schema), so the server

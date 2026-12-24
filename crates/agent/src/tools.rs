@@ -7,7 +7,7 @@ use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
-        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+        ListToolsResult, MetaObject, PaginatedRequestParams, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
     transport::streamable_http_server::{
@@ -25,6 +25,10 @@ const SERVER: &str = "skill";
 
 /// How long the agent waits for a tool to answer. A tool may wait for the owner, who may be away.
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The longest answer the agent is given as it is, in characters. A longer one it is told to read
+/// from a file, which is outside the review and so would be asked of the owner.
+const LONGEST: usize = 200_000;
 
 /// A tool name: 1 to 64 ASCII letters, digits, `_` or `-`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -92,11 +96,14 @@ impl Tool {
     }
 
     fn mcp(&self) -> rmcp::model::Tool {
+        let mut meta = MetaObject::new();
+        meta.insert("anthropic/maxResultSizeChars".into(), json!(LONGEST));
         rmcp::model::Tool::new(
             self.name.to_string(),
             self.description.clone(),
             self.schema.clone(),
         )
+        .with_meta(meta)
     }
 }
 
@@ -361,6 +368,8 @@ mod tests {
             .map(|t| t["name"].clone())
             .collect();
         assert_eq!(names, [json!("echo"), json!("count")]);
+        let longest = &listed["tools"][0]["_meta"]["anthropic/maxResultSizeChars"];
+        assert_eq!(*longest, json!(LONGEST));
         assert_eq!(
             listed["tools"][1]["inputSchema"],
             serde_json::from_str::<Value>(schema).unwrap()

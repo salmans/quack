@@ -17,7 +17,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use agent::Model;
-use host::{Leave, Permissions, Secrets, Switch};
+use host::{Consent, Leave, Permissions, Secrets, Sites, Switch};
 use tui::{Motion, Theme, Tint};
 
 use crate::follow::Choice;
@@ -44,6 +44,8 @@ pub(crate) enum Key {
     Never,
     Git,
     GitHub,
+    Web,
+    Sites,
 }
 
 /// The box a setting is shown and changed in.
@@ -225,6 +227,8 @@ pub(crate) struct Values {
     pub(crate) never: Option<Secrets>,
     pub(crate) git: Option<Switch>,
     pub(crate) github: Option<Switch>,
+    pub(crate) web: Option<Consent>,
+    pub(crate) sites: Option<Sites>,
 }
 
 /// Where a setting in force came from.
@@ -278,6 +282,8 @@ pub(crate) struct Settings {
     pub(crate) never: Setting<Secrets>,
     pub(crate) git: Setting<Switch>,
     pub(crate) github: Setting<Switch>,
+    pub(crate) web: Setting<Consent>,
+    pub(crate) sites: Setting<Sites>,
 }
 
 impl Zooms {
@@ -320,7 +326,7 @@ impl Default for Zooms {
 }
 
 impl Key {
-    pub(crate) const ALL: [Key; 18] = [
+    pub(crate) const ALL: [Key; 20] = [
         Key::Model,
         Key::Follow,
         Key::Theme,
@@ -339,13 +345,20 @@ impl Key {
         Key::Never,
         Key::Git,
         Key::GitHub,
+        Key::Web,
+        Key::Sites,
     ];
 
     pub(crate) fn group(self) -> Group {
         match self {
-            Key::Code | Key::Outside | Key::Folders | Key::Never | Key::Git | Key::GitHub => {
-                Group::Permissions
-            }
+            Key::Code
+            | Key::Outside
+            | Key::Folders
+            | Key::Never
+            | Key::Git
+            | Key::GitHub
+            | Key::Web
+            | Key::Sites => Group::Permissions,
             Key::Model
             | Key::Follow
             | Key::Theme
@@ -381,6 +394,8 @@ impl Key {
             Key::Never => "never",
             Key::Git => "git",
             Key::GitHub => "github",
+            Key::Web => "web",
+            Key::Sites => "sites",
         }
     }
 
@@ -410,6 +425,8 @@ impl Key {
             Key::Never => "QUACK_NEVER",
             Key::Git => "QUACK_GIT",
             Key::GitHub => "QUACK_GITHUB",
+            Key::Web => "QUACK_WEB",
+            Key::Sites => "QUACK_SITES",
         }
     }
 
@@ -480,6 +497,15 @@ impl Key {
             Key::GitHub => {
                 "Whether the agent reads pull requests from GitHub, with your sign-in: on or off."
             }
+            Key::Web => {
+                "Whether the agent asks you for pages and searches of the web, each time and one by \
+                 one, or has none: ask or deny."
+            }
+            Key::Sites => {
+                "Sites whose pages the agent opens without asking, by whole names separated by \
+                 commas, or none. A site learns all that is in an address, so name only those you \
+                 would trust with your code."
+            }
         }
     }
 
@@ -504,6 +530,8 @@ impl Key {
             Key::Never => ".env, *.pem, secrets",
             Key::Git => "off",
             Key::GitHub => "off",
+            Key::Web => "deny",
+            Key::Sites => "docs.rs, doc.rust-lang.org",
         }
     }
 
@@ -511,9 +539,14 @@ impl Key {
     pub(crate) fn effect(self) -> &'static str {
         match self {
             Key::Theme | Key::Zoom | Key::Changes | Key::Accent | Key::Motion => "at once",
-            Key::Code | Key::Outside | Key::Folders | Key::Never | Key::Git | Key::GitHub => {
-                "at once"
-            }
+            Key::Code
+            | Key::Outside
+            | Key::Folders
+            | Key::Never
+            | Key::Git
+            | Key::GitHub
+            | Key::Web
+            | Key::Sites => "at once",
             Key::Highlight => "at once here, and in Emacs when it next starts to follow",
             Key::Model | Key::Aide | Key::Follow | Key::Reads => "from the next time quack starts",
             Key::Depth | Key::Blind => "for the next new review",
@@ -540,7 +573,9 @@ impl Key {
             | Key::Folders
             | Key::Never
             | Key::Git
-            | Key::GitHub => "",
+            | Key::GitHub
+            | Key::Web
+            | Key::Sites => "",
         }
     }
 
@@ -564,6 +599,8 @@ impl Settings {
             secrets: self.never.value.clone(),
             git: self.git.value,
             github: self.github.value,
+            web: self.web.value,
+            sites: self.sites.value.clone(),
         }
     }
 
@@ -626,9 +663,17 @@ impl Settings {
             Key::Code => (Some(word(self.code.value).into()), self.code.source),
             Key::Outside => (Some(word(self.outside.value).into()), self.outside.source),
             Key::Folders => (Some(self.folders.value.spelling()), self.folders.source),
-            Key::Never => (Some(spelled(&self.never.value)), self.never.source),
+            Key::Never => (Some(listed(self.never.value.patterns())), self.never.source),
             Key::Git => (switch(self.git.value == Switch::On), self.git.source),
             Key::GitHub => (switch(self.github.value == Switch::On), self.github.source),
+            Key::Web => {
+                let word = match self.web.value {
+                    Consent::Asked => "ask",
+                    Consent::Refused => "deny",
+                };
+                (Some(word.into()), self.web.source)
+            }
+            Key::Sites => (Some(listed(self.sites.value.names())), self.sites.source),
         }
     }
 }
@@ -655,6 +700,8 @@ impl Values {
             Key::Never => self.never = None,
             Key::Git => self.git = None,
             Key::GitHub => self.github = None,
+            Key::Web => self.web = None,
+            Key::Sites => self.sites = None,
         }
     }
 
@@ -724,12 +771,20 @@ impl Values {
             Key::Outside => self.outside = Some(leave(text, "outside")?),
             Key::Folders => self.folders = Some(Folders::parse(text)?),
             Key::Never => {
-                let patterns = match text {
-                    "none" => Vec::new(),
-                    _ => text.split(',').map(|p| p.trim().to_owned()).collect(),
-                };
-                self.never = Some(Secrets::new(patterns)?);
+                self.never = Some(Secrets::new(list(text))?);
             }
+            Key::Web => {
+                self.web = Some(match text {
+                    "ask" => Consent::Asked,
+                    "deny" => Consent::Refused,
+                    _ => {
+                        return Err(format!(
+                            "The setting web must be ask or deny, and \"{text}\" is neither."
+                        ));
+                    }
+                });
+            }
+            Key::Sites => self.sites = Some(Sites::new(list(text))?),
             Key::Git => self.git = Some(switched(on(text, "git")?)),
             Key::GitHub => self.github = Some(switched(on(text, "github")?)),
             Key::Accent => {
@@ -807,6 +862,8 @@ impl Levels {
             never: settle(each(&levels, |v| v.never.clone()), standard.secrets),
             git: settle(each(&levels, |v| v.git), standard.git),
             github: settle(each(&levels, |v| v.github), standard.github),
+            web: settle(each(&levels, |v| v.web), standard.web),
+            sites: settle(each(&levels, |v| v.sites.clone()), standard.sites),
         }
     }
 }
@@ -827,11 +884,19 @@ fn leave(text: &str, name: &str) -> Result<Leave, String> {
     })
 }
 
-/// The patterns as the owner writes them.
-fn spelled(secrets: &Secrets) -> String {
-    match secrets.patterns() {
+/// The items of a list as the owner writes it: none, or separated by commas.
+fn list(text: &str) -> Vec<String> {
+    match text {
+        "none" => Vec::new(),
+        _ => text.split(',').map(|item| item.trim().to_owned()).collect(),
+    }
+}
+
+/// A list as the owner writes it.
+fn listed(items: &[String]) -> String {
+    match items {
         [] => "none".into(),
-        patterns => patterns.join(", "),
+        items => items.join(", "),
     }
 }
 
@@ -914,6 +979,8 @@ mod tests {
             [".env", "none", "*.pem, x", "y"],
             ["off", "on", "off", "on"],
             ["on", "off", "on", "off"],
+            ["deny", "ask", "deny", "ask"],
+            ["docs.rs", "none", "a.org, b.org", "c.org"],
         ];
         for (key, values_of) in Key::ALL.iter().zip(spelled) {
             values.set(*key, values_of[level]).unwrap();
@@ -962,6 +1029,8 @@ mod tests {
             assert_eq!(Some(settings.never.value), expected.never);
             assert_eq!(Some(settings.git.value), expected.git);
             assert_eq!(Some(settings.github.value), expected.github);
+            assert_eq!(Some(settings.web.value), expected.web);
+            assert_eq!(Some(settings.sites.value), expected.sites);
             for found in [
                 settings.model.source,
                 settings.follow.source,
@@ -1050,6 +1119,14 @@ mod tests {
                     value: Switch::On,
                     source: Source::Default
                 },
+                web: Setting {
+                    value: Consent::Asked,
+                    source: Source::Default
+                },
+                sites: Setting {
+                    value: Sites::default(),
+                    source: Source::Default
+                },
             }
         );
     }
@@ -1103,7 +1180,7 @@ mod tests {
         assert_eq!(
             Key::names(),
             "model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent, motion, \
-             reads, code, outside, folders, never, git and github"
+             reads, code, outside, folders, never, git, github, web and sites"
         );
     }
 

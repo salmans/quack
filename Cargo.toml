@@ -34,6 +34,8 @@ futures-util = { version = "=0.3.34", default-features = false }
 ignore = "=0.4.35"
 globset = "=0.4.22"
 regex = "=1.13.2"
+url = "=2.5.9"
+html2text = { version = "=0.17.4", default-features = false }
 signal-hook = { version = "=0.3.18", default-features = false }
 
 [workspace.lints.rust]

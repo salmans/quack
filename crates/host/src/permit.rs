@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use serde::Serialize;
 use tokio::sync::oneshot;
 
 use crate::bindings::quack::workspace::types::Failure;
+use crate::bindings::quack::workspace::web::Refusal;
+use crate::web::Address;
 
 /// What the owner lets the agent reach, from session to session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +26,9 @@ pub struct Permissions {
     pub secrets: Secrets,
     pub git: Switch,
     pub github: Switch,
+    pub web: Consent,
+    /// Sites whose pages are opened without asking.
+    pub sites: Sites,
 }
 
 /// Whether files are read freely, once the owner has said yes, or not at all.
@@ -38,6 +44,17 @@ pub enum Switch {
     On,
     Off,
 }
+
+/// Whether pages and searches of the web are asked about each time, or refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consent {
+    Asked,
+    Refused,
+}
+
+/// Sites the owner trusts with whatever an address says, each by its whole host name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sites(Vec<String>);
 
 /// Globs for the names of files and directories that are kept from the agent, without regard to
 /// case. One without a slash holds at any depth, and a directory is kept with all it holds.
@@ -62,14 +79,45 @@ pub(crate) enum Answer {
     No,
 }
 
-/// A path the agent waits for the owner's leave to have.
+/// What the owner is asked to let the agent have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    Path {
+        path: PathBuf,
+        /// The directory that leave for the session, or for good, would cover, unless that would
+        /// be the owner's home or more.
+        folder: Option<PathBuf>,
+        want: Want,
+    },
+    /// The page at this address, which the site is told whole.
+    Page(String),
+    /// A search of the web for this text, which the search engine is told whole.
+    Search(String),
+}
+
+/// What the owner was asked about, as the access file has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Thing {
+    Path(PathBuf),
+    Page(String),
+    Search(String),
+}
+
+impl Wanted {
+    fn thing(&self) -> Thing {
+        match self {
+            Self::Path { path, .. } => Thing::Path(path.clone()),
+            Self::Page(address) => Thing::Page(address.clone()),
+            Self::Search(query) => Thing::Search(query.clone()),
+        }
+    }
+}
+
+/// Something the agent waits for the owner's leave to have.
 #[derive(Debug)]
 pub struct Request {
-    pub path: PathBuf,
-    /// The directory that leave for the session, or for good, would cover, unless that would be
-    /// the owner's home or more.
-    pub folder: Option<PathBuf>,
-    pub want: Want,
+    pub wanted: Wanted,
     reply: oneshot::Sender<Answer>,
 }
 
@@ -112,7 +160,7 @@ pub(crate) struct Gate {
     asker: Option<Asker>,
     /// What the owner was asked through this gate, and what they said, which holds for all
     /// that is read through it.
-    asked: Arc<Mutex<Vec<(PathBuf, Answer)>>>,
+    asked: Arc<Mutex<Vec<(Thing, Answer)>>>,
 }
 
 /// How a path stands before anyone is asked.
@@ -135,6 +183,8 @@ impl Default for Permissions {
             secrets: Secrets::default(),
             git: Switch::On,
             github: Switch::On,
+            web: Consent::Asked,
+            sites: Sites::default(),
         }
     }
 }
@@ -221,6 +271,37 @@ impl PartialEq for Secrets {
 
 impl Eq for Secrets {}
 
+impl Sites {
+    /// These sites, or a sentence saying which is none.
+    pub fn new(sites: Vec<String>) -> Result<Self, String> {
+        let wrong = sites.iter().find(|site| {
+            !named(site)
+                || !Address::parse(&format!("https://{site}/")).is_ok_and(|a| a.host() == **site)
+        });
+        match wrong {
+            Some(wrong) => Err(format!(
+                "\"{wrong}\" is not a site. Give its whole name in small letters, such as docs.rs; \
+                 a site's subdomains are sites of their own."
+            )),
+            None => Ok(Self(sites)),
+        }
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.0
+    }
+
+    fn hold(&self, address: &Address) -> bool {
+        self.0.iter().any(|site| site == address.host())
+    }
+}
+
+/// Whether a site is written in the characters of a host name.
+fn named(site: &str) -> bool {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-';
+    site.chars().all(plain)
+}
+
 impl Permit {
     /// Puts these permissions in force from now on.
     pub fn set(&self, permissions: Permissions) {
@@ -249,9 +330,16 @@ impl Permit {
         self.held().standing.clone()
     }
 
-    /// Whether the agent may have the path of this request without the owner being asked.
+    /// Whether the agent may have what this request is for without the owner being asked.
     pub fn covers(&self, root: &Path, request: &Request) -> bool {
-        self.held().judge(root, &request.path) == Standing::Given
+        let held = self.held();
+        match &request.wanted {
+            Wanted::Path { path, .. } => held.judge(root, path) == Standing::Given,
+            Wanted::Page(address) => {
+                Address::parse(address).is_ok_and(|address| held.trusts(&address))
+            }
+            Wanted::Search(_) => false,
+        }
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -281,6 +369,10 @@ impl Held {
         }
     }
 
+    fn trusts(&self, address: &Address) -> bool {
+        self.standing.web == Consent::Asked && self.standing.sites.hold(address)
+    }
+
     // Under the root only the part below it counts, so that where the workspace lies does not
     // keep all of it.
     fn keeps(&self, root: &Path, path: &Path) -> bool {
@@ -303,7 +395,7 @@ impl Gate {
         &self.permit
     }
 
-    pub(crate) fn asked(&self) -> Vec<(PathBuf, Answer)> {
+    pub(crate) fn asked(&self) -> Vec<(Thing, Answer)> {
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -316,35 +408,76 @@ impl Gate {
 
     /// Lets the agent have the path or says why not, asking the owner where they are to be asked.
     pub(crate) async fn pass(&self, root: &Path, path: &Path, want: Want) -> Result<(), Failure> {
-        let answered = self.asked().into_iter().find(|(asked, _)| asked == path);
-        if let Some((_, Answer::Yes)) = answered {
-            return Ok(());
-        }
         let standing = self.permit.held().judge(root, path);
-        let asker = match (standing, &self.asker) {
-            (Standing::Given, _) => return Ok(()),
-            (Standing::Kept, _) => return Err(Failure::Kept),
-            (Standing::Outside, _) => return Err(Failure::OutsideWorkspace),
-            (Standing::Refused, _) | (Standing::Asked, None) => return Err(Failure::Refused),
-            (Standing::Asked, Some(asker)) => asker,
-        };
-        let (reply, answer) = oneshot::channel();
-        asker(Request {
+        match standing {
+            Standing::Given => return Ok(()),
+            Standing::Kept => return Err(Failure::Kept),
+            Standing::Outside => return Err(Failure::OutsideWorkspace),
+            Standing::Refused => return Err(Failure::Refused),
+            Standing::Asked => {}
+        }
+        let wanted = Wanted::Path {
             path: path.to_owned(),
             folder: covering(path, std::env::home_dir().as_deref()),
             want,
-            reply,
-        });
+        };
+        match self.ask(wanted).await {
+            Answer::Yes => Ok(()),
+            Answer::No => Err(Failure::Refused),
+        }
+    }
+
+    /// Lets the agent open the page, once the owner agrees or as one of a site they trust.
+    pub(crate) async fn visit(&self, address: &Address) -> Result<(), Refusal> {
+        self.connected()?;
+        if self.permit.held().trusts(address) {
+            return Ok(());
+        }
+        self.agreed(Wanted::Page(address.to_string())).await
+    }
+
+    /// Lets the agent search the web for this, once the owner agrees.
+    pub(crate) async fn seek(&self, query: &str) -> Result<(), Refusal> {
+        self.connected()?;
+        self.agreed(Wanted::Search(query.to_owned())).await
+    }
+
+    fn connected(&self) -> Result<(), Refusal> {
+        match self.permit.held().standing.web {
+            Consent::Asked => Ok(()),
+            Consent::Refused => Err(Refusal::NotAllowed(
+                "The owner has turned the web off in /permissions.".into(),
+            )),
+        }
+    }
+
+    async fn agreed(&self, wanted: Wanted) -> Result<(), Refusal> {
+        match self.ask(wanted).await {
+            Answer::Yes => Ok(()),
+            Answer::No => Err(Refusal::Refused),
+        }
+    }
+
+    /// The owner's answer, which is no where nobody can ask them. A yes holds for as long as the
+    /// gate does.
+    async fn ask(&self, wanted: Wanted) -> Answer {
+        let thing = wanted.thing();
+        let answered = self.asked().into_iter().find(|(asked, _)| *asked == thing);
+        if let Some((_, Answer::Yes)) = answered {
+            return Answer::Yes;
+        }
+        let Some(asker) = &self.asker else {
+            return Answer::No;
+        };
+        let (reply, answer) = oneshot::channel();
+        asker(Request { wanted, reply });
         // An answer that never comes is a no.
         let answer = answer.await.unwrap_or(Answer::No);
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((path.to_owned(), answer));
-        match answer {
-            Answer::Yes => Ok(()),
-            Answer::No => Err(Failure::Refused),
-        }
+            .push((thing, answer));
+        answer
     }
 }
 
@@ -454,7 +587,7 @@ mod tests {
         let gate = Gate::new(permit.clone(), Some(yes));
         assert_eq!(pass(&gate).await, Ok(()));
         assert_eq!(pass(&gate).await, Ok(()));
-        assert_eq!(gate.asked(), [(path.to_owned(), Answer::Yes)]);
+        assert_eq!(gate.asked(), [(Thing::Path(path.to_owned()), Answer::Yes)]);
         let no: Asker = Arc::new(|request: Request| request.refuse());
         let dropped: Asker = Arc::new(drop);
         for asker in [no, dropped] {
@@ -485,5 +618,57 @@ mod tests {
         }
         let near = covered(Path::new("/home/me/x/a.rs"));
         assert_eq!(near, Some("/home/me/x".into()));
+    }
+
+    #[tokio::test]
+    async fn a_page_is_asked_about_unless_its_very_site_is_trusted_and_a_search_always() {
+        let page = Address::parse("https://docs.rs/serde").unwrap();
+        let other = Address::parse("https://evil.docs.rs/serde").unwrap();
+        let permit = Permit::default();
+        let shut = Gate::new(permit.clone(), None);
+        assert_eq!(shut.visit(&page).await, Err(Refusal::Refused));
+        permit.set(Permissions {
+            sites: Sites::new(vec!["docs.rs".into()]).unwrap(),
+            ..Permissions::default()
+        });
+        assert_eq!(shut.visit(&page).await, Ok(()));
+        assert_eq!(shut.visit(&other).await, Err(Refusal::Refused));
+        assert_eq!(shut.seek("docs.rs").await, Err(Refusal::Refused));
+        let yes: Asker = Arc::new(|request: Request| request.allow());
+        let open = Gate::new(permit.clone(), Some(yes));
+        assert_eq!(open.visit(&other).await, Ok(()));
+        assert_eq!(open.seek("serde").await, Ok(()));
+        let asked = [
+            Thing::Page("https://evil.docs.rs/serde".into()),
+            Thing::Search("serde".into()),
+        ];
+        assert_eq!(open.asked(), asked.map(|thing| (thing, Answer::Yes)));
+        // Turned off, the web is off for a trusted site too.
+        permit.set(Permissions {
+            web: Consent::Refused,
+            ..permit.standing()
+        });
+        for refused in [open.visit(&page).await, open.seek("serde").await] {
+            assert!(
+                matches!(refused, Err(Refusal::NotAllowed(why)) if why.contains("turned the web off"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_site_is_a_whole_host_name() {
+        for wrong in [
+            "",
+            "Docs.rs",
+            "docs.rs/x",
+            "*.rs",
+            "https://docs.rs",
+            "docs.rs:8",
+            "a@docs.rs",
+            "localhost",
+            "10.0.0.1",
+        ] {
+            assert!(Sites::new(vec![wrong.into()]).is_err(), "{wrong:?}");
+        }
     }
 }

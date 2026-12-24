@@ -137,6 +137,7 @@ async fn start(
     let (inbox, mut inputs) = mpsc::unbounded_channel();
     let serve = |caller: Caller, kit: &Kit| {
         let reader = session.reader(caller, core::asker(caller, inbox.clone()));
+        let reader = reader.finding(core::finder());
         core::serve(inbox.clone(), reader, kit.reading.clone())
     };
     let serving = serve(Caller::Agent, &terms.kit);

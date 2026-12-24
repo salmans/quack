@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use host::{
     Action, Asker, Caller, Difference, Divergence, During, Effect, Error, Header, Leave,
-    Permissions, Request, Runtime, Session, Workspace,
+    Permissions, Request, Runtime, Session, Wanted, Workspace,
 };
 use tempfile::TempDir;
 
@@ -613,7 +613,7 @@ async fn a_reading_call_waits_for_the_owner_while_the_session_goes_on() -> Outco
 
     let waiting = peek();
     let request = first(&asked).await;
-    assert_eq!(request.path, path);
+    assert!(matches!(&request.wanted, Wanted::Path { path: asked, .. } if *asked == path));
     assert_eq!(session.call("count", "").await?, Ok("1".into()));
     assert!(!waiting.is_finished());
     request.refuse();

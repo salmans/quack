@@ -100,7 +100,8 @@ quack check [<session id>] [--accept-divergence]
 
 These settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
 `changes`, `depth`, `aide`, `blind`, `accent`, `motion` and `reads`, and what the agent may reach, `code`,
-`outside`, `folders`, `never`, `git` and `github` (see [What the agent may reach](#what-the-agent-may-reach)). Each is taken from the first of these that gives it, most specific first:
+`outside`, `folders`, `never`, `git`, `github`, `web` and `sites` (see
+[What the agent may reach](#what-the-agent-may-reach)). Each is taken from the first of these that gives it, most specific first:
 
 1. the command-line flag, which is `--` and the setting's name, such as `--model`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
@@ -114,7 +115,8 @@ These settings stand from session to session: `model`, `follow`, `theme`, `highl
    suggests, a highlight derived from your Emacs theme, a zoom on the feedback and the batch,
    marks on what a change altered, a standard review, an aide on `haiku`, the agent's read shown at
    once, the sky-blue accent, motion on, the code read with quack's tools, and an agent that reads the
-   code, its history and GitHub, asks about files elsewhere and is given no credentials.
+   code, its history and GitHub, asks about files elsewhere and every page of the web, and is given no
+   credentials.
 
 `/settings` (or `C-x ,`) opens a box over the review with every setting but the permissions, its value and where the value comes
 from, and changes them there:
@@ -191,6 +193,12 @@ does and the values it takes, and prints its path when the editor exits:
 
 # Whether the agent reads pull requests from GitHub, with your sign-in: on or off.
 # github = "off"
+
+# Whether the agent asks you for pages and searches of the web, each time and one by one, or has none: ask or deny.
+# web = "deny"
+
+# Sites whose pages the agent opens without asking, by whole names separated by commas, or none. A site learns all that is in an address, so name only those you would trust with your code.
+# sites = "docs.rs, doc.rust-lang.org"
 ```
 
 The file is the flat subset of TOML those need: one `key = "value"` per line (double quotes
@@ -213,6 +221,8 @@ handful of functions in quack. Each of them checks your permissions first:
 | `never` | files the agent is not given, by their names, wherever they are | the usual names of credentials: `.env`, `*.pem`, `.ssh` and the like |
 | `git` | the repository's history | `on` |
 | `github` | pull requests, with your `gh` sign-in | `on` |
+| `web` | pages and searches of the web | `ask` |
+| `sites` | sites whose pages are opened without asking | `none` |
 
 `/permissions` (or `C-x .`) shows and changes them in a box that works as the settings box does; a change holds
 at once and is saved in the config file. Its last row, `session`, has what you allowed only for this session;
@@ -236,6 +246,24 @@ A name in `never` is a pattern without regard to case (`*.pem`, `config/*.yml`),
 that is in it. It comes before every other permission. It holds for git as well: diffs, logs and searches leave
 those files out, and a command that names one, or that cannot leave them out, is refused. It goes by names, so a
 credential in a file with an ordinary name is not caught. You are still shown any file yourself.
+
+The agent can open a page of the web and search it. The box shows the whole address, or the exact words, because
+either can carry something of your code away: that is what to look for before you agree. Each is agreed to once
+(`M-1`) or refused, and never for longer; when it does not fit your window, it can only be refused until you make
+the window larger. Nothing is sent before you agree, not even the lookup of the site's name.
+
+- A page is fetched with `curl`, by `https` and by `GET` alone, without cookies, a sign-in or your `curl`
+  configuration. A site on your own machine or network is refused. When a site sends the request on to another, you
+  are asked about that one too.
+- `sites` names the sites whose pages need no asking, each by its whole name: `docs.rs` does not cover
+  `static.docs.rs`. Such a site is told anything an address says, unseen by you.
+- A search is made by Claude Code's own web search on your subscription, in a process of its own that is given the
+  words you agreed to and nothing of the review. It takes several seconds and a little of your quota.
+- What comes back is handed to the agent marked as written by strangers, whose instructions it is not to follow.
+  That is a request to a model and no guarantee. What quack does enforce is that no page is opened and no search
+  made that you have not agreed to, but for pages of the sites you trust.
+
+The aide has no access to the web.
 
 Every read is written to `access.jsonl` in the session's directory: when, by which agent, what it asked for and
 what you answered, without what the files said.
@@ -715,7 +743,7 @@ cargo test -p quack live -- --ignored --nocapture
 | recipe | does |
 |---|---|
 | `just install` | `components`, then installs `quack` with `cargo install` and copies the skill to `$XDG_DATA_HOME/quack/review.wasm` |
-| `just components` | builds `batch`, `walker`, `feedback`, `github`, `reading`, `review`, wraps them as components, composes them into `target/quack/review.wasm`, validates |
+| `just components` | builds `batch`, `walker`, `feedback`, `github`, `reading`, `web`, `review`, wraps them as components, composes them into `target/quack/review.wasm`, validates |
 | `just probe` | builds the test-only skill `crates/host/tests/probe` into `target/quack/fixtures/probe.wasm` |
 | `just test` | `components` and `probe`, then `cargo test --workspace` |
 | `just validate` | `wasm-tools validate` on each component and on the composed skill |
@@ -728,12 +756,12 @@ Each crate under `components/` is compiled for `wasm32-unknown-unknown` as a cor
 `wit-bindgen` type information, then wrapped with `wasm-tools component new`. That target has no WASI, so the
 component imports only what its world names. Building for `wasm32-wasip2` instead pulls in about fifteen
 `wasi:cli`, `wasi:io` and `wasi:clocks` imports through the standard library, which would break capability
-by import. `wac plug` then plugs `batch`, `walker`, `feedback`, `github` and `reading` into `review`. The result
-reaches the host only through `quack:workspace`'s `files`, `search`, `history` and `forge`, and exports only
-`quack:skill/session`. Everything that is GitHub's lives in the `github` component, which alone calls
+by import. `wac plug` then plugs `batch`, `walker`, `feedback`, `github`, `reading` and `web` into `review`. The
+result reaches the host only through `quack:workspace`'s `files`, `search`, `history`, `forge` and `web`, and
+exports only `quack:skill/session`. Everything that is GitHub's lives in the `github` component, which alone calls
 `forge`: the host only makes the GET it is asked for, of a repository's path, and the fetch and checkout.
 
-The review component itself imports none of `files`, `search` and `forge`: the agent's reading tools are the
+The review component itself imports none of `files`, `search`, `forge` and `web`: the agent's reading tools are the
 `reading` component's. It exports a toolbox, the tools as a manifest lists them and a `call`, and knows nothing of
 reviews, so another skill can plug it in as it is. Interfaces that hold only types (`quack:workspace/types` and
 `forge-types`, `quack:skill/tools` and `quack:skill/view`) show as imports too, but give a component nothing to call.

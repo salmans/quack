@@ -1,5 +1,7 @@
 use std::{fmt, io, path::PathBuf};
 
+use tokio::process::Command;
+
 use crate::launch::SessionId;
 
 #[derive(Debug)]
@@ -27,8 +29,23 @@ pub enum Error {
         code: Option<i32>,
         stderr: String,
     },
+    /// A search of the web ended without an answer.
+    Unsearched,
+    /// The web was searched for other words than those asked for.
+    Reworded,
     /// A resume named a session the agent does not have.
     UnknownSession(SessionId),
+}
+
+impl Error {
+    pub(crate) fn spawning(command: &Command, error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => {
+                Self::NotFound(command.as_std().get_program().to_string_lossy().into())
+            }
+            _ => Self::Spawn(error),
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -58,6 +75,11 @@ impl fmt::Display for Error {
                     write!(f, ": {stderr}")
                 }
             }
+            Error::Unsearched => write!(f, "the search ended without an answer"),
+            Error::Reworded => write!(
+                f,
+                "the search was made in other words than those agreed to, so its answer was dropped"
+            ),
             Error::UnknownSession(id) => write!(f, "no session {id} to resume"),
         }
     }

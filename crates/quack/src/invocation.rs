@@ -57,6 +57,8 @@ Permission flags, which /permissions shows and changes while the review runs:
 --never <patterns>    the names of files it is never given, such as \".env, *.pem\"
 --git <on|off>        whether it reads the repository's history
 --github <on|off>     whether it reads pull requests from GitHub
+--web <ask|deny>      whether it asks you for pages and searches of the web, or has none
+--sites <names>       sites whose pages it opens without asking, separated by commas
 
 Each setting is taken from the first of these that gives it: the flag; what the session
 remembers, on resume (the model and --follow, which are remembered when given); the variable
