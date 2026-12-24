@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use crate::bindings::exports::quack::walk::walker::{
     self as contract, Obstacle, Refusal, Whereabouts,
 };
-use crate::bindings::quack::workspace::files::Failure;
+use crate::bindings::quack::workspace::types::Failure;
 use crate::lines::Site;
 use crate::proposal::Files;
 use crate::section;

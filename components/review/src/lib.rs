@@ -14,7 +14,6 @@ mod kind;
 mod look;
 mod pace;
 mod pick;
-mod reading;
 mod refusal;
 mod review;
 mod stops;

@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+kit = { path = "components/kit" }
 wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
 wasmtime = { version = "=51.0.0", default-features = false, features = ["anyhow", "component-model", "component-model-async", "cranelift", "runtime", "std"] }
 tempfile = "=3.27.0"
@@ -42,6 +43,10 @@ unreachable_pub = "warn"
 all = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
+
+# Tests compile and run Wasm, which is slow in a debug build of wasmtime.
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = "s"

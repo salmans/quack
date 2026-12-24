@@ -3,6 +3,8 @@ use std::collections::VecDeque;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
+use kit::tools::{Manner, Tool};
+
 use crate::bindings::quack::batch::findings::{
     self, Check, Draft, Finding, Number, Premise, Question, Status,
 };
@@ -12,14 +14,15 @@ use crate::bindings::quack::walk::walker::{
     self, Obstacle, Omission, Outline, Part, Piece, Place, Plan, Position, Progress, Proposal,
     ProposedPart, Reference, Section, Stage, Whereabouts,
 };
-use crate::bindings::quack::workspace::files::{Failure, Span};
-use crate::bindings::quack::workspace::history;
-use crate::bindings::quack::workspace::search::{self, Hits, Listing, Query};
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
-use crate::inner::{Batch, Code, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Walk};
+use crate::inner::{
+    Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Toolbox, Walk,
+};
 use crate::look::Verdict;
 use crate::stops::Stops;
+use kit::history;
+use kit::types::{Failure, Span};
 
 /// The longest piece the fake walker accepts.
 const LONGEST: u32 = 80;
@@ -44,11 +47,6 @@ pub(crate) struct Fake {
     issued: Cell<reads::Number>,
     refusal: RefCell<Option<findings::Refusal>>,
     git: RefCell<VecDeque<Result<String, history::Refusal>>>,
-    code: RefCell<Option<Result<u32, Failure>>>,
-    hits: RefCell<Option<Result<Hits, search::Refusal>>>,
-    listing: RefCell<Option<Listing>>,
-    /// The last search.
-    query: RefCell<Option<Query>>,
     /// The arguments of the last git command.
     asked: RefCell<Vec<String>>,
     comparison: RefCell<Comparison>,
@@ -850,58 +848,22 @@ impl Compared for Fake {
     }
 }
 
-impl Fake {
-    /// Has the next file read have this many lines, or fail.
-    pub(crate) fn answers(&self, lines: Result<u32, Failure>) {
-        self.code.replace(Some(lines));
+impl Toolbox for Fake {
+    fn tools(&self) -> Vec<Tool> {
+        vec![Tool {
+            name: "peek".into(),
+            description: String::new(),
+            schema: "{}".into(),
+            manner: Manner::Reads,
+        }]
     }
 
-    pub(crate) fn finds(&self, hits: Result<Hits, search::Refusal>) {
-        self.hits.replace(Some(hits));
-    }
-
-    pub(crate) fn lists(&self, listing: Listing) {
-        self.listing.replace(Some(listing));
-    }
-
-    pub(crate) fn sought(&self) -> Query {
-        self.query
-            .borrow()
-            .clone()
-            .expect("nothing was searched for")
-    }
-}
-
-impl Code for Fake {
-    async fn lines(&self, path: &str) -> Result<u32, Failure> {
-        self.code.take().unwrap_or(match path {
-            "a.rs" => Ok(100),
-            "b.rs" => Ok(50),
-            "c.rs" => Ok(10),
-            _ => Err(Failure::Missing),
-        })
-    }
-
-    async fn text(&self, span: Span) -> Result<Vec<String>, Failure> {
-        let count = self.lines(&span.path).await?;
-        match (1..=count).contains(&span.first) && span.last <= count {
-            true => Ok((span.first..=span.last)
-                .map(|n| format!("line {n}"))
-                .collect()),
-            false => Err(Failure::OutOfRange(count)),
+    /// Says what it was called with, and turns away a call with no arguments.
+    async fn call(&self, name: &str, args: &str) -> Result<String, String> {
+        match args {
+            "{}" => Err("Nothing to peek at.".into()),
+            _ => Ok(format!("{name} {args}")),
         }
-    }
-
-    async fn grep(&self, query: Query) -> Result<Hits, search::Refusal> {
-        self.query.replace(Some(query));
-        self.hits.take().expect("no hits were given")
-    }
-
-    async fn glob(&self, _: String, _: Option<String>) -> Result<Listing, search::Refusal> {
-        Ok(self.listing.take().unwrap_or(Listing {
-            paths: Vec::new(),
-            cut: false,
-        }))
     }
 }
 

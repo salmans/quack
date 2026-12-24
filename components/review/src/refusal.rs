@@ -1,17 +1,18 @@
+use kit::tool::Misfit;
+
 use crate::bindings::quack::batch::findings;
 use crate::bindings::quack::change::pulls;
 use crate::bindings::quack::feedback::reads::{self, Kind, Observation, State};
 use crate::bindings::quack::walk::walker::{self, Stage};
-use crate::bindings::quack::workspace::files::Failure;
-use crate::bindings::quack::workspace::forge;
-use crate::bindings::quack::workspace::history;
-use crate::bindings::quack::workspace::search;
+use crate::bindings::quack::workspace::forge_types as forge;
 use crate::change::Baseless;
 use crate::command::{self, Spec};
 use crate::depth::Depth;
 use crate::kind;
 use crate::text::{Asked, Closing, Known, Ordinal, Reference};
 use crate::view;
+use kit::history;
+use kit::types::Failure;
 
 /// Why a tool call or an owner action was turned away.
 #[derive(Debug, PartialEq, Eq)]
@@ -21,24 +22,14 @@ pub(crate) enum Refusal {
     Feedback(reads::Refusal),
     History(history::Refusal),
     Pull(pulls::Refusal),
-    /// The file at this path could not be read for the agent.
-    Unread(String, Failure),
-    /// The file or directory at this path could not be searched.
-    Unsearched(String, search::Refusal),
+    /// A plugged-in tool turned the call away, in these words.
+    Toolbox(String),
     UnknownTool {
         name: String,
-        known: Vec<&'static str>,
+        known: Vec<String>,
     },
-    /// The arguments are not JSON.
-    Malformed {
-        tool: &'static str,
-        problem: String,
-    },
-    /// The arguments are JSON that does not fit the tool's schema.
-    Arguments {
-        tool: &'static str,
-        problem: String,
-    },
+    /// The arguments do not fit the tool.
+    Misfit(Misfit),
     NoFinding(Reference),
     /// `feedback` while no piece of the walk is on screen, in this stage.
     NoPiece(Stage),
@@ -126,6 +117,12 @@ impl From<findings::Refusal> for Refusal {
     }
 }
 
+impl From<Misfit> for Refusal {
+    fn from(misfit: Misfit) -> Self {
+        Self::Misfit(misfit)
+    }
+}
+
 impl From<reads::Refusal> for Refusal {
     fn from(refusal: reads::Refusal) -> Self {
         Self::Feedback(refusal)
@@ -156,24 +153,15 @@ impl Refusal {
             Self::Walk(refusal) => walk(refusal, reader),
             Self::Batch(refusal) => batch(refusal, reader),
             Self::Feedback(refusal) => feedback(refusal, reader),
-            Self::History(refusal) => git(refusal),
+            Self::History(refusal) => kit::explain::history(refusal),
             Self::Pull(refusal) => pull(refusal),
-            Self::Unread(path, failure) => unread(&path, failure),
-            Self::Unsearched(path, refusal) => unsearched(&path, refusal),
+            Self::Toolbox(said) => said,
             Self::Base(baseless) => base(baseless),
             Self::UnknownTool { name, known } => format!(
                 "There is no review tool named \"{name}\". The review tools are {}.",
                 known.join(", ")
             ),
-            Self::Malformed { tool, problem } => format!(
-                "The arguments to {tool} are not valid JSON ({problem}). \
-                 Send one JSON object that matches the tool's schema."
-            ),
-            Self::Arguments { tool, problem } => format!(
-                "The arguments to {tool} do not fit its schema: {} \
-                 Call {tool} again with each field as its schema describes it.",
-                Closing(&problem)
-            ),
+            Self::Misfit(misfit) => misfit.to_string(),
             Self::NoFinding(reference) => no_finding(reference, reader),
             Self::NoPiece(Stage::Planning) => "The walk has not begun, so no piece is on screen \
                                                to give a read of. Give your read of each piece \
@@ -460,72 +448,6 @@ fn failure(path: &str, failure: Failure) -> String {
         Failure::OutOfRange(lines) => {
             format!("The file {path} could not be measured; it has {lines} lines.")
         }
-    }
-}
-
-/// What a reading tool says of a path it could not have, once the owner was asked if they were
-/// to be.
-fn unread(path: &str, failed: Failure) -> String {
-    match failed {
-        Failure::Missing => format!("There is nothing at {path}. Look for it with Glob."),
-        Failure::OutsideWorkspace => format!(
-            "{path} is outside the workspace, where the owner lets you read nothing. Say so if \
-             the review needs it, and go on."
-        ),
-        Failure::Kept => format!(
-            "The owner keeps {path} from you, by its name. Do not look for what it holds \
-             another way; if the review needs it, ask them."
-        ),
-        Failure::Refused => format!(
-            "The owner did not let you have {path}. Go on without it, and do not ask for it \
-             again unless they bring it up."
-        ),
-        Failure::OutOfRange(lines) => {
-            format!("The file {path} has {lines} lines; read from a line in it.")
-        }
-        Failure::Unreadable => {
-            format!("{path} could not be read. If it is a directory, list it with Glob.")
-        }
-        Failure::NotText => failure(path, failed),
-    }
-}
-
-fn unsearched(path: &str, refusal: search::Refusal) -> String {
-    match refusal {
-        search::Refusal::Unreachable(failed) => unread(path, failed),
-        search::Refusal::Malformed(why) => why,
-        search::Refusal::TooSlow(seconds) => format!(
-            "The search ran longer than {seconds} seconds and was stopped. Narrow it with a \
-             path, a glob or a type."
-        ),
-    }
-}
-
-fn git(refusal: history::Refusal) -> String {
-    use history::Refusal as R;
-    match refusal {
-        R::NotARepository => "The workspace is not in a git repository, so it has no history to \
-                              read. Say so to the owner, and review the files they named \
-                              directly with Read, Grep and Glob."
-            .into(),
-        R::NotAllowed(why) => format!(
-            "The git tool refused it: {} The tool only reads; the owner makes any change to \
-             the repository themselves.",
-            Closing(&why)
-        ),
-        R::Failed(message) => format!(
-            "The git command failed, and git said: {} Check the revisions and paths in it \
-             and try again.",
-            Closing(&message)
-        ),
-        R::NoGit => "No git program is installed where the review runs, so the history cannot \
-                     be read. Say so to the owner, and review the files directly with Read, Grep \
-                     and Glob."
-            .into(),
-        R::TooSlow(seconds) => format!(
-            "The git command ran longer than {seconds} seconds and was stopped. Narrow it: name \
-             a path, give a smaller range, or limit the count with -n."
-        ),
     }
 }
 
@@ -852,20 +774,20 @@ mod tests {
         let own = [
             Refusal::UnknownTool {
                 name: "adopt".into(),
-                known: vec!["show"],
+                known: vec!["show".into()],
             },
-            Refusal::Malformed {
+            Refusal::Misfit(Misfit::Malformed {
                 tool: "show",
                 problem: "EOF while parsing a value".into(),
-            },
-            Refusal::Arguments {
+            }),
+            Refusal::Misfit(Misfit::Arguments {
                 tool: "show",
                 problem: "missing field `title`".into(),
-            },
-            Refusal::Arguments {
+            }),
+            Refusal::Misfit(Misfit::Arguments {
                 tool: "show",
                 problem: "title: it is blank.".into(),
-            },
+            }),
             Refusal::Unworded(Ordinal::of(1)),
             Refusal::Misworded(Ordinal::of(1)),
             Refusal::NoFinding(Reference::Name("fold".into())),

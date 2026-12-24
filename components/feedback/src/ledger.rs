@@ -1,7 +1,7 @@
 use crate::bindings::exports::quack::feedback::reads::{
     self as contract, Account, Author, Comment, Kind, Number, Piece, Refusal,
 };
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::types::Span;
 use crate::stand::{Stand, Unsuited};
 use crate::valid::{Lines, Point, Text, Valid};
 

@@ -1,15 +1,16 @@
 //! The owner's bookmarks: lines of the code they set aside to come back to, kept in the order
 //! they were set, and the pane that lists them.
 
-use crate::bindings::exports::quack::skill::session::{Effect, Tone, Way};
+use crate::bindings::exports::quack::skill::session::{Effect, Way};
+use crate::bindings::quack::skill::view::Tone;
 use crate::bindings::quack::walk::walker::Reference;
-use crate::bindings::quack::workspace::files::Span;
 use crate::inner::Inner;
 use crate::pick::{Listing, Verb};
 use crate::refusal::Refusal;
 use crate::review::Review;
 use crate::text::Ordinal;
 use crate::view::{self, Spot};
+use kit::types::Span;
 
 /// Lines the owner bookmarked, with the title of what the code pane showed when they did.
 #[derive(Clone, Debug, PartialEq, Eq)]

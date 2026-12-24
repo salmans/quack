@@ -1,28 +1,24 @@
-use schemars::generate::SchemaSettings;
-use schemars::transform::RecursiveTransform;
-use schemars::{JsonSchema, Schema};
+use kit::tool;
+use kit::tools::{self, Manner};
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
-use serde_json::error::Category;
 
-use crate::bindings::exports::quack::skill::session::{self, Manner};
 use crate::bindings::quack::batch::findings::{Check, Draft, Number, Status};
 use crate::bindings::quack::feedback::reads::{self, State};
 use crate::bindings::quack::walk::walker::{
     self, Obstacle, Omission, Outline, Piece, Proposal, ProposedPart, Stage, Whereabouts,
 };
-use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::change::{self, Base};
 use crate::depth::Depth;
 use crate::inner::Inner;
 use crate::kind;
 use crate::look::{self, Done, Verdict};
-use crate::reading::{Glob, Grep, Read};
 use crate::refusal::Refusal;
 use crate::review::News;
 use crate::stops::{Stop, Weight};
 use crate::text::{Closing, Comment, Ordinal, Reference, Text};
+use kit::types::{Failure, Span};
 
 use crate::view::{self, Chapter, Spot};
 
@@ -81,12 +77,12 @@ impl From<String> for Reply {
 // Each tool is named once; the manifest and the dispatch both come from this list.
 macro_rules! toolbox {
     ($($tool:ident),+ $(,)?) => {
-        /// The tools the manifest offers the agent.
-        pub(crate) fn specs() -> Vec<session::Tool> {
-            vec![$(spec::<$tool>()),+]
+        /// The review's own tools, as the manifest offers them to the agent.
+        pub(crate) fn specs() -> Vec<tools::Tool> {
+            vec![$(tool::describe::<$tool>($tool::NAME, $tool::manner())),+]
         }
 
-        /// Decodes one call's arguments and runs it.
+        /// Runs a call of one of the review's own tools, or of the tools plugged into it.
         pub(crate) async fn call(
             inner: &impl Inner,
             terms: Terms,
@@ -94,13 +90,19 @@ macro_rules! toolbox {
             args: &str,
         ) -> Result<Reply, Refusal> {
             $(if name == $tool::NAME {
-                let tool = decode::<$tool>(args)?;
+                let tool = tool::decode::<$tool>($tool::NAME, args)?;
                 tool.fit(terms)?;
                 return tool.run(inner).await;
             })+
+            let plugged = inner.tools();
+            if plugged.iter().any(|tool| tool.name == name) {
+                let said = inner.call(name, args).await;
+                return said.map(Reply::from).map_err(Refusal::Toolbox);
+            }
+            let own = [$($tool::NAME),+].map(String::from).into_iter();
             Err(Refusal::UnknownTool {
                 name: name.into(),
-                known: vec![$($tool::NAME),+],
+                known: own.chain(plugged.into_iter().map(|tool| tool.name)).collect(),
             })
         }
     };
@@ -117,74 +119,10 @@ toolbox![
     AmendFinding,
     CheckPremise,
     WhereWeAre,
-    Read,
-    Grep,
-    Glob,
-    Git,
     OpenPullRequest,
     SecondLook,
     Lay,
 ];
-
-fn spec<T: Tool>() -> session::Tool {
-    let mut schema = SchemaSettings::draft2020_12()
-        .with(|settings| settings.inline_subschemas = true)
-        .with_transform(RecursiveTransform(unwrap))
-        .into_generator()
-        .into_root_schema_for::<T>();
-    let description = schema.remove("description");
-    schema.remove("$schema");
-    schema.remove("title");
-    session::Tool {
-        name: T::NAME.into(),
-        description: description
-            .and_then(|text| text.as_str().map(String::from))
-            .unwrap_or_default(),
-        schema: schema.to_value().to_string(),
-        manner: T::manner(),
-    }
-}
-
-// A doc comment's line breaks are not breaks in the description.
-fn unwrap(schema: &mut Schema) {
-    if let Some(Value::String(text)) = schema.get_mut("description") {
-        *text = text.replace('\n', " ");
-    }
-}
-
-fn decode<T: Tool>(args: &str) -> Result<T, Refusal> {
-    let args = if args.trim().is_empty() { "{}" } else { args };
-    let mut json = serde_json::Deserializer::from_str(args);
-    let decoded = serde_path_to_error::deserialize(&mut json).map_err(|error| {
-        let path = error.path().to_string();
-        let problem = plain(error.inner());
-        match error.inner().classify() {
-            Category::Data => Refusal::Arguments {
-                tool: T::NAME,
-                problem: match path.as_str() {
-                    "." => problem,
-                    _ => format!("{path}: {problem}"),
-                },
-            },
-            Category::Io | Category::Syntax | Category::Eof => Refusal::Malformed {
-                tool: T::NAME,
-                problem,
-            },
-        }
-    })?;
-    json.end().map_err(|error| Refusal::Malformed {
-        tool: T::NAME,
-        problem: plain(&error),
-    })?;
-    Ok(decoded)
-}
-
-// serde_json's message without the position it appends.
-fn plain(error: &serde_json::Error) -> String {
-    let text = error.to_string();
-    let position = format!(" at line {} column {}", error.line(), error.column());
-    text.strip_suffix(&position).unwrap_or(&text).to_owned()
-}
 
 /// The file, relative to the workspace root, such as src/lib.rs.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1195,41 +1133,6 @@ impl Tool for WhereWeAre {
     }
 }
 
-/// Runs one git command that only reads, in the workspace's repository, and returns what it
-/// printed. Use it to find what a change touches and what it says, to build the plan from a
-/// branch, a commit, a range or uncommitted work, and to answer when and why code changed. It
-/// changes nothing: only commands that read run (status, diff, log, show, blame, grep, ls-files,
-/// rev-parse, merge-base and the like, and the listing forms of branch, tag, stash and remote),
-/// options are written in full, and anything that would write is refused. Output past 64 KiB
-/// is cut at a line. Examples: the files changed against a base, ["diff", "--name-status",
-/// "main...HEAD"]; one file's diff in a range, ["diff", "main...HEAD", "--", "src/lib.rs"]; a
-/// path's history, ["log", "--oneline", "-n", "20", "--", "src/lib.rs"]; who last changed some
-/// lines, ["blame", "-L", "10,30", "src/lib.rs"]. The files the owner keeps from you are left out
-/// of what it prints.
-#[derive(Debug, Deserialize, JsonSchema)]
-struct Git {
-    /// The command's arguments without the leading git, one per item, such as ["log",
-    /// "--oneline", "-n", "5"].
-    args: Vec<String>,
-}
-
-impl Tool for Git {
-    const NAME: &'static str = "git";
-
-    fn manner() -> Manner {
-        Manner::Reads
-    }
-
-    async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
-        let output = inner.git(self.args).await?;
-        Ok(match output.is_empty() {
-            true => "git printed nothing.".to_owned(),
-            false => output,
-        }
-        .into())
-    }
-}
-
 /// Opens a pull request on GitHub for review: reads what GitHub says of it and brings its code
 /// into a directory of its own under the workspace, leaving the owner's checkout as it is. Call
 /// it first, before reading anything, whenever what the owner asks to review is a pull request:
@@ -1284,7 +1187,7 @@ impl Tool for OpenPullRequest {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -1298,8 +1201,7 @@ mod tests {
 
     use crate::bindings::quack::batch::findings;
     use crate::bindings::quack::change::pulls;
-    use crate::bindings::quack::workspace::forge;
-    use crate::bindings::quack::workspace::history;
+    use crate::bindings::quack::workspace::forge_types as forge;
     use crate::fake::{Fake, SYNOPSIS, pull, ready, sketch};
     use crate::inner::{Batch, Pulls, Reads, Walk};
     use crate::refusal::Reader;
@@ -1348,10 +1250,6 @@ mod tests {
                 "amend_finding",
                 "check_premise",
                 "where_we_are",
-                "Read",
-                "Grep",
-                "Glob",
-                "git",
                 "open_pull_request",
                 "second_look",
                 "lay",
@@ -1418,7 +1316,7 @@ mod tests {
             Err(
                 "There is no review tool named \"adopt\". The review tools are propose_plan, \
                  show, refer, skip, next_section, feedback, record_finding, amend_finding, \
-                 check_premise, where_we_are, Read, Grep, Glob, git, open_pull_request, second_look, lay."
+                 check_premise, where_we_are, open_pull_request, second_look, lay, peek."
                     .into()
             )
         );
@@ -2370,125 +2268,6 @@ mod tests {
         assert_eq!(Fake::default().opened(), None);
     }
 
-    fn git(fake: &Fake, args: &[&str]) -> Result<String, String> {
-        agent(fake, "git", json!({ "args": args }))
-    }
-
-    #[test]
-    fn git_is_allowed_in_every_stage() {
-        for fake in [
-            Fake::default(),
-            Fake::planned(&["a.rs"]),
-            Fake::walking(),
-            Fake::finished(),
-        ] {
-            assert_eq!(
-                git(&fake, &["diff", "--stat", "main...HEAD"]),
-                Ok("git diff --stat main...HEAD\n".into())
-            );
-        }
-    }
-
-    #[test]
-    fn git_schema_is_a_list_of_strings() {
-        let schema = schema("git");
-        assert_eq!(schema["required"], json!(["args"]));
-        assert_eq!(schema["properties"]["args"]["type"], "array");
-        assert_eq!(schema["properties"]["args"]["items"]["type"], "string");
-    }
-
-    #[test]
-    fn git_description_says_it_only_reads_and_gives_examples() {
-        let spec = specs().into_iter().find(|spec| spec.name == "git").unwrap();
-        assert!(spec.description.contains("changes nothing"));
-        for example in [
-            r#"["diff", "--name-status", "main...HEAD"]"#,
-            r#"["diff", "main...HEAD", "--", "src/lib.rs"]"#,
-            r#"["log", "--oneline", "-n", "20", "--", "src/lib.rs"]"#,
-            r#"["blame", "-L", "10,30", "src/lib.rs"]"#,
-        ] {
-            assert!(spec.description.contains(example), "{example}");
-        }
-    }
-
-    #[test]
-    fn git_args_must_be_strings() {
-        let refused = agent(&Fake::walking(), "git", json!({"args": ["log", 5]})).unwrap_err();
-        assert!(refused.contains("args[1]: invalid type: integer `5`, expected a string"));
-    }
-
-    #[test]
-    fn git_with_no_output_says_so() {
-        let fake = Fake::walking().answering(Ok(String::new()));
-        assert_eq!(
-            git(&fake, &["grep", "nothing"]),
-            Ok("git printed nothing.".into())
-        );
-    }
-
-    #[test]
-    fn git_outside_a_repository_says_to_review_the_files_directly() {
-        let fake = Fake::default().answering(Err(history::Refusal::NotARepository));
-        assert_eq!(
-            git(&fake, &["status"]),
-            Err(
-                "The workspace is not in a git repository, so it has no history to read. Say so \
-                 to the owner, and review the files they named directly with Read, Grep and Glob."
-                    .into()
-            )
-        );
-    }
-
-    #[test]
-    fn git_refusing_a_command_says_the_tool_only_reads() {
-        let fake = Fake::walking().answering(Err(history::Refusal::NotAllowed(
-            "git checkout is not a command that only reads, so it does not run here.".into(),
-        )));
-        assert_eq!(
-            git(&fake, &["checkout", "main"]),
-            Err(
-                "The git tool refused it: git checkout is not a command that only reads, so it \
-                 does not run here. The tool only reads; the owner makes any change to the \
-                 repository themselves."
-                    .into()
-            )
-        );
-    }
-
-    #[test]
-    fn git_failing_gives_its_message() {
-        let fake = Fake::walking().answering(Err(history::Refusal::Failed(
-            "fatal: bad revision 'nope'".into(),
-        )));
-        assert_eq!(
-            git(&fake, &["log", "nope"]),
-            Err(
-                "The git command failed, and git said: fatal: bad revision 'nope'. Check the \
-                 revisions and paths in it and try again."
-                    .into()
-            )
-        );
-    }
-
-    #[test]
-    fn git_missing_or_slow_says_what_to_do() {
-        let missing = Fake::walking().answering(Err(history::Refusal::NoGit));
-        assert!(
-            git(&missing, &["status"])
-                .unwrap_err()
-                .starts_with("No git program is installed where the review runs")
-        );
-        let slow = Fake::walking().answering(Err(history::Refusal::TooSlow(30)));
-        assert_eq!(
-            git(&slow, &["log", "-S", "x"]),
-            Err(
-                "The git command ran longer than 30 seconds and was stopped. Narrow it: name a \
-                 path, give a smaller range, or limit the count with -n."
-                    .into()
-            )
-        );
-    }
-
     fn said(first: u32, last: u32, kind: &str, text: &str) -> Value {
         json!({"first": first, "last": last, "kind": kind, "text": text})
     }
@@ -2506,6 +2285,21 @@ mod tests {
                 (5, 5, reads::Kind::Recommendation, "Return a Result."),
             ],
         )
+    }
+
+    #[test]
+    fn a_plugged_in_tool_is_offered_and_answers_in_every_stage() {
+        for fake in [Fake::default(), Fake::walking(), Fake::finished()] {
+            let said = agent(&fake, "peek", json!({"at": "a.rs"}));
+            assert_eq!(said, Ok(r#"peek {"at":"a.rs"}"#.into()));
+        }
+        let fake = Fake::default();
+        assert_eq!(
+            agent(&fake, "peek", json!({})),
+            Err("Nothing to peek at.".into())
+        );
+        let unknown = agent(&fake, "poke", json!({})).unwrap_err();
+        assert!(unknown.ends_with("second_look, lay, peek."), "{unknown}");
     }
 
     #[test]

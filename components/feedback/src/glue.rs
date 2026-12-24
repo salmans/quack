@@ -62,7 +62,7 @@ impl Guest for Component {
 mod tests {
     use super::*;
     use crate::bindings::exports::quack::feedback::reads::{Kind, State};
-    use crate::bindings::quack::workspace::files::Span;
+    use crate::bindings::quack::workspace::types::Span;
     use crate::valid::tests::{draft, point};
 
     fn piece() -> Piece {

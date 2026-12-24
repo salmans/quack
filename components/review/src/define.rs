@@ -3,8 +3,8 @@
 
 use crate::ahead::Ahead;
 use crate::bindings::quack::walk::walker::Reference;
-use crate::bindings::quack::workspace::files::Span;
 use crate::inner::History;
+use kit::types::Span;
 
 /// The words that open a definition of a name, in the languages the search knows.
 const OPENERS: &str = "fn|struct|enum|trait|type|const|static|mod|union|macro_rules!|def|class|\

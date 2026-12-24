@@ -1,7 +1,6 @@
 use crate::bindings::exports::quack::skill::session::{self, Effect};
 use crate::bindings::quack::batch::findings;
 use crate::bindings::quack::feedback::reads;
-use crate::bindings::quack::workspace::files::Span;
 use crate::blind::Switch;
 use crate::depth::Depth;
 use crate::inner::Inner;
@@ -11,6 +10,7 @@ use crate::refusal::{Among, Refusal, Unplaced};
 use crate::review::{Review, Target};
 use crate::text::{Asked, Known, Noted, Ordinal, Reference, Text};
 use crate::view::Spot;
+use kit::types::Span;
 
 /// A command the owner gave, parsed and ready to run.
 #[derive(Debug, PartialEq, Eq)]

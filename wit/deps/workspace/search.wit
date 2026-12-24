@@ -3,7 +3,7 @@ package quack:workspace@0.1.0;
 /// The code under review, searched. Files git ignores, git's own directory and the files the
 /// owner keeps from the agent are left out. Paths are as in `files`.
 interface search {
-  use files.{failure};
+  use types.{failure};
 
   record query {
     /// A regular expression, in the syntax of Rust's `regex` crate.

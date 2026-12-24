@@ -323,7 +323,7 @@ fn short(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bindings::quack::workspace::files::Failure;
+    use crate::bindings::quack::workspace::types::Failure;
 
     fn workspace() -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().unwrap();

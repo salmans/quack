@@ -1,14 +1,14 @@
 use crate::ahead;
-use crate::bindings::exports::quack::skill::session::{
-    Body, Census, Count, Document, Excerpt, Gauge, Pane, Place, Share, Tone, View,
-};
+use crate::bindings::exports::quack::skill::session::Document;
 use crate::bindings::quack::batch::findings::{Check, Finding, Status};
 use crate::bindings::quack::change::pulls::Pull;
 use crate::bindings::quack::feedback::reads::{Account, Author, Kind, Observation, State};
+use crate::bindings::quack::skill::view::{
+    Body, Census, Count, Excerpt, Gauge, Pane, Place, Share, Tone, View,
+};
 use crate::bindings::quack::walk::walker::{
     Omission, Part, Piece, Plan, Position, Progress, Reference, Section, Stage,
 };
-use crate::bindings::quack::workspace::files::Span;
 use crate::bookmarks::Marks;
 use crate::inner::{Inner, Walk};
 use crate::kind::{Choice, Kind as ReviewKind};
@@ -16,6 +16,7 @@ use crate::look::Looks;
 use crate::pick::{self, Findings, Listing, Opinions, Parts};
 use crate::text::{Closing, Ordinal};
 use crate::trail::Stack;
+use kit::types::Span;
 
 /// Where the walk stands, read from the walker each time it is needed.
 pub(crate) struct Spot {
@@ -1182,9 +1183,9 @@ pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bindings::exports::quack::skill::session::{Delta, Excerpt};
     use crate::bindings::quack::batch::findings::Check;
     use crate::bindings::quack::feedback::reads::Kind;
+    use crate::bindings::quack::skill::view::{Delta, Excerpt};
     use crate::fake::{Fake, SYNOPSIS, ready, sketch, span};
     use crate::inner::{Batch, Pulls, Reads, Walk};
 

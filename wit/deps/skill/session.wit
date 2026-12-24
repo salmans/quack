@@ -1,0 +1,110 @@
+package quack:skill@0.1.0;
+
+/// What any skill is to the host: tools for the agent, actions for the owner,
+/// and a view made of panes. The host renders and forwards; it does not interpret.
+///
+/// The host runs one `call` or `act` at a time, in the order of its session log.
+/// `render` may be called at any moment, also while one of those is suspended.
+interface session {
+  use quack:workspace/types@0.1.0.{span};
+  use tools.{tool};
+  use view.{view};
+
+  /// A command the owner may give by name.
+  record command {
+    name: string,
+    description: string,
+  }
+
+  /// A second, cheaper agent a skill may have, for errands the agent itself need not run. It
+  /// keeps a conversation of its own, and its tool calls reach `call` as the agent's do.
+  record aide {
+    /// Appended to the aide's system prompt.
+    prompt: string,
+    /// The tools of the manifest that are the aide's alone, by name.
+    tools: list<string>,
+    /// The agent's own tools the aide is permitted, by name.
+    builtins: list<string>,
+  }
+
+  record manifest {
+    name: string,
+    /// Appended to the agent's system prompt.
+    prompt: string,
+    tools: list<tool>,
+    commands: list<command>,
+    /// The agent's own tools this skill permits, by name.
+    builtins: list<string>,
+    aide: option<aide>,
+  }
+
+  record remark {
+    text: string,
+    /// The lines the owner had selected, if any.
+    about: option<span>,
+  }
+
+  record pick {
+    pane: string,
+    item: string,
+    verb: string,
+  }
+
+  /// A name of the code the owner points at, to be shown what it leads to.
+  record pointer {
+    name: string,
+    /// The line it is pointed at on, when it is on one.
+    at: option<span>,
+  }
+
+  /// Which way the owner goes through their bookmarks.
+  enum way {
+    next,
+    previous,
+  }
+
+  variant action {
+    said(remark),
+    picked(pick),
+    command(string),
+    /// The owner digs into a name of the code.
+    dug(pointer),
+    /// The owner goes back from the code that was dug into to what it was laid over.
+    back,
+    /// The owner bookmarks these lines, or takes the bookmarks on them off.
+    bookmarked(span),
+    /// The owner goes to the bookmark after or before the one on screen.
+    hopped(way),
+  }
+
+  /// A document the host keeps with the session, never in the reviewed tree.
+  record document {
+    name: string,
+    text: string,
+  }
+
+  variant effect {
+    /// Send this to the agent as the owner's turn.
+    tell(string),
+    /// Send this to the aide as a turn of its own; to the agent where there is no aide.
+    ask(string),
+    /// Open the span in the owner's editor.
+    edit(span),
+    notice(string),
+    /// Keep this document with the session.
+    keep(document),
+    /// Put this command, not yet given, in the owner's input line for the owner to finish.
+    draft(string),
+    /// Close the session and erase it: its log, what it kept, the agent's side of it and every
+    /// change checked out for a review.
+    end,
+  }
+
+  describe: func() -> manifest;
+  /// A tool call from the agent. `args` is JSON matching the tool's schema.
+  /// Both outcomes are text returned to the agent.
+  call: async func(tool: string, args: string) -> result<string, string>;
+  /// An action by the owner. An error is shown to the owner.
+  act: async func(action: action) -> result<list<effect>, string>;
+  render: func() -> view;
+}

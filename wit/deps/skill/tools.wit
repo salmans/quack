@@ -1,0 +1,30 @@
+package quack:skill@0.1.0;
+
+/// What a tool of the agent's is, whether the skill itself has it or a toolbox plugged into it.
+///
+/// A toolbox is a component whose interface has two functions, `tools: func() -> list<tool>` and
+/// `call: async func(tool: string, args: string) -> result<string, string>`, as
+/// `quack:reading/toolbox` does. Each has an interface of its own name, since a component imports
+/// an interface once.
+interface tools {
+  /// A tool the agent may call. `schema` is the JSON Schema of its arguments.
+  record tool {
+    name: string,
+    description: string,
+    schema: string,
+    manner: manner,
+  }
+
+  /// What a call of a tool may do, which decides how the host runs it.
+  variant manner {
+    /// It may change the session, so calls run one at a time and are logged and replayed.
+    acts,
+    /// It only reads. Each call runs beside the session in an instance of its own, which is
+    /// dropped after, so it sees nothing of the session's state and changes nothing in it. What
+    /// it reaches for may wait for the owner's leave.
+    reads,
+    /// It only reads, in place of the agent's own tool of this name: the host offers the agent
+    /// one of the two.
+    stands-in(string),
+  }
+}

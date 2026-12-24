@@ -1,9 +1,9 @@
 //! Your call first: while it is on, the agent's read of a piece stays hidden until the owner has
 //! said what they make of the piece, or asks to see it.
 
-use crate::bindings::exports::quack::skill::session::{Enter, Item, Outline, Tone};
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::skill::view::{Enter, Item, Outline, Tone};
 use crate::pace;
+use kit::types::Span;
 
 /// Whether the owner reads each piece before the agent's read of it shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

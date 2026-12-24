@@ -4,7 +4,8 @@ use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, Store};
 
 use crate::bindings;
-use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, View};
+use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest};
+use crate::bindings::quack::skill::view::View;
 use crate::bindings::quack::workspace::{files, forge, history, search};
 use crate::error::Error;
 use crate::read::{Imports, Reads};

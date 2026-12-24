@@ -13,11 +13,14 @@ mod session;
 mod skill;
 
 pub use bindings::exports::quack::skill::session::{
-    Action, Aide, Body, Census, Command, Count, Delta, Document, Effect, Enter, Excerpt, Gauge,
-    Hunk, Item, Manifest, Manner, Outline, Pane, Pick, Place, Pointer, Remark, Share, Tone, Tool,
-    View, Way,
+    Action, Aide, Command, Document, Effect, Manifest, Pick, Pointer, Remark, Way,
 };
-pub use bindings::quack::workspace::files::{Failure, Span};
+pub use bindings::quack::skill::tools::{Manner, Tool};
+pub use bindings::quack::skill::view::{
+    Body, Census, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Outline, Pane, Place, Share,
+    Tone, View,
+};
+pub use bindings::quack::workspace::types::{Failure, Span};
 pub use error::Error;
 pub use files::Workspace;
 pub use log::Header;

@@ -2,7 +2,7 @@ package quack:batch@0.1.0;
 
 /// The batch of one review: every suggestion made, none applied.
 interface findings {
-  use quack:workspace/files@0.1.0.{span};
+  use quack:workspace/types@0.1.0.{span};
 
   /// Starts at 1 with each review. The conversation uses the name.
   type number = u32;

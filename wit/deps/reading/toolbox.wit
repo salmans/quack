@@ -1,0 +1,19 @@
+package quack:reading@0.1.0;
+
+/// The tools an agent reads the code and its history with, for any skill to plug in. They keep
+/// nothing between calls.
+interface toolbox {
+  use quack:skill/tools@0.1.0.{tool};
+
+  tools: func() -> list<tool>;
+  /// A call of one of the tools. `args` is JSON matching the tool's schema. Both outcomes are
+  /// text returned to the agent.
+  call: async func(tool: string, args: string) -> result<string, string>;
+}
+
+world reading {
+  import quack:workspace/files@0.1.0;
+  import quack:workspace/search@0.1.0;
+  import quack:workspace/history@0.1.0;
+  export toolbox;
+}

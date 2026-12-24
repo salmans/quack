@@ -1,11 +1,9 @@
 use crate::ahead::{self, Ahead, unshown};
-use crate::bindings::exports::quack::skill::session::{
-    Action, Aide, Body, Effect, Gauge, Manifest, Pane, Remark, Share, View,
-};
+use crate::bindings::exports::quack::skill::session::{Action, Aide, Effect, Manifest, Remark};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
+use crate::bindings::quack::skill::view::{Body, Gauge, Pane, Share, View};
 use crate::bindings::quack::walk::walker::{self, Progress, Reference, Stage, Whereabouts};
-use crate::bindings::quack::workspace::files::Span;
 use crate::blind::{self, Blind, Remarked, Switch};
 use crate::bookmarks::{self, Marks, Toggled};
 use crate::change;
@@ -22,6 +20,7 @@ use crate::stops::{self, Stop};
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
 use crate::tools::{self, Made, Reply, Terms};
 use crate::view::{self, Seen, Spot};
+use kit::types::Span;
 
 /// The name an action digs into, when it digs.
 fn dug(action: &Action) -> Option<String> {
@@ -83,11 +82,13 @@ pub(crate) async fn go(inner: &impl Inner, action: &Action) -> Result<Found, Ref
     Ok(Found::Nothing)
 }
 
-pub(crate) fn manifest() -> Manifest {
+pub(crate) fn manifest(inner: &impl Inner) -> Manifest {
+    let mut tools = tools::specs();
+    tools.extend(inner.tools());
     Manifest {
         name: "review".into(),
         prompt: include_str!("../../../skill/review.md").into(),
-        tools: tools::specs(),
+        tools,
         commands: command::specs(),
         builtins: ["Read", "Grep", "Glob"].map(String::from).to_vec(),
         aide: Some(Aide {
@@ -1345,11 +1346,11 @@ mod tests {
 
     #[test]
     fn manifest_names_the_skill_its_prompt_and_its_builtins() {
-        let manifest = manifest();
+        let manifest = manifest(&Fake::default());
         assert_eq!(manifest.name, "review");
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
-        assert_eq!(manifest.tools.len(), 17);
+        assert_eq!(manifest.tools.len(), 14);
         let aide = manifest.aide.unwrap();
         assert_eq!(aide.tools, ["lay"]);
         assert!(
@@ -2489,7 +2490,7 @@ mod tests {
 #[cfg(test)]
 mod pacing {
     use super::*;
-    use crate::bindings::exports::quack::skill::session::Body;
+    use crate::bindings::quack::skill::view::Body;
     use crate::fake::{Fake, ready};
 
     fn act(review: &mut Review, fake: &Fake, action: Action) -> Vec<Effect> {

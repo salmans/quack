@@ -3,7 +3,7 @@ package quack:change@0.1.0;
 /// A change proposed on a forge, opened for review: what the forge says of it, and its code
 /// checked out in the workspace.
 interface pulls {
-  use quack:workspace/forge@0.1.0.{failure};
+  use quack:workspace/forge-types@0.1.0.{failure};
 
   /// A file the change touches.
   record touched {

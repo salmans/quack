@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 
 use crate::bindings::exports::quack::walk::walker::Refusal;
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::types::Span;
 
 /// The most lines a piece or a reference may span.
 const LONGEST: u32 = 80;

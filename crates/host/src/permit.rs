@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use tokio::sync::oneshot;
 
-use crate::bindings::quack::workspace::files::Failure;
+use crate::bindings::quack::workspace::types::Failure;
 
 /// What the owner lets the agent reach, from session to session.
 #[derive(Debug, Clone, PartialEq, Eq)]

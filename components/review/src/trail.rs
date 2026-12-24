@@ -2,7 +2,8 @@
 //! over it, the last of which is on screen.
 
 use crate::ahead;
-use crate::bindings::exports::quack::skill::session::{Effect, Enter, Tone};
+use crate::bindings::exports::quack::skill::session::Effect;
+use crate::bindings::quack::skill::view::{Enter, Tone};
 use crate::command::Steps;
 use crate::inner::Inner;
 use crate::pick::{Listing, Verb};

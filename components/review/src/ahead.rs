@@ -4,13 +4,13 @@
 
 use crate::bindings::exports::quack::skill::session::Action;
 use crate::bindings::quack::walk::walker::{self, Progress, Reference, Stage, Whereabouts};
-use crate::bindings::quack::workspace::files::Span;
 use crate::change;
 use crate::command::Command;
 use crate::inner::Inner;
 use crate::pace;
 use crate::stops::Stop;
 use crate::view::{self, Spot};
+use kit::types::Span;
 
 /// A stop as it was opened: its lines, cut to the longest piece allowed, with what the plan says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +129,8 @@ async fn lay(inner: &impl Inner, ahead: &Ahead) -> Result<(), walker::Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bindings::exports::quack::skill::session::{Body, Effect, Remark};
+    use crate::bindings::exports::quack::skill::session::{Effect, Remark};
+    use crate::bindings::quack::skill::view::Body;
     use crate::fake::{Fake, ready, span};
     use crate::inner::{Picked, Walk};
     use crate::review::{Review, go};

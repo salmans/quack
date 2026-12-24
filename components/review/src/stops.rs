@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::ahead::Ahead;
-use crate::bindings::quack::workspace::files::Span;
+use kit::types::Span;
 
 /// How much a place matters to the review, the most first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]

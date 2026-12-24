@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::bindings::quack::workspace::files::{Failure, Span};
+use crate::bindings::quack::workspace::types::{Failure, Span};
 use crate::permit::{Gate, Want};
 use crate::read::{Answered, Import, Read};
 

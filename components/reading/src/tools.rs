@@ -2,15 +2,15 @@
 //! answers of the same shape, but every path goes through the host, which asks the owner about
 //! those they have not let the agent have.
 
+use kit::tool;
+use kit::tools::{self, Manner};
+use kit::types::{Failure, Span};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
-use crate::bindings::exports::quack::skill::session::Manner;
-use crate::bindings::quack::workspace::files::Span;
-use crate::bindings::quack::workspace::search::{Hits, Query};
-use crate::inner::Inner;
-use crate::refusal::Refusal;
-use crate::tools::{Reply, Tool};
+use crate::bindings::quack::workspace::search::{self, Hits, Query};
+use crate::code::Code;
 
 /// The lines of a file read when no limit is given.
 const LINES: u32 = 2_000;
@@ -114,18 +114,55 @@ fn yes() -> bool {
     true
 }
 
-impl Tool for Read {
-    const NAME: &'static str = "Read";
+/// A tool of this box. The type is its arguments, as `kit::tool` has it.
+trait Tool: DeserializeOwned + JsonSchema {
+    const NAME: &'static str;
 
     fn manner() -> Manner {
         Manner::StandsIn(Self::NAME.into())
     }
 
-    async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
-        let unread = |failure| Refusal::Unread(self.file_path.clone(), failure);
-        let count = inner.lines(&self.file_path).await.map_err(unread)?;
+    fn describe() -> tools::Tool {
+        tool::describe::<Self>(Self::NAME, Self::manner())
+    }
+
+    /// Decodes a call's arguments and runs it.
+    async fn answer(code: &impl Code, args: &str) -> Result<String, String> {
+        let tool: Self = tool::decode(Self::NAME, args).map_err(|misfit| misfit.to_string())?;
+        tool.run(code).await
+    }
+
+    async fn run(self, code: &impl Code) -> Result<String, String>;
+}
+
+/// The tools of the box, as a manifest lists them.
+pub(crate) fn tools() -> Vec<tools::Tool> {
+    vec![
+        Read::describe(),
+        Grep::describe(),
+        Glob::describe(),
+        Git::describe(),
+    ]
+}
+
+pub(crate) async fn call(code: &impl Code, name: &str, args: &str) -> Result<String, String> {
+    match name {
+        Read::NAME => Read::answer(code, args).await,
+        Grep::NAME => Grep::answer(code, args).await,
+        Glob::NAME => Glob::answer(code, args).await,
+        Git::NAME => Git::answer(code, args).await,
+        _ => Err(format!("There is no reading tool named \"{name}\".")),
+    }
+}
+
+impl Tool for Read {
+    const NAME: &'static str = "Read";
+
+    async fn run(self, code: &impl Code) -> Result<String, String> {
+        let unread = |failure| unread(&self.file_path, failure);
+        let count = code.lines(&self.file_path).await.map_err(unread)?;
         if count == 0 {
-            return Ok(format!("The file {} is empty.", self.file_path).into());
+            return Ok(format!("The file {} is empty.", self.file_path));
         }
         let first = self.offset.unwrap_or(1).max(1);
         let limit = self.limit.unwrap_or(LINES).max(1);
@@ -134,7 +171,7 @@ impl Tool for Read {
             first,
             last: first.saturating_add(limit - 1).min(count).max(first),
         };
-        let lines = inner.text(span).await.map_err(unread)?;
+        let lines = code.text(span).await.map_err(unread)?;
         let numbered = (first..).zip(&lines);
         let mut page = Page::default();
         let last = numbered
@@ -147,18 +184,14 @@ impl Tool for Read {
                 last + 1
             ));
         }
-        Ok(page.text.into())
+        Ok(page.text)
     }
 }
 
 impl Tool for Grep {
     const NAME: &'static str = "Grep";
 
-    fn manner() -> Manner {
-        Manner::StandsIn(Self::NAME.into())
-    }
-
-    async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
+    async fn run(self, code: &impl Code) -> Result<String, String> {
         let around = |own: Option<u32>| match self.output_mode {
             Mode::Content => own.or(self.around).unwrap_or(0),
             Mode::FilesWithMatches | Mode::Count => 0,
@@ -174,10 +207,10 @@ impl Tool for Grep {
             after: around(self.after),
         };
         let within = self.path.clone().unwrap_or_else(|| ".".into());
-        let hits = inner
+        let hits = code
             .grep(query)
             .await
-            .map_err(|refusal| Refusal::Unsearched(within, refusal))?;
+            .map_err(|refusal| unsearched(&within, refusal))?;
         let found = match self.output_mode {
             Mode::Content => content(&hits, self.numbered),
             Mode::FilesWithMatches => hits.files.iter().map(|hit| hit.path.clone()).collect(),
@@ -185,24 +218,60 @@ impl Tool for Grep {
         };
         let skipped = self.offset.map_or(0, |n| n as usize);
         let most = self.head_limit.map_or(FOUND, |n| n as usize).max(1);
-        Ok(given("Nothing matches.", &found, skipped, most, hits.cut).into())
+        Ok(given("Nothing matches.", &found, skipped, most, hits.cut))
     }
 }
 
 impl Tool for Glob {
     const NAME: &'static str = "Glob";
 
-    fn manner() -> Manner {
-        Manner::StandsIn(Self::NAME.into())
-    }
-
-    async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
+    async fn run(self, code: &impl Code) -> Result<String, String> {
         let within = self.path.clone().unwrap_or_else(|| ".".into());
-        let listing = inner
+        let listing = code
             .glob(self.pattern, self.path)
             .await
-            .map_err(|refusal| Refusal::Unsearched(within, refusal))?;
-        Ok(given("No file matches.", &listing.paths, 0, FOUND, listing.cut).into())
+            .map_err(|refusal| unsearched(&within, refusal))?;
+        Ok(given(
+            "No file matches.",
+            &listing.paths,
+            0,
+            FOUND,
+            listing.cut,
+        ))
+    }
+}
+
+/// Runs one git command that only reads, in the workspace's repository, and returns what it
+/// printed. Use it to find what a change touches and what it says, to build the plan from a
+/// branch, a commit, a range or uncommitted work, and to answer when and why code changed. It
+/// changes nothing: only commands that read run (status, diff, log, show, blame, grep, ls-files,
+/// rev-parse, merge-base and the like, and the listing forms of branch, tag, stash and remote),
+/// options are written in full, and anything that would write is refused. Output past 64 KiB
+/// is cut at a line. Examples: the files changed against a base, ["diff", "--name-status",
+/// "main...HEAD"]; one file's diff in a range, ["diff", "main...HEAD", "--", "src/lib.rs"]; a
+/// path's history, ["log", "--oneline", "-n", "20", "--", "src/lib.rs"]; who last changed some
+/// lines, ["blame", "-L", "10,30", "src/lib.rs"]. The files the owner keeps from you are left out
+/// of what it prints.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct Git {
+    /// The command's arguments without the leading git, one per item, such as ["log",
+    /// "--oneline", "-n", "5"].
+    args: Vec<String>,
+}
+
+impl Tool for Git {
+    const NAME: &'static str = "git";
+
+    fn manner() -> Manner {
+        Manner::Reads
+    }
+
+    async fn run(self, code: &impl Code) -> Result<String, String> {
+        let output = code.git(self.args).await.map_err(kit::explain::history)?;
+        Ok(match output.is_empty() {
+            true => "git printed nothing.".to_owned(),
+            false => output,
+        })
     }
 }
 
@@ -237,6 +306,44 @@ fn counts(hits: &Hits) -> Vec<String> {
         .iter()
         .map(|hit| format!("{}:{}", hit.path, hit.lines.len()))
         .collect()
+}
+
+/// What a reading tool says of a path it could not have, once the owner was asked if they were
+/// to be.
+fn unread(path: &str, failed: Failure) -> String {
+    match failed {
+        Failure::Missing => format!("There is nothing at {path}. Look for it with Glob."),
+        Failure::OutsideWorkspace => format!(
+            "{path} is outside the workspace, where the owner lets you read nothing. Say so if \
+             the review needs it, and go on."
+        ),
+        Failure::Kept => format!(
+            "The owner keeps {path} from you, by its name. Do not look for what it holds \
+             another way; if the review needs it, ask them."
+        ),
+        Failure::Refused => format!(
+            "The owner did not let you have {path}. Go on without it, and do not ask for it \
+             again unless they bring it up."
+        ),
+        Failure::OutOfRange(lines) => {
+            format!("The file {path} has {lines} lines; read from a line in it.")
+        }
+        Failure::Unreadable => {
+            format!("{path} could not be read. If it is a directory, list it with Glob.")
+        }
+        Failure::NotText => format!("The file {path} is not a text file."),
+    }
+}
+
+fn unsearched(path: &str, refusal: search::Refusal) -> String {
+    match refusal {
+        search::Refusal::Unreachable(failed) => unread(path, failed),
+        search::Refusal::Malformed(why) => why,
+        search::Refusal::TooSlow(seconds) => format!(
+            "The search ran longer than {seconds} seconds and was stopped. Narrow it with a \
+             path, a glob or a type."
+        ),
+    }
 }
 
 /// What a search found, from after those `skipped` and at most this many, saying what is left.
@@ -300,22 +407,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::bindings::quack::workspace::files::Failure;
-    use crate::bindings::quack::workspace::search::{self, Hit, Line, Listing};
-    use crate::depth::Depth;
+    use crate::bindings::quack::workspace::search::{Hit, Line, Listing};
     use crate::fake::{Fake, ready};
-    use crate::kind::Kind;
-    use crate::refusal::Reader;
-    use crate::tools::{Terms, call};
 
     fn answer(fake: &Fake, tool: &str, args: &Value) -> Result<String, String> {
-        let terms = Terms {
-            kind: Kind::Code,
-            depth: Depth::Thorough,
-        };
-        ready(call(fake, terms, tool, &args.to_string()))
-            .map(|reply| reply.text)
-            .map_err(|refusal| refusal.explain(Reader::Agent))
+        ready(call(fake, tool, &args.to_string()))
     }
 
     fn line(number: u32, text: &str, matches: bool) -> Line {
@@ -493,5 +589,58 @@ mod tests {
         });
         let listed = answer(&fake, "Glob", &json!({"pattern": "*.rs"})).unwrap();
         assert!(listed.ends_with("(1 more not shown; narrow the search to see them.)"));
+    }
+
+    #[test]
+    fn every_tool_and_field_is_described_and_none_changes_anything() {
+        let names: Vec<String> = tools().into_iter().map(|tool| tool.name).collect();
+        assert_eq!(names, ["Read", "Grep", "Glob", "git"]);
+        for tool in tools() {
+            assert_ne!(tool.manner, Manner::Acts, "{}", tool.name);
+            assert!(!tool.description.is_empty(), "{}", tool.name);
+            let schema: Value = serde_json::from_str(&tool.schema).unwrap();
+            for (field, property) in schema["properties"].as_object().unwrap() {
+                let said = property["description"].as_str().unwrap_or_default();
+                assert!(!said.is_empty(), "{}.{field}", tool.name);
+            }
+        }
+    }
+
+    #[test]
+    fn git_schema_is_a_list_of_strings() {
+        let schema = serde_json::from_str::<Value>(&Git::describe().schema).unwrap();
+        assert_eq!(schema["required"], json!(["args"]));
+        assert_eq!(schema["properties"]["args"]["type"], "array");
+        assert_eq!(schema["properties"]["args"]["items"]["type"], "string");
+    }
+
+    #[test]
+    fn git_description_says_it_only_reads_and_gives_examples() {
+        let spec = Git::describe();
+        assert!(spec.description.contains("changes nothing"));
+        for example in [
+            r#"["diff", "--name-status", "main...HEAD"]"#,
+            r#"["diff", "main...HEAD", "--", "src/lib.rs"]"#,
+            r#"["log", "--oneline", "-n", "20", "--", "src/lib.rs"]"#,
+            r#"["blame", "-L", "10,30", "src/lib.rs"]"#,
+        ] {
+            assert!(spec.description.contains(example), "{example}");
+        }
+    }
+
+    #[test]
+    fn git_args_must_be_strings() {
+        let refused = answer(&Fake::default(), "git", &json!({"args": ["log", 5]})).unwrap_err();
+        assert!(refused.contains("args[1]: invalid type: integer `5`, expected a string"));
+    }
+
+    #[test]
+    fn git_with_no_output_says_so() {
+        let fake = Fake::default();
+        fake.says(Ok(String::new()));
+        assert_eq!(
+            answer(&fake, "git", &json!({"args": ["grep", "nothing"]})),
+            Ok("git printed nothing.".into())
+        );
     }
 }

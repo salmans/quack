@@ -3,7 +3,7 @@ package quack:feedback@0.1.0;
 /// The agent's own read of each piece of the walk, kept apart from the walk-through, what
 /// reviewers wrote of the change on the forge, and what the owner made of each observation.
 interface reads {
-  use quack:workspace/files@0.1.0.{span};
+  use quack:workspace/types@0.1.0.{span};
 
   /// Starts at 1 with each review, runs across every read, and is never reused.
   type number = u32;

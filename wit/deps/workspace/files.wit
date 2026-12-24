@@ -3,26 +3,7 @@ package quack:workspace@0.1.0;
 /// The code under review, read-only. Paths are relative to the workspace root; an absolute path
 /// reaches a file outside it, where the owner lets the agent read.
 interface files {
-  /// Lines `first` through `last` of a file, 1-based and inclusive.
-  record span {
-    path: string,
-    first: u32,
-    last: u32,
-  }
-
-  variant failure {
-    missing,
-    outside-workspace,
-    /// The owner keeps files of this name from the agent.
-    kept,
-    /// The owner said no, or was not asked: only a tool that only reads has them asked.
-    refused,
-    not-text,
-    /// It exists but could not be read: a directory, a permission, an I/O error.
-    unreadable,
-    /// The span does not lie within the file, which has this many lines.
-    out-of-range(u32),
-  }
+  use types.{span, failure};
 
   line-count: async func(path: string) -> result<u32, failure>;
   read: async func(span: span) -> result<list<string>, failure>;

@@ -9,10 +9,11 @@ wit_bindgen::generate!({
 
 use std::cell::{Cell, RefCell};
 
-use exports::quack::skill::session::{
-    Action, Body, Effect, Guest, Manifest, Manner, Pane, Tool, View,
-};
-use quack::workspace::files::{self, Span};
+use exports::quack::skill::session::{Action, Effect, Guest, Manifest};
+use quack::skill::tools::{Manner, Tool};
+use quack::skill::view::{Body, Pane, View};
+use quack::workspace::files;
+use quack::workspace::types::Span;
 
 thread_local! {
     static CALLS: Cell<u32> = const { Cell::new(0) };

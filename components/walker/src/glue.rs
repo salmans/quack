@@ -3,7 +3,8 @@ use std::cell::RefCell;
 use crate::bindings::exports::quack::walk::walker::{
     Guest, Outline, Piece, Plan, Position, Reference, Refusal, Whereabouts,
 };
-use crate::bindings::quack::workspace::files::{self, Failure, Span};
+use crate::bindings::quack::workspace::files;
+use crate::bindings::quack::workspace::types::{Failure, Span};
 use crate::proposal::{self, Files};
 use crate::reference;
 use crate::walker::Walker;

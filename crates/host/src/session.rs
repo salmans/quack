@@ -1,7 +1,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, View};
+use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest};
+use crate::bindings::quack::skill::view::View;
 use crate::error::Error;
 use crate::event::{self, Act, Call, Done, Entry, Event, Outcome};
 use crate::files::Workspace;

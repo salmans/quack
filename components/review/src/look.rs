@@ -4,13 +4,14 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::bindings::exports::quack::skill::session::{Effect, Tone};
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::exports::quack::skill::session::Effect;
+use crate::bindings::quack::skill::view::Tone;
 use crate::inner::Inner;
 use crate::pick::{Listing, Verb};
 use crate::refusal::Refusal;
 use crate::review::Review;
 use crate::view;
+use kit::types::Span;
 
 /// How far the code now does what a finding asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
@@ -127,7 +128,8 @@ impl Listing for Looks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bindings::exports::quack::skill::session::{Action, Body, Pick};
+    use crate::bindings::exports::quack::skill::session::{Action, Pick};
+    use crate::bindings::quack::skill::view::Body;
     use crate::fake::{Fake, ready, sketch};
     use crate::tools;
 

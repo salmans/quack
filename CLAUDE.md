@@ -11,7 +11,7 @@ is uniform plumbing that could run any skill. `README.md` says how to run it.
 
 ```sh
 just gate                      # fmt, clippy -D warnings, components, all tests, wasm validation, capability check
-just components                # build batch, walker, feedback, github, review; wrap; compose into target/quack/review.wasm
+just components                # build batch, walker, feedback, github, reading, review; wrap; compose into target/quack/review.wasm
 just test                      # components and the probe skill, then cargo test --workspace
 cargo test -p walker           # one crate (component logic is tested natively)
 cargo test -p host --test session a_trap    # tests whose name matches
@@ -26,23 +26,30 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
 
 ## Architecture
 
-- `wit/` is the contract. `wit/deps/skill/skill.wit` is what any skill is to the host: a manifest (prompt,
+- `wit/` is the contract. `wit/deps/skill/` is what any skill is to the host. `session` has a manifest (prompt,
   tools, commands), `call` for the agent's tool calls, `act` for the owner's actions, `render` for the view
-  (panes as data, and gauges, the status in measures that the interface draws in its place), and effects. `wit/deps/workspace/` is what the host gives a skill: `files`, `search`, `history`
-  (read-only git) and `forge` (a GET of the forge's API through the owner's `gh`, and a change's commit
-  fetched and checked out under `.quack/changes/`). `batch`, `walk`, `feedback` and `change` (a pull request
-  opened for review) are the review skill's four inner interfaces.
+  (panes as data, and gauges, the status in measures that the interface draws in its place), and effects; what a
+  tool is and what the view is made of are in `tools` and `view`, which hold only types. `wit/deps/workspace/` is
+  what the host gives a skill: `files`, `search`, `history` (read-only git) and `forge` (a GET of the forge's API
+  through the owner's `gh`, and a change's commit fetched and checked out under `.quack/changes/`); `types` and
+  `forge-types` have what they name. A type more than one interface names goes in a types-only interface, so that no component imports a
+  capability for a name. `batch`, `walk`, `feedback`, `change` (a pull request opened for review) and `reading`
+  are what is plugged into the review skill.
 - `components/` are built for `wasm32-unknown-unknown`, wrapped with `wasm-tools component new`, and composed
   with `wac plug`. They import no `wasi:*`; `just capabilities` asserts each one's exact imports and exports.
   `batch` stores findings, `walker` holds the plan and what has been seen, `feedback` keeps the agent's read of
   each piece shown, what reviewers wrote on the forge, and what the owner made of each observation (a recommendation reaches the batch only once the
   owner confirms it), `github` knows GitHub (a pull request's reference, its API paths and answers, the ref
-  its head is kept under) and is the only component that imports `forge`, `review` is the skill: it maps tools, commands and verbs onto the other four and renders
+  its head is kept under) and is the only component that imports `forge`, `reading` is the agent's tools for the code (`Read`, `Grep`,
+  `Glob`, `git`), a toolbox any skill can plug in, and the only one that searches or reads a file's text, `review` is the skill: it maps tools, commands and verbs onto the others and renders
   the view. Its `depth.rs` is the one table of the depths (a plan's room, the share a change of depth leaves the files
   left), `stops.rs` the places a plan picked with their weights, `ahead.rs` the preview of the next stop when the owner moves on (a reference, so the walk and the agent's choices are untouched), `blind.rs` the hiding of the agent's read until the owner gives theirs, `look.rs` the second look at an earlier batch with its pane, `bookmarks.rs` the lines the owner bookmarked and their pane, `trail.rs` the pane of what was dug through, `define.rs` the search that finds a name's definition with no agent (what it cannot settle goes to the aide as an `ask` effect), and `pace.rs` how the owner leaves each piece,
   from which the review offers another depth; all three are rebuilt by replay. Its `change.rs` reads the diff of the file on screen, through `history`, from the base the plan or the
   pull request gives; the agent never marks a change. Each has `bindings.rs` (the only declaration of
-  contract types), logic modules that take imports as traits, and a thin `glue.rs`.
+  contract types), logic modules that take imports as traits, and a thin `glue.rs`. `kit` is no component but the
+  library those with tools for an agent share: a tool as a type (its description, schema and decoding), and the
+  bindings of `skill/tools`, `workspace/types` and `workspace/history`, which they take with `with`. Its world must
+  import nothing that one of its users may not.
 - `crates/host` runs a skill with wasmtime. A `Session` is an event log: every `call` and `act` is written
   with its outcome AND every read the skill made from the host during it. Opening a session replays the log
   into a fresh instance and serves those reads back, so replay never touches the repository. A trap is

@@ -1,5 +1,5 @@
 use crate::bindings::exports::quack::batch::findings::Draft;
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::types::Span;
 use crate::text::Valid;
 
 /// A draft with every text filled, to be changed one field at a time.

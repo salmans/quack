@@ -3,7 +3,7 @@ use std::{iter, mem};
 use crate::bindings::exports::quack::walk::walker::{
     self as contract, Omission, Piece, Place, Position, Progress, Refusal, Stage, Whereabouts,
 };
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::types::Span;
 use crate::lines::Site;
 use crate::part::{Heading, Part};
 use crate::proposal::{Measured, Outline, Synopsis};
@@ -483,7 +483,7 @@ mod tests {
 
     use super::*;
     use crate::bindings::exports::quack::walk::walker::{Obstacle, Proposal, ProposedPart};
-    use crate::bindings::quack::workspace::files::Failure;
+    use crate::bindings::quack::workspace::types::Failure;
     use crate::proposal::{Files, measure};
 
     // Fakes answer at once, so one poll completes the future.

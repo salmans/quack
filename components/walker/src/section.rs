@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use crate::bindings::exports::quack::walk::walker::{
     self as contract, Progress, Proposal, Refusal,
 };
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::types::Span;
 use crate::lines::{Lines, Site};
 
 /// What became of a section; which one is current is the walk's to say.

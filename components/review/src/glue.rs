@@ -1,16 +1,21 @@
 use std::cell::RefCell;
 
-use crate::bindings::exports::quack::skill::session::{Action, Effect, Guest, Manifest, View};
+use kit::history;
+use kit::tools::Tool;
+use kit::types::Span;
+
+use crate::bindings::exports::quack::skill::session::{Action, Effect, Guest, Manifest};
 use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
+use crate::bindings::quack::reading::toolbox;
+use crate::bindings::quack::skill::view::View;
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
-use crate::bindings::quack::workspace::files::{self, Failure, Span};
-use crate::bindings::quack::workspace::history;
-use crate::bindings::quack::workspace::search::{self, Hits, Listing, Query};
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
-use crate::inner::{Batch, Code, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Walk};
+use crate::inner::{
+    Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Toolbox, Walk,
+};
 use crate::look::Verdict;
 use crate::refusal::Reader;
 use crate::review::{self, Review};
@@ -32,7 +37,7 @@ crate::bindings::export!(Component with_types_in crate::bindings);
 
 impl Guest for Component {
     fn describe() -> Manifest {
-        review::manifest()
+        review::manifest(&Imports)
     }
 
     async fn call(tool: String, args: String) -> Result<String, String> {
@@ -196,25 +201,13 @@ impl Reads for Imports {
     }
 }
 
-impl Code for Imports {
-    async fn lines(&self, path: &str) -> Result<u32, Failure> {
-        files::line_count(path.to_owned()).await
+impl Toolbox for Imports {
+    fn tools(&self) -> Vec<Tool> {
+        toolbox::tools()
     }
 
-    async fn text(&self, span: Span) -> Result<Vec<String>, Failure> {
-        files::read(span).await
-    }
-
-    async fn grep(&self, query: Query) -> Result<Hits, search::Refusal> {
-        search::grep(query).await
-    }
-
-    async fn glob(
-        &self,
-        pattern: String,
-        within: Option<String>,
-    ) -> Result<Listing, search::Refusal> {
-        search::glob(pattern, within).await
+    async fn call(&self, name: &str, args: &str) -> Result<String, String> {
+        toolbox::call(name.to_owned(), args.to_owned()).await
     }
 }
 

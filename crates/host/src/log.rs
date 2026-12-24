@@ -285,8 +285,8 @@ pub(crate) fn show(value: &impl Serialize) -> String {
 mod tests {
     use super::*;
     use crate::bindings::exports::quack::skill::session::{Action, Effect};
-    use crate::bindings::quack::workspace::files::{Failure, Span};
     use crate::bindings::quack::workspace::history::Refusal;
+    use crate::bindings::quack::workspace::types::{Failure, Span};
     use crate::event::{Act, Call, Done, Outcome};
     use crate::files::{LineCount, Lines};
     use crate::history::Git;

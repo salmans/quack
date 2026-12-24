@@ -1,11 +1,9 @@
 use crate::ahead;
-use crate::bindings::exports::quack::skill::session::{
-    Body, Effect, Enter, Item, Outline, Pane, Pick, Tone,
-};
+use crate::bindings::exports::quack::skill::session::{Effect, Pick};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{self, Kind, State};
+use crate::bindings::quack::skill::view::{Body, Enter, Item, Outline, Pane, Tone};
 use crate::bindings::quack::walk::walker::{Omission, Part, Progress, Section, Skim};
-use crate::bindings::quack::workspace::files::Span;
 use crate::bookmarks::Marks;
 use crate::command;
 use crate::inner::Inner;
@@ -16,6 +14,7 @@ use crate::stops::Stop;
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
 use crate::trail::Stack;
 use crate::view::{self, Chapter};
+use kit::types::Span;
 
 /// Something the owner may do to an item.
 pub(crate) trait Verb {

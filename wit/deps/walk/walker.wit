@@ -2,7 +2,7 @@ package quack:walk@0.1.0;
 
 /// The walk through the code: the plan, the piece on screen, what has been seen.
 interface walker {
-  use quack:workspace/files@0.1.0.{span, failure};
+  use quack:workspace/types@0.1.0.{span, failure};
 
   /// A file of the plan as proposed: its path and the number of places in it
   /// that need the owner's eyes.
@@ -200,6 +200,7 @@ interface walker {
   where-we-are: func() -> position;
 }
 
+/// The walk of a review; it reads a file only to count its lines.
 world walk {
   import quack:workspace/files@0.1.0;
   export walker;

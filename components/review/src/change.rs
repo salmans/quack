@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
-use crate::bindings::exports::quack::skill::session::{Delta, Excerpt, Hunk};
-use crate::bindings::quack::workspace::files::Span;
-use crate::bindings::quack::workspace::history;
+use crate::bindings::quack::skill::view::{Delta, Excerpt, Hunk};
 use crate::inner::Inner;
 use crate::refusal::{Reader, Refusal};
 use crate::text::Closing;
 use crate::view::Spot;
+use kit::history;
+use kit::types::Span;
 
 /// What the code under review is compared with, and what that says of each file shown so far.
 #[derive(Debug, Default)]
@@ -252,7 +252,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::bindings::exports::quack::skill::session::Body;
+    use crate::bindings::quack::skill::view::Body;
     use crate::fake::{Fake, pull, ready, span};
     use crate::inner::{Pulls, Walk};
     use crate::kind::Choice;

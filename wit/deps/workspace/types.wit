@@ -1,0 +1,26 @@
+package quack:workspace@0.1.0;
+
+/// What the other interfaces name. It has no functions, so importing it reaches nothing.
+interface types {
+  /// Lines `first` through `last` of a file, 1-based and inclusive.
+  record span {
+    path: string,
+    first: u32,
+    last: u32,
+  }
+
+  /// Why a path could not be had.
+  variant failure {
+    missing,
+    outside-workspace,
+    /// The owner keeps files of this name from the agent.
+    kept,
+    /// The owner said no, or was not asked: only a tool that only reads has them asked.
+    refused,
+    not-text,
+    /// It exists but could not be read: a directory, a permission, an I/O error.
+    unreadable,
+    /// The span does not lie within the file, which has this many lines.
+    out-of-range(u32),
+  }
+}

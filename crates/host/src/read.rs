@@ -4,10 +4,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasmtime::component::{Accessor, HasData};
 
-use crate::bindings::quack::workspace::files::{self, Failure, Span};
+use crate::bindings::quack::workspace::files;
 use crate::bindings::quack::workspace::forge::{self, Source};
 use crate::bindings::quack::workspace::history::{self, Refusal};
 use crate::bindings::quack::workspace::search;
+use crate::bindings::quack::workspace::types::{Failure, Span};
 use crate::files::{LineCount, Lines, Workspace};
 use crate::forge::{Checkout, Get};
 use crate::history::Git;
