@@ -35,6 +35,8 @@ ignore = "=0.4.35"
 globset = "=0.4.22"
 regex = "=1.13.2"
 url = "=2.5.9"
+tree-sitter = "=0.27.3"
+tree-sitter-rust = "=0.24.2"
 html2text = { version = "=0.17.4", default-features = false }
 signal-hook = { version = "=0.3.18", default-features = false }
 

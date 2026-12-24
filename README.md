@@ -9,6 +9,8 @@ nothing about reviews. See `wit/` for the contracts.
 
 - Rust (edition 2024, 1.97 or newer) with the `wasm32-unknown-unknown` target
 - `wasm-tools` 1.263 or newer and `wac` (`wac-cli`) 0.12 or newer, for the component-model async ABI; `just`
+- To build the components, a `clang` that targets `wasm32`, which Apple's does not: `brew install llvm`. It is found
+  under Homebrew or on `PATH`, or named in `CC_wasm32_unknown_unknown`
 
 - Claude Code (`claude`) on `PATH`, signed in to a subscription; quack never sets `ANTHROPIC_API_KEY`
 
@@ -247,6 +249,11 @@ that is in it. It comes before every other permission. It holds for git as well:
 those files out, and a command that names one, or that cannot leave them out, is refused. It goes by names, so a
 credential in a file with an ordinary name is not caught. You are still shown any file yourself.
 
+Beside reading and searching, the agent has two tools for Rust that go by the parsed code and not its text:
+`outline_file`, what a file defines and on which lines, and `find_definition`, where a name is defined. They read
+files under the same permissions. When you let the agent search a directory once, that call may also read the files
+in it, whose text a search gives anyway.
+
 The agent can open a page of the web and search it. The box shows the whole address, or the exact words, because
 either can carry something of your code away: that is what to look for before you agree. Each is agreed to once
 (`M-1`) or refused, and never for longer; when it does not fit your window, it can only be refused until you make
@@ -385,8 +392,9 @@ counts as walked.
 - `M-.` in the code pane points at the first name on the cursor's line. `C-f` and `C-b` (or `→`, `←`,
   `Tab`) move along the line's names, `C-n` and `C-p` to another line, and `RET` or `M-.` again digs into
   the name pointed at. A name defined in one place of the repository is shown at once, by a
-  search with no agent; when several places define it, or none the search finds, the aide finds it
-  (as it does in a pull request's review). `C-g` drops the pointing. From
+  search with no agent; when several do, and all are Rust, the parsed
+  code tells which is meant if it can: `Ledger::apply` is the one in an `impl Ledger`. What is still open, or not
+  found at all, goes to the aide (as every dig does in a pull request's review). `C-g` drops the pointing. From
   anywhere else `M-.` goes to the code pane and points. `/dig <name>` digs into a name you type, and `/dig` with a question, as `/dig what calls apply`,
   has the aide answer by showing code.
 - While Emacs follows the code, `M-.` in quack digs into the symbol at point in Emacs.
@@ -743,7 +751,7 @@ cargo test -p quack live -- --ignored --nocapture
 | recipe | does |
 |---|---|
 | `just install` | `components`, then installs `quack` with `cargo install` and copies the skill to `$XDG_DATA_HOME/quack/review.wasm` |
-| `just components` | builds `batch`, `walker`, `feedback`, `github`, `reading`, `web`, `review`, wraps them as components, composes them into `target/quack/review.wasm`, validates |
+| `just components` | builds `batch`, `walker`, `feedback`, `github`, `reading`, `web`, `syntax`, `review`, wraps them as components, composes them into `target/quack/review.wasm`, validates |
 | `just probe` | builds the test-only skill `crates/host/tests/probe` into `target/quack/fixtures/probe.wasm` |
 | `just test` | `components` and `probe`, then `cargo test --workspace` |
 | `just validate` | `wasm-tools validate` on each component and on the composed skill |
@@ -756,7 +764,7 @@ Each crate under `components/` is compiled for `wasm32-unknown-unknown` as a cor
 `wit-bindgen` type information, then wrapped with `wasm-tools component new`. That target has no WASI, so the
 component imports only what its world names. Building for `wasm32-wasip2` instead pulls in about fifteen
 `wasi:cli`, `wasi:io` and `wasi:clocks` imports through the standard library, which would break capability
-by import. `wac plug` then plugs `batch`, `walker`, `feedback`, `github`, `reading` and `web` into `review`. The
+by import. `wac plug` then plugs `batch`, `walker`, `feedback`, `github`, `reading`, `web` and `syntax` into `review`. The
 result reaches the host only through `quack:workspace`'s `files`, `search`, `history`, `forge` and `web`, and
 exports only `quack:skill/session`. Everything that is GitHub's lives in the `github` component, which alone calls
 `forge`: the host only makes the GET it is asked for, of a repository's path, and the fetch and checkout.

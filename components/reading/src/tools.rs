@@ -2,9 +2,10 @@
 //! answers of the same shape, but every path goes through the host, which asks the owner about
 //! those they have not let the agent have.
 
+use kit::explain::unread;
 use kit::tool;
 use kit::tools::{self, Manner};
-use kit::types::{Failure, Span};
+use kit::types::Span;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -308,33 +309,6 @@ fn counts(hits: &Hits) -> Vec<String> {
         .collect()
 }
 
-/// What a reading tool says of a path it could not have, once the owner was asked if they were
-/// to be.
-fn unread(path: &str, failed: Failure) -> String {
-    match failed {
-        Failure::Missing => format!("There is nothing at {path}. Look for it with Glob."),
-        Failure::OutsideWorkspace => format!(
-            "{path} is outside the workspace, where the owner lets you read nothing. Say so if \
-             the review needs it, and go on."
-        ),
-        Failure::Kept => format!(
-            "The owner keeps {path} from you, by its name. Do not look for what it holds \
-             another way; if the review needs it, ask them."
-        ),
-        Failure::Refused => format!(
-            "The owner did not let you have {path}. Go on without it, and do not ask for it \
-             again unless they bring it up."
-        ),
-        Failure::OutOfRange(lines) => {
-            format!("The file {path} has {lines} lines; read from a line in it.")
-        }
-        Failure::Unreadable => {
-            format!("{path} could not be read. If it is a directory, list it with Glob.")
-        }
-        Failure::NotText => format!("The file {path} is not a text file."),
-    }
-}
-
 fn unsearched(path: &str, refusal: search::Refusal) -> String {
     match refusal {
         search::Refusal::Unreachable(failed) => unread(path, failed),
@@ -405,6 +379,8 @@ fn short(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
+
+    use kit::types::Failure;
 
     use super::*;
     use crate::bindings::quack::workspace::search::{Hit, Line, Listing};

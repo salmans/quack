@@ -1,0 +1,28 @@
+package quack:syntax@0.1.0;
+
+/// The tools an agent finds its way in the code's structure with, for any skill to plug in. They
+/// keep nothing between calls.
+interface toolbox {
+  use quack:skill/tools@0.1.0.{tool};
+
+  tools: func() -> list<tool>;
+  /// A call of one of the tools. `args` is JSON matching the tool's schema. Both outcomes are
+  /// text returned to the agent.
+  call: async func(tool: string, args: string) -> result<string, string>;
+}
+
+/// The same for a component that asks for itself.
+interface definitions {
+  use quack:workspace/types@0.1.0.{span};
+
+  /// Where these files define the name, which may be qualified, as in `Ledger::apply`. A file in
+  /// a language that is not known, or that cannot be read, has none.
+  among: async func(name: string, paths: list<string>) -> list<span>;
+}
+
+world syntax {
+  import quack:workspace/files@0.1.0;
+  import quack:workspace/search@0.1.0;
+  export toolbox;
+  export definitions;
+}

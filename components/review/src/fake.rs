@@ -17,7 +17,7 @@ use crate::bindings::quack::walk::walker::{
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
 use crate::inner::{
-    Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Toolbox, Walk,
+    Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Syntax, Toolbox, Walk,
 };
 use crate::look::Verdict;
 use crate::stops::Stops;
@@ -47,6 +47,8 @@ pub(crate) struct Fake {
     issued: Cell<reads::Number>,
     refusal: RefCell<Option<findings::Refusal>>,
     git: RefCell<VecDeque<Result<String, history::Refusal>>>,
+    /// Where any name is defined.
+    defined: Vec<Span>,
     /// The arguments of the last git command.
     asked: RefCell<Vec<String>>,
     comparison: RefCell<Comparison>,
@@ -229,6 +231,12 @@ impl Fake {
     /// The next batch operation is refused so.
     pub(crate) fn turning_away(self, refusal: findings::Refusal) -> Self {
         self.refusal.replace(Some(refusal));
+        self
+    }
+
+    /// Has every name defined at these lines.
+    pub(crate) fn defining(mut self, defined: Vec<Span>) -> Self {
+        self.defined = defined;
         self
     }
 
@@ -864,6 +872,12 @@ impl Toolbox for Fake {
             "{}" => Err("Nothing to peek at.".into()),
             _ => Ok(format!("{name} {args}")),
         }
+    }
+}
+
+impl Syntax for Fake {
+    async fn among(&self, _name: &str, _paths: Vec<String>) -> Vec<Span> {
+        self.defined.clone()
     }
 }
 

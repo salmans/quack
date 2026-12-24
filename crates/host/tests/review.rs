@@ -172,6 +172,8 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
             "git",
             "fetch_page",
             "search_web",
+            "outline_file",
+            "find_definition",
         ]
     );
     for tool in &manifest.tools {

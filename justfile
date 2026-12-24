@@ -1,5 +1,5 @@
 # The components plugged into the review skill, each under `components/`.
-plugs := "batch walker feedback github reading web"
+plugs := "batch walker feedback github reading web syntax"
 wasm_target := "wasm32-unknown-unknown"
 out := "target/quack"
 probe := "crates/host/tests/probe"
@@ -11,6 +11,7 @@ components:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p {{out}}/parts
+    source components/syntax/toolchain.sh
     plugs=()
     for c in {{plugs}} review; do
         cargo rustc --quiet --release --target {{wasm_target}} -p $c --crate-type cdylib
@@ -55,7 +56,8 @@ capabilities:
     just world {{out}}/parts/github.wasm "import quack:workspace/forge-types@0.1.0" "import quack:workspace/forge@0.1.0" "export quack:change/pulls@0.1.0"
     just world {{out}}/parts/reading.wasm "import quack:skill/tools@0.1.0" "import quack:workspace/types@0.1.0" "import quack:workspace/files@0.1.0" "import quack:workspace/search@0.1.0" "import quack:workspace/history@0.1.0" "export quack:reading/toolbox@0.1.0"
     just world {{out}}/parts/web.wasm "import quack:skill/tools@0.1.0" "import quack:workspace/web@0.1.0" "export quack:web/toolbox@0.1.0"
-    just world {{out}}/parts/review.wasm "import quack:batch/findings@0.1.0" "import quack:walk/walker@0.1.0" "import quack:feedback/reads@0.1.0" "import quack:change/pulls@0.1.0" "import quack:reading/toolbox@0.1.0" "import quack:web/toolbox@0.1.0" "import quack:skill/tools@0.1.0" "import quack:skill/view@0.1.0" "import quack:workspace/types@0.1.0" "import quack:workspace/forge-types@0.1.0" "import quack:workspace/history@0.1.0" "export quack:skill/session@0.1.0"
+    just world {{out}}/parts/syntax.wasm "import quack:skill/tools@0.1.0" "import quack:workspace/types@0.1.0" "import quack:workspace/files@0.1.0" "import quack:workspace/search@0.1.0" "export quack:syntax/toolbox@0.1.0" "export quack:syntax/definitions@0.1.0"
+    just world {{out}}/parts/review.wasm "import quack:batch/findings@0.1.0" "import quack:walk/walker@0.1.0" "import quack:feedback/reads@0.1.0" "import quack:change/pulls@0.1.0" "import quack:reading/toolbox@0.1.0" "import quack:web/toolbox@0.1.0" "import quack:syntax/toolbox@0.1.0" "import quack:syntax/definitions@0.1.0" "import quack:skill/tools@0.1.0" "import quack:skill/view@0.1.0" "import quack:workspace/types@0.1.0" "import quack:workspace/forge-types@0.1.0" "import quack:workspace/history@0.1.0" "export quack:skill/session@0.1.0"
     just world {{out}}/review.wasm "import quack:skill/tools@0.1.0" "import quack:skill/view@0.1.0" "import quack:workspace/types@0.1.0" "import quack:workspace/files@0.1.0" "import quack:workspace/search@0.1.0" "import quack:workspace/forge-types@0.1.0" "import quack:workspace/forge@0.1.0" "import quack:workspace/history@0.1.0" "import quack:workspace/web@0.1.0" "export quack:skill/session@0.1.0"
 
 [private]

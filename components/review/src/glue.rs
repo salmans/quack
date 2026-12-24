@@ -10,12 +10,13 @@ use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::reading::toolbox as reading;
 use crate::bindings::quack::skill::view::View;
+use crate::bindings::quack::syntax::{definitions, toolbox as syntax};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
 use crate::bindings::quack::web::toolbox as web;
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
 use crate::inner::{
-    Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Toolbox, Walk,
+    Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Syntax, Toolbox, Walk,
 };
 use crate::look::Verdict;
 use crate::refusal::Reader;
@@ -206,15 +207,26 @@ impl Toolbox for Imports {
     fn tools(&self) -> Vec<Tool> {
         let mut tools = reading::tools();
         tools.extend(web::tools());
+        tools.extend(syntax::tools());
         tools
     }
 
     async fn call(&self, name: &str, args: &str) -> Result<String, String> {
         let (name, args) = (name.to_owned(), args.to_owned());
-        match web::tools().iter().any(|tool| tool.name == name) {
-            true => web::call(name, args).await,
-            false => reading::call(name, args).await,
+        let has = |tools: Vec<Tool>| tools.iter().any(|tool| tool.name == name);
+        if has(web::tools()) {
+            web::call(name, args).await
+        } else if has(syntax::tools()) {
+            syntax::call(name, args).await
+        } else {
+            reading::call(name, args).await
         }
+    }
+}
+
+impl Syntax for Imports {
+    async fn among(&self, name: &str, paths: Vec<String>) -> Vec<Span> {
+        definitions::among(name.to_owned(), paths).await
     }
 }
 

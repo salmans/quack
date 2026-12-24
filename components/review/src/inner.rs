@@ -69,6 +69,12 @@ pub(crate) trait Toolbox {
     async fn call(&self, name: &str, args: &str) -> Result<String, String>;
 }
 
+/// The structure of the code as the review reaches it.
+pub(crate) trait Syntax {
+    /// Where these files define the name.
+    async fn among(&self, name: &str, paths: Vec<String>) -> Vec<Span>;
+}
+
 /// The repository's history as the review reaches it.
 pub(crate) trait History {
     async fn git(&self, args: Vec<String>) -> Result<String, history::Refusal>;
@@ -103,11 +109,22 @@ pub(crate) trait Looked {
 /// The inner components, the history, the comparison, the plan's stops, the bookmarks and
 /// the second look.
 pub(crate) trait Inner:
-    Walk + Batch + Reads + Toolbox + History + Pulls + Compared + Picked + Flagged + Looked
+    Walk + Batch + Reads + Toolbox + Syntax + History + Pulls + Compared + Picked + Flagged + Looked
 {
 }
 
-impl<T: Walk + Batch + Reads + Toolbox + History + Pulls + Compared + Picked + Flagged + Looked>
-    Inner for T
+impl<
+    T: Walk
+        + Batch
+        + Reads
+        + Toolbox
+        + Syntax
+        + History
+        + Pulls
+        + Compared
+        + Picked
+        + Flagged
+        + Looked,
+> Inner for T
 {
 }

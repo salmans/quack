@@ -328,6 +328,27 @@ async fn the_agent_searches_the_web_and_opens_a_page_as_the_owner_agrees_to_each
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "runs the real claude CLI on the subscription"]
+async fn the_agent_goes_to_a_definition_and_outlines_a_long_file_by_itself() {
+    let repo = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/src");
+    for file in ["permit.rs", "files.rs", "read.rs"] {
+        std::fs::copy(source.join(file), repo.path().join(file)).unwrap();
+    }
+    let calls = Calls::default();
+    let mut bench = haiku(repo.path(), &calls).await;
+    let line = "Before any plan, answer in two lines: on which lines is the `pass` method \
+                of `Gate` defined, and what does permit.rs define at its top level?";
+    turn(&mut bench, &calls, line).await;
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    let used = |tool: &str| {
+        let mut calls = calls.iter();
+        calls.any(|(name, _, result)| name == tool && result.is_ok())
+    };
+    assert!(used("find_definition") && used("outline_file"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
 async fn the_agent_waits_minutes_for_leave_and_then_reads_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, dep) = (dir.path().join("repo"), dir.path().join("dep"));

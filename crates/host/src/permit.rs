@@ -104,6 +104,17 @@ pub(crate) enum Thing {
     Search(String),
 }
 
+impl Thing {
+    /// Whether a yes to this is one to the other: a directory searched gives the text of the files
+    /// in it.
+    fn covers(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Path(own), Self::Path(other)) => other.starts_with(own),
+            _ => self == other,
+        }
+    }
+}
+
 impl Wanted {
     fn thing(&self) -> Thing {
         match self {
@@ -462,8 +473,9 @@ impl Gate {
     /// gate does.
     async fn ask(&self, wanted: Wanted) -> Answer {
         let thing = wanted.thing();
-        let answered = self.asked().into_iter().find(|(asked, _)| *asked == thing);
-        if let Some((_, Answer::Yes)) = answered {
+        let agreed =
+            |(asked, answer): (Thing, Answer)| answer == Answer::Yes && asked.covers(&thing);
+        if self.asked().into_iter().any(agreed) {
             return Answer::Yes;
         }
         let Some(asker) = &self.asker else {
@@ -670,5 +682,29 @@ mod tests {
         ] {
             assert!(Sites::new(vec![wrong.into()]).is_err(), "{wrong:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_yes_to_a_directory_covers_the_files_in_it_for_the_call() {
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        let yes: Asker = Arc::new(move |request: Request| {
+            *count.lock().unwrap() += 1;
+            request.allow();
+        });
+        let gate = Gate::new(Permit::default(), Some(yes));
+        let root = Path::new("/work/repo");
+        for (path, want, times) in [
+            ("/dep/serde", Want::Search, 1),
+            ("/dep/serde/src/lib.rs", Want::Read, 1),
+            ("/dep/serde_json/lib.rs", Want::Read, 2),
+        ] {
+            assert_eq!(gate.pass(root, Path::new(path), want).await, Ok(()));
+            assert_eq!(*asked.lock().unwrap(), times, "{path}");
+        }
+        let kept = gate
+            .pass(root, Path::new("/dep/serde/.env"), Want::Read)
+            .await;
+        assert_eq!(kept, Err(Failure::Kept));
     }
 }

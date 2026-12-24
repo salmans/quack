@@ -24,9 +24,18 @@ impl Bench {
         let inbox = self.inbox.clone();
         let session = self.core.session_mut();
         let reader = session.reader(caller, core::asker(caller, inbox.clone()));
-        let reading = ["Read", "Grep", "Glob", "git", "fetch_page", "search_web"]
-            .map(String::from)
-            .to_vec();
+        let reading = [
+            "Read",
+            "Grep",
+            "Glob",
+            "git",
+            "fetch_page",
+            "search_web",
+            "outline_file",
+            "find_definition",
+        ]
+        .map(String::from)
+        .to_vec();
         let reader = reader.finding(std::sync::Arc::new(|query| {
             Box::pin(async move {
                 Ok(host::Found {
@@ -291,4 +300,38 @@ async fn a_page_is_asked_about_by_its_whole_address_and_the_web_can_be_turned_of
     }
     let kept = config::read(&bench.shelf.config()).await.unwrap();
     assert_eq!(kept.web, Some(host::Consent::Refused));
+}
+
+#[tokio::test]
+async fn a_definition_outside_the_review_is_found_once_its_directory_is_agreed_to() {
+    let (mut bench, _dir, project) = bench(Script::new()).await;
+    std::fs::write(
+        project.join("src/a.rs"),
+        "mod far {\n    fn beyond() {}\n}\n",
+    )
+    .unwrap();
+    let args = serde_json::json!({"name": "beyond", "path": project});
+    let call = bench.reads(Caller::Agent, "find_definition", args);
+    bench.drain().await;
+    assert!(
+        bench.text().contains("The agent asks to search"),
+        "{}",
+        bench.text()
+    );
+    bench.meta('1').await;
+    // The files in it are read without a second question.
+    let found = answered(call).await.unwrap();
+    assert!(found.contains("src/lib.rs:1  pub fn beyond()"), "{found}");
+    assert!(found.contains("src/a.rs:2  in far: fn beyond()"), "{found}");
+    bench.drain().await;
+    assert!(!bench.asks());
+    assert!(bench.said().contains("find_definition beyond"));
+
+    let args = serde_json::json!({"path": project.join("src/a.rs")});
+    let call = bench.reads(Caller::Agent, "outline_file", args);
+    bench.drain().await;
+    assert!(bench.asks());
+    bench.meta('1').await;
+    let outline = answered(call).await.unwrap();
+    assert!(outline.contains("1-3  mod far\n"), "{outline}");
 }

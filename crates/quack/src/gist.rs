@@ -60,8 +60,12 @@ fn relative(path: &str, root: &Path) -> String {
 fn skill(tool: &str, fields: &Map<String, Value>) -> String {
     let known = match tool {
         "git" => git(fields),
-        "fetch_page" => sent(fields, "address").map(|address| format!("fetch_page {address}")),
-        "search_web" => sent(fields, "query").map(|query| format!("search_web {}", quoted(&query))),
+        "fetch_page" => subject(fields, "address").map(|address| format!("fetch_page {address}")),
+        "search_web" => {
+            subject(fields, "query").map(|query| format!("search_web {}", quoted(&query)))
+        }
+        "outline_file" => subject(fields, "path").map(|path| format!("outline_file {path}")),
+        "find_definition" => subject(fields, "name").map(|name| format!("find_definition {name}")),
         "propose_plan" => plan(fields),
         "feedback" => read(fields),
         "check_premise" => premise(fields),
@@ -85,8 +89,8 @@ fn git(fields: &Map<String, Value>) -> Option<String> {
     Some(cut(&line, COMMAND))
 }
 
-/// What a web tool sends out, cut short when long; the question before it showed it whole.
-fn sent(fields: &Map<String, Value>, key: &str) -> Option<String> {
+/// The one argument that says what a tool is after, cut short when long.
+fn subject(fields: &Map<String, Value>, key: &str) -> Option<String> {
     Some(cut(fields.get(key)?.as_str()?, COMMAND))
 }
 

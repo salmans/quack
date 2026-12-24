@@ -1,9 +1,10 @@
-//! Where a name is defined, found by searching the repository's text with no agent: a dig the
-//! search settles is on screen at once, and the agent is asked only for the rest.
+//! Where a name is defined, found with no agent by searching the repository's text and, where that
+//! finds several places, by the code's structure: a dig this settles is on screen at once, and the
+//! agent is asked only for the rest.
 
 use crate::ahead::Ahead;
 use crate::bindings::quack::walk::walker::Reference;
-use crate::inner::History;
+use crate::inner::{History, Syntax};
 use kit::types::Span;
 
 /// The words that open a definition of a name, in the languages the search knows.
@@ -54,7 +55,7 @@ pub(crate) fn word(asked: &str) -> Option<&str> {
         .flatten()
 }
 
-pub(crate) async fn find(history: &impl History, asked: &str) -> Found {
+pub(crate) async fn find(code: &(impl History + Syntax), asked: &str) -> Found {
     let Some(name) = word(asked) else {
         return Found::Nothing;
     };
@@ -67,7 +68,7 @@ pub(crate) async fn find(history: &impl History, asked: &str) -> Found {
         args.chain(["-e".to_owned(), pattern.clone()])
             .collect::<Vec<String>>()
     };
-    let Ok(hits) = history.git(search(&[])).await else {
+    let Ok(hits) = code.git(search(&[])).await else {
         return Found::Nothing;
     };
     let mut hits: Vec<Hit> = records(&hits)
@@ -77,6 +78,12 @@ pub(crate) async fn find(history: &impl History, asked: &str) -> Found {
         0 => return Found::Nothing,
         1 => hits.remove(0),
         _ => {
+            if let Some(span) = meant(code, asked, &hits).await {
+                return Found::One(Reference {
+                    span,
+                    title: asked.to_owned(),
+                });
+            }
             hits.truncate(MOST);
             return Found::Several(hits);
         }
@@ -85,7 +92,7 @@ pub(crate) async fn find(history: &impl History, asked: &str) -> Found {
     let room = LONGEST.to_string();
     let mut body = search(&["-A", &room]);
     body.extend(["--".to_owned(), hit.path.clone()]);
-    let body = history.git(body).await.unwrap_or_default();
+    let body = code.git(body).await.unwrap_or_default();
     let lines: Vec<String> = records(&body)
         .skip_while(|(_, line, _)| *line != hit.line)
         .map(|(_, _, text)| text)
@@ -99,6 +106,20 @@ pub(crate) async fn find(history: &impl History, asked: &str) -> Found {
         },
         title: asked.to_owned(),
     })
+}
+
+/// The one of several places that defines the name asked for, when the code's structure tells. It
+/// knows no other language than Rust, so a place in another leaves the choice open.
+async fn meant(code: &impl Syntax, asked: &str, hits: &[Hit]) -> Option<Span> {
+    if !hits.iter().all(|hit| hit.path.ends_with(".rs")) {
+        return None;
+    }
+    let mut paths: Vec<String> = hits.iter().map(|hit| hit.path.clone()).collect();
+    paths.dedup();
+    let asked = asked.replace('.', "::");
+    let [span] = <[Span; 1]>::try_from(code.among(&asked, paths).await).ok()?;
+    let last = span.last.min(span.first.saturating_add(LONGEST));
+    Some(Span { last, ..span })
 }
 
 /// The lines git wrote, each as its path, its number and its text.
@@ -220,6 +241,26 @@ mod tests {
             ready(find(&fake, "apply")),
             Found::Several(vec![hit("a.rs", 3), hit("b.rs", 9)])
         );
+        let span = |last| Span {
+            path: "b.rs".into(),
+            first: 9,
+            last,
+        };
+        let settled = |text: &str, defined: Vec<Span>| {
+            let fake = Fake::walking().answering(Ok(text.into())).defining(defined);
+            ready(find(&fake, "Ledger::apply"))
+        };
+        for (last, shown) in [(12, 12), (900, 69)] {
+            let one = Reference {
+                span: span(shown),
+                title: "Ledger::apply".into(),
+            };
+            assert_eq!(settled(two, vec![span(last)]), Found::One(one));
+        }
+        let several = settled(two, vec![span(12), span(20)]);
+        assert!(matches!(several, Found::Several(_)));
+        let mixed = two.replace("a.rs", "a.go");
+        assert!(matches!(settled(&mixed, vec![span(12)]), Found::Several(_)));
         assert_eq!(ready(find(&Fake::walking(), "apply")), Found::Nothing);
         assert_eq!(
             ready(find(&Fake::walking(), "what calls apply")),

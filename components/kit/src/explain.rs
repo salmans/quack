@@ -3,6 +3,7 @@
 
 use crate::Closing;
 use crate::history;
+use crate::types::Failure;
 
 /// Why git did not answer.
 pub fn history(refusal: history::Refusal) -> String {
@@ -30,6 +31,33 @@ pub fn history(refusal: history::Refusal) -> String {
             "The git command ran longer than {seconds} seconds and was stopped. Narrow it: name \
              a path, give a smaller range, or limit the count with -n."
         ),
+    }
+}
+
+/// What a tool says of a path it could not have, once the owner was asked if they were
+/// to be.
+pub fn unread(path: &str, failed: Failure) -> String {
+    match failed {
+        Failure::Missing => format!("There is nothing at {path}. Look for it with Glob."),
+        Failure::OutsideWorkspace => format!(
+            "{path} is outside the workspace, where the owner lets you read nothing. Say so if \
+             the review needs it, and go on."
+        ),
+        Failure::Kept => format!(
+            "The owner keeps {path} from you, by its name. Do not look for what it holds \
+             another way; if the review needs it, ask them."
+        ),
+        Failure::Refused => format!(
+            "The owner did not let you have {path}. Go on without it, and do not ask for it \
+             again unless they bring it up."
+        ),
+        Failure::OutOfRange(lines) => {
+            format!("The file {path} has {lines} lines; read from a line in it.")
+        }
+        Failure::Unreadable => {
+            format!("{path} could not be read. If it is a directory, list it with Glob.")
+        }
+        Failure::NotText => format!("The file {path} is not a text file."),
     }
 }
 
