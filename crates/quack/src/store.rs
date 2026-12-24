@@ -153,6 +153,11 @@ pub(crate) async fn keep(session: &Session, document: &Document) -> Result<PathB
     Ok(path)
 }
 
+/// Where the documents a session kept are.
+pub(crate) fn documents(session: &Session) -> PathBuf {
+    session.dir().join(DOCUMENTS)
+}
+
 /// What quack keeps beside a session's own files, one text file each.
 #[derive(Clone, Copy, Debug)]
 enum Note {

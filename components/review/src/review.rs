@@ -1,11 +1,12 @@
 use crate::ahead::{self, Ahead, unshown};
 use crate::bindings::exports::quack::skill::session::{
-    Action, Aide, Effect, Gauge, Manifest, Remark, Share, View,
+    Action, Aide, Body, Effect, Gauge, Manifest, Pane, Remark, Share, View,
 };
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
 use crate::bindings::quack::walk::walker::{self, Progress, Reference, Stage, Whereabouts};
 use crate::bindings::quack::workspace::files::Span;
+use crate::blind::{self, Blind, Remarked, Switch};
 use crate::bookmarks::{self, Marks, Toggled};
 use crate::change;
 use crate::command::{self, Command, Steps};
@@ -13,8 +14,9 @@ use crate::define::{self, Found};
 use crate::depth::{Depth, Left, Room};
 use crate::inner::Inner;
 use crate::kind::{Choice, Kind};
+use crate::look;
 use crate::pace::{self, Leaning, Pace};
-use crate::pick;
+use crate::pick::{self, Listing, Opinions};
 use crate::refusal::{Reader, Refusal};
 use crate::stops::{self, Stop};
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
@@ -131,6 +133,12 @@ pub(crate) enum News {
     Laid(Reference),
     /// The owner moved on, and a stop of the plan is on screen until the agent shows a piece.
     Previewed(Ahead),
+    /// The owner reads each piece before the agent's read of it shows, or no longer does.
+    Blind(Switch),
+    /// The owner asks about a piece whose read they have not seen.
+    Asking,
+    /// The owner said what they make of the piece with this title before seeing its read.
+    Called(String),
 }
 
 /// A file left of the walk, as a depth the owner chose leaves it.
@@ -264,6 +272,29 @@ impl News {
                 )
             }
             Self::Previewed(ahead) => ahead.news(),
+            Self::Blind(Switch::On) => {
+                "[tool] From here on the owner reads each piece before your read of it shows: \
+                 the feedback box hides it until they say what they make of the piece. Call \
+                 feedback as always. Keep the walk-through to what the piece is and does, with no \
+                 ▲ line and no word on what another design would do better, and \
+                 leave what may be wrong with it to your read."
+                    .into()
+            }
+            Self::Blind(Switch::Off) => {
+                "[tool] The owner sees your read of each piece at once again.".into()
+            }
+            Self::Asking => "[tool] The owner has not seen your read of this piece yet: answer \
+                             without giving it away."
+                .into(),
+            Self::Called(title) => format!(
+                "[tool] The owner said what follows before seeing your read of \"{title}\", \
+                 which they see now. If it is their own read of the piece, compare the two in \
+                 at most three marked lines: a + line for what they saw that you did not, once \
+                 you have checked it in the code, a → line for what you saw that they did \
+                 not, and one plain line if you both saw the same. Add what they caught to your \
+                 read by calling feedback again. If it is a request and not a read, do what it \
+                 asks."
+            ),
             Self::Back(Seen::Piece(piece)) => format!(
                 "[tool] The owner went back from what was dug into: the code pane shows the \
                  walk's piece, \"{}\", again.",
@@ -339,6 +370,9 @@ pub(crate) struct Review {
     synopsis: Synopsis,
     /// What was found for the action under way, until the action takes it.
     found: Found,
+    blind: Blind,
+    /// How many pieces the owner gave their own read of before seeing the agent's.
+    calls: u32,
 }
 
 /// Where the synopsis pane is once the walk has begun; while planning it is always shown.
@@ -412,6 +446,33 @@ impl Review {
     /// The view, its plan named for the depth when the depth bounds it.
     pub(crate) fn view(&self, inner: &impl Inner) -> View {
         let mut view = view::render(inner, self.kind);
+        let position = inner.position();
+        let piece = position.piece.as_ref().map(|piece| &piece.span);
+        let walking = position.stage == Stage::Walking && ahead::shown(inner).is_none();
+        if walking && self.blind.hides(piece) {
+            let feedback = view
+                .panes
+                .iter_mut()
+                .find(|pane| pane.id == <Opinions as Listing>::PANE);
+            if let Some(feedback) = feedback {
+                feedback.body = Body::Items(blind::waiting());
+            }
+        }
+        let summary = |pane: &&mut Pane| pane.id == view::SUMMARY_PANE;
+        if let Some(done) = view.panes.iter_mut().find(summary)
+            && let Body::Prose(text) = &mut done.body
+        {
+            if self.calls > 0 {
+                text.push_str(&format!(
+                    "\n+ You gave your own read first of {}.",
+                    view::count(self.calls as usize, "piece", "pieces")
+                ));
+            }
+            let verdicts = inner.verdicts(|verdicts| verdicts.clone());
+            if !verdicts.is_empty() {
+                text.push_str(&format!("\nThe second look: {}.", look::counts(&verdicts)));
+            }
+        }
         let planning = inner.position().stage == Stage::Planning;
         if !planning && self.synopsis == Synopsis::Away {
             view.panes.retain(|pane| pane.id != view::SYNOPSIS_PANE);
@@ -604,6 +665,133 @@ impl Review {
         vec![self.tell("next".into())]
     }
 
+    /// Turns the owner's reading of each piece before the agent's read on or off. The piece on
+    /// screen keeps its read in sight.
+    pub(crate) fn blind(&mut self, inner: &impl Inner, switch: Switch) -> Vec<Effect> {
+        let said = match switch {
+            Switch::On => {
+                let seen = inner.position().piece.map(|piece| piece.span);
+                self.blind = Blind::On(seen);
+                "From the next piece on, the agent's read stays hidden until you say what you \
+                 make of the piece; /reveal shows it without that, and /blind off ends it."
+            }
+            Switch::Off => {
+                self.blind = Blind::Off;
+                "The agent's read of each piece shows at once again."
+            }
+        };
+        self.news.retain(|news| !matches!(news, News::Blind(_)));
+        self.news.push(News::Blind(switch));
+        vec![Effect::Notice(said.into())]
+    }
+
+    /// Shows the read the owner has not given their own for.
+    pub(crate) fn reveal(&mut self, inner: &impl Inner) -> Vec<Effect> {
+        let piece = inner.position().piece.map(|piece| piece.span);
+        match self.blind.reveal(piece.as_ref()) {
+            true => Vec::new(),
+            false => vec![Effect::Notice(
+                "No read is hidden: /blind on hides the agent's read of each piece until you \
+                 give yours."
+                    .into(),
+            )],
+        }
+    }
+
+    /// Asks for a second opinion on an observation.
+    pub(crate) fn challenge(&mut self, noted: &Noted) -> Vec<Effect> {
+        let observation = noted.observation();
+        let whose = match noted.reviewer() {
+            Some(name) => format!("a comment by the reviewer {name}"),
+            None => format!("{} of the review agent's", view::a(observation.kind)),
+        };
+        vec![Effect::Ask(format!(
+            "The owner asks for a second opinion on {whose}, on {}: \"{}\". Read those lines and \
+             what they depend on, then argue the other side: say in at most four lines why it \
+             may be wrong, overstated or not worth acting on, each reason resting on code you \
+             read. If you find no sound reason against it, say in one line that it holds and \
+             what convinced you.",
+            view::place(&observation.site),
+            view::flat(&observation.text)
+        ))]
+    }
+
+    /// Asks for a second opinion on the agent's read of the piece on screen.
+    pub(crate) fn doubt(&mut self, inner: &impl Inner) -> Vec<Effect> {
+        let piece = inner.position().piece.map(|piece| piece.span);
+        let hidden = self.blind.hides(piece.as_ref());
+        let account = inner.accounts().into_iter().find_map(|account| {
+            let here = Some(&account.piece.span) == piece.as_ref();
+            let read = account.read.filter(|_| here)?;
+            Some((account.piece, read))
+        });
+        let Some((piece, read)) = account.filter(|_| !hidden) else {
+            return vec![Effect::Notice(
+                "No read of the piece on screen is there to challenge yet.".into(),
+            )];
+        };
+        let observations: Vec<String> = read
+            .observations
+            .iter()
+            .map(|observation| {
+                format!(
+                    "{} on {}: {}",
+                    view::a(observation.kind),
+                    view::place(&observation.site),
+                    view::flat(&observation.text)
+                )
+            })
+            .collect();
+        let observations = match observations.is_empty() {
+            true => "It has no observations.".to_owned(),
+            false => format!("Its observations: {}.", observations.join("; ")),
+        };
+        vec![Effect::Ask(format!(
+            "The owner asks for a second opinion on the review agent's read of \"{}\", {}: \
+             \"{}\" {observations} Read those lines and what they depend on, then argue the \
+             other side: say in at most four lines what the read missed or got wrong, each \
+             resting on code you read. If you find nothing, say in one line that the read holds.",
+            piece.title,
+            view::place(&piece.span),
+            read.overall
+        ))]
+    }
+
+    /// Asks the agent to check an earlier batch against the code as it is now.
+    pub(crate) fn second_look(&mut self, inner: &impl Inner) -> Vec<Effect> {
+        let batch = match inner.all().is_empty() {
+            true => {
+                "The batch is kept in .quack/batch.md: read it, and if it is not there say so \
+                 and stop."
+            }
+            false => "The batch is this session's: call where_we_are for its findings.",
+        };
+        let then = match inner.position().stage {
+            Stage::Planning => {
+                "Then propose a plan whose places are the findings not fixed, each with what is \
+                 still missing as its reason, and leave the fixed ones out. If every finding is \
+                 fixed, say so and propose no plan."
+            }
+            Stage::Walking | Stage::Finished => {
+                "Then show the owner each finding not fixed with refer, one a turn, and say \
+                 what is still missing."
+            }
+        };
+        vec![self.tell(format!(
+            "[tool] The owner asks for a second look at the batch of an earlier review, now that \
+             they have worked on it. {batch} For each finding, read the code as it is now and \
+             decide whether it is fixed, partly fixed or untouched; report every one with \
+             second_look. {then}"
+        ))]
+    }
+
+    /// Ends the review, a batch with findings kept first for a second look.
+    pub(crate) fn end(&self, inner: &impl Inner) -> Vec<Effect> {
+        let kept = !inner.all().is_empty();
+        let kept = kept.then(|| Effect::Keep(view::document(inner, self.kind)));
+        kept.into_iter().chain([Effect::End]).collect()
+    }
+
     /// Shows the synopsis pane during the walk, or puts it away again.
     pub(crate) fn synopsis(&mut self) -> Vec<Effect> {
         self.synopsis = match self.synopsis {
@@ -741,7 +929,7 @@ impl Review {
                     true => {}
                     false => self.pace.stop(),
                 }
-                self.said(remark)
+                self.said(inner, remark)
             }
             Action::Picked(chosen) => {
                 self.pace.stop();
@@ -770,8 +958,20 @@ impl Review {
             .map_err(|refusal| refusal.explain(Reader::Owner))
     }
 
-    fn said(&mut self, remark: Remark) -> Result<Vec<Effect>, Refusal> {
+    fn said(&mut self, inner: &impl Inner, remark: Remark) -> Result<Vec<Effect>, Refusal> {
         let text = Text::new(&remark.text).ok_or(Refusal::EmptyRemark)?;
+        let piece = inner.position().piece;
+        let hidden = ahead::shown(inner).is_none();
+        let span = piece.as_ref().map(|piece| &piece.span).filter(|_| hidden);
+        match self.blind.remarked(span, &remark.text) {
+            Remarked::Usual => {}
+            Remarked::Asking => self.news.push(News::Asking),
+            Remarked::Called => {
+                self.calls += 1;
+                let title = piece.map_or(String::new(), |piece| piece.title);
+                self.news.push(News::Called(title));
+            }
+        }
         let about = remark.about.map_or(String::new(), |span| {
             format!(" (about {}:{}-{})", span.path, span.first, span.last)
         });
@@ -1149,14 +1349,14 @@ mod tests {
         assert_eq!(manifest.name, "review");
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
-        assert_eq!(manifest.tools.len(), 13);
+        assert_eq!(manifest.tools.len(), 14);
         let aide = manifest.aide.unwrap();
         assert_eq!(aide.tools, ["lay"]);
         assert!(
             aide.prompt
                 .starts_with("# The aide of an interactive review")
         );
-        assert_eq!(manifest.commands.len(), 20);
+        assert_eq!(manifest.commands.len(), 24);
     }
 
     #[test]
@@ -2161,7 +2361,7 @@ mod tests {
             Err(
                 "There is no command \"go\". The commands are begin, delegate, adopt, reopen, \
                  remove, aside, answer, batch, dismiss, restore, kind, skim, standard, thorough, dig, back, \
-                 bookmark, next, synopsis, end."
+                 bookmark, next, synopsis, blind, reveal, challenge, second-look, end."
                     .into()
             )
         );
@@ -2203,7 +2403,10 @@ mod tests {
     fn batch_with_the_number_of_a_concern_is_refused_as_the_pick_is() {
         assert_eq!(
             command(&mut Review::default(), &read(), "batch 1"),
-            Err("That item does not offer \"batch\" now; it offers dismiss, open.".into())
+            Err(
+                "That item does not offer \"batch\" now; it offers dismiss, open, challenge."
+                    .into()
+            )
         );
     }
 
@@ -2260,7 +2463,7 @@ mod tests {
         );
         assert_eq!(
             command(&mut review, &fake, "restore 2"),
-            Err("That item does not offer \"restore\" now; it offers batch, dismiss, open.".into())
+            Err("That item does not offer \"restore\" now; it offers batch, dismiss, open, challenge.".into())
         );
     }
 

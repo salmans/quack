@@ -17,6 +17,7 @@ use crate::change::{self, Base};
 use crate::depth::Depth;
 use crate::inner::Inner;
 use crate::kind;
+use crate::look::{self, Done, Verdict};
 use crate::refusal::Refusal;
 use crate::review::News;
 use crate::stops::{Stop, Weight};
@@ -113,6 +114,7 @@ toolbox![
     WhereWeAre,
     Git,
     OpenPullRequest,
+    SecondLook,
     Lay,
 ];
 
@@ -1119,6 +1121,54 @@ impl Tool for CheckPremise {
     }
 }
 
+/// Reports a second look at the batch of an earlier review, after the owner has worked on it: for
+/// each finding of that batch, whether the code now does what the finding asked. Call it once
+/// with every finding, when the owner asks for a second look; calling it again replaces the
+/// report. The owner sees it in a pane of its own, the findings not fixed first.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct SecondLook {
+    /// Every finding of the earlier batch, each once.
+    findings: Vec<Looked>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Looked {
+    /// The finding's name in the earlier batch.
+    name: Text,
+    /// Where the finding is in the code as it is now.
+    path: Path,
+    first: First,
+    last: Last,
+    /// What became of it.
+    state: Done,
+    /// One sentence the owner can check: what the code does now, and for a finding not fixed
+    /// what is still missing.
+    note: Text,
+}
+
+impl Tool for SecondLook {
+    const NAME: &'static str = "second_look";
+
+    async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
+        let verdicts: Vec<Verdict> = self
+            .findings
+            .into_iter()
+            .map(|looked| Verdict {
+                name: looked.name.to_string(),
+                site: span(looked.path, looked.first, looked.last),
+                done: looked.state,
+                note: looked.note.to_string(),
+            })
+            .collect();
+        let text = format!(
+            "The owner sees your second look in a pane of its own: {}.",
+            look::counts(&verdicts)
+        );
+        inner.verdicts(|kept| *kept = verdicts);
+        Ok(text.into())
+    }
+}
+
 /// Returns the synopsis, where the review stands and what is on screen, the plan in its parts
 /// with what each part is about and what is left out, the whole batch, and your reads with each
 /// observation and what the owner made of it, then the pieces shown without a read, as text.
@@ -1286,6 +1336,7 @@ mod tests {
                 "where_we_are",
                 "git",
                 "open_pull_request",
+                "second_look",
                 "lay",
             ]
         );
@@ -1350,7 +1401,7 @@ mod tests {
             Err(
                 "There is no review tool named \"adopt\". The review tools are propose_plan, \
                  show, refer, skip, next_section, feedback, record_finding, amend_finding, \
-                 check_premise, where_we_are, git, open_pull_request, lay."
+                 check_premise, where_we_are, git, open_pull_request, second_look, lay."
                     .into()
             )
         );

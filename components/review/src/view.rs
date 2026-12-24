@@ -12,6 +12,7 @@ use crate::bindings::quack::workspace::files::Span;
 use crate::bookmarks::Marks;
 use crate::inner::{Inner, Walk};
 use crate::kind::{Choice, Kind as ReviewKind};
+use crate::look::Looks;
 use crate::pick::{self, Findings, Listing, Opinions, Parts};
 use crate::text::{Closing, Ordinal};
 use crate::trail::Stack;
@@ -37,6 +38,7 @@ pub(crate) struct Here<'a> {
 
 /// The id of the synopsis pane.
 pub(crate) const SYNOPSIS_PANE: &str = "synopsis";
+pub(crate) const SUMMARY_PANE: &str = "summary";
 
 /// What a trail starts from when the walk has no piece on screen.
 pub(crate) const WALK: &str = "the walk";
@@ -335,6 +337,7 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
         .chain([pick::pane::<Findings>(inner)])
         .chain(filled::<Marks>(inner))
         .chain(filled::<Stack>(inner))
+        .chain(filled::<Looks>(inner))
         .chain(closing(&spot, &inner.all()))
         .collect();
     View {
@@ -441,7 +444,7 @@ fn closing(spot: &Spot, findings: &[Finding]) -> Option<Pane> {
         false => format!("\nThe batch: {}.", batch.join(", ")),
     });
     Some(Pane {
-        id: "summary".into(),
+        id: SUMMARY_PANE.into(),
         title: "Done".into(),
         body: Body::Prose(text),
     })

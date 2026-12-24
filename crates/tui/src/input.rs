@@ -20,6 +20,7 @@ use crate::screen::{Reading, Screen};
 use crate::search::Toward as Seek;
 use crate::select::Selection;
 use crate::sheet::Sheet;
+use crate::tuning::Turn;
 
 /// What the owner asked for that the caller must carry out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +65,11 @@ pub enum Intent {
     Copy(String),
     /// Paste the clipboard's text with [`Screen::paste`].
     Yank,
+    /// Show the settings, with [`Screen::tune`].
+    Settings,
+    /// Turn the setting of this name, and show what came of it with [`Screen::tune`] or
+    /// [`Screen::untuned`].
+    Tune(String, Turn),
     Interrupt,
     Quit,
 }
@@ -79,6 +85,12 @@ impl Screen {
         let number = std::mem::take(&mut self.number);
         let before = self.arrangement.clone();
         let mut found = keymap::find(&self.contexts(), pending, key);
+        if let (Found::Unbound, true) = (&found, self.tuning.is_some()) {
+            if let Some(c) = keymap::typed(key) {
+                self.dictate(c.encode_utf8(&mut [0; 4]));
+            }
+            return None;
+        }
         if let (Found::Unbound, true) = (&found, self.search.is_some()) {
             if let Some(c) = keymap::typed(key) {
                 self.narrow(c.encode_utf8(&mut [0; 4]));
@@ -122,6 +134,12 @@ impl Screen {
     /// focuses the place under it and scrolls it.
     pub fn mouse(&mut self, mouse: MouseEvent) -> Option<Intent> {
         let at = Position::new(mouse.column, mouse.row);
+        if self.tuning.is_some() {
+            return match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) => self.tap(at),
+                _ => None,
+            };
+        }
         let scroll = match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => None,
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -197,6 +215,9 @@ impl Screen {
     }
 
     pub(crate) fn apply(&mut self, op: Op) -> Option<Intent> {
+        if self.tuning.is_some() {
+            return self.turn(op);
+        }
         if self.search.is_some() {
             return self.hunt(op);
         }
@@ -213,6 +234,7 @@ impl Screen {
             Op::PrevPane => self.cycle(-1),
             Op::Panes => self.list(),
             Op::Help => self.help(),
+            Op::Settings => return Some(Intent::Settings),
             Op::Search => self.seek(Seek::Next),
             Op::SearchBack => self.seek(Seek::Previous),
             Op::Visit => self.visit(),

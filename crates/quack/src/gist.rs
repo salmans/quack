@@ -118,33 +118,11 @@ fn plan(fields: &Map<String, Value>) -> Option<String> {
     Some(line)
 }
 
-/// `feedback 2 concerns, 1 recommendation`, its observations counted by kind in the order of
-/// their first appearance, or `feedback no observations`.
+/// `feedback`, and no more: the feedback box shows the read, unless the owner is to give theirs
+/// first, and then this line must not tell what is in it.
 fn read(fields: &Map<String, Value>) -> Option<String> {
     fields.get("overall")?.as_str()?;
-    let observations = match fields.get("observations") {
-        Some(observations) => observations.as_array()?.as_slice(),
-        None => &[],
-    };
-    let mut kinds: Vec<(&str, usize)> = Vec::new();
-    for observation in observations {
-        let kind = observation.get("kind")?.as_str()?;
-        match kinds.iter_mut().find(|(seen, _)| *seen == kind) {
-            Some((_, n)) => *n += 1,
-            None => kinds.push((kind, 1)),
-        }
-    }
-    let counts: Vec<String> = kinds
-        .into_iter()
-        .map(|(kind, n)| match n {
-            1 => format!("1 {kind}"),
-            n => format!("{n} {kind}s"),
-        })
-        .collect();
-    Some(match counts.is_empty() {
-        true => "feedback no observations".into(),
-        false => format!("feedback {}", counts.join(", ")),
-    })
+    Some("feedback".into())
 }
 
 /// `check_premise "the fold" premise 2 holds`.
@@ -377,17 +355,12 @@ mod tests {
     }
 
     #[test]
-    fn a_read_counts_its_observations_by_kind() {
+    fn a_read_says_nothing_of_what_is_in_it() {
         let args = r#"{"overall": "Sound, with doubts.", "observations": [
             {"first": 1, "last": 2, "kind": "concern", "text": "a"},
             {"first": 3, "last": 3, "kind": "recommendation", "text": "b"},
             {"first": 4, "last": 4, "kind": "concern", "text": "c"}]}"#;
-        assert_eq!(
-            gist("feedback", args, root()),
-            "feedback 2 concerns, 1 recommendation"
-        );
-        let args = r#"{"overall": "Sound; nothing to flag."}"#;
-        assert_eq!(gist("feedback", args, root()), "feedback no observations");
+        assert_eq!(gist("feedback", args, root()), "feedback");
         assert_eq!(
             gist("feedback", r#"{"observations": 2}"#, root()),
             "feedback observations 2"

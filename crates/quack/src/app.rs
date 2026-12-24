@@ -19,10 +19,11 @@ use crate::invocation::{Invocation, Target, USAGE};
 use crate::notes::{Places, Prepared, Scope};
 use crate::settings::{self, Levels, Values};
 use crate::shell::{self, Interrupt};
+use crate::standing::{Standing, Terminal};
 use crate::store::{self, Store};
 use crate::talk::Talk;
 use crate::terms::Terms;
-use tui::{Colour, Depth, Duck, Look, Theme};
+use tui::{Colour, Depth, Duck, Theme};
 
 /// Carries out the command line and says what to tell the owner at the end.
 pub(crate) async fn run(args: impl IntoIterator<Item = String>) -> Result<Parting, Failure> {
@@ -106,20 +107,32 @@ async fn start(
     let id = Failure::id(session.id())?;
     let remembered = store::remembered(&session).await;
     store::remember(&session, &standing.flag).await?;
-    let settings = Levels {
-        remembered,
-        ..standing
-    }
-    .settle(Theme::guess());
+    let standing = Standing {
+        levels: Levels {
+            remembered,
+            ..standing
+        },
+        file: config::path()?,
+        guess: Theme::guess(),
+        terminal: Terminal {
+            colour: Colour::detect(),
+            depth: Depth::detect(),
+            duck: Duck::detect(),
+        },
+    };
+    let settings = standing.settings();
     let found = follow::reach(settings.follow.value.clone(), &settings.highlight).await;
     let manifest = session.describe().await.map_err(Failure::Host)?;
     let repo = session.header().workspace().to_owned();
-    let notes = Places::locate(&manifest.name, &repo)?
+    let places = Places::locate(&manifest.name, &repo)?;
+    let notes = places
         .read()
         .await
         .map_err(|unread| Failure::Notes(id, unread))?;
     let terms = Terms::read(&manifest).map_err(Failure::Manifest)?;
-    let opening = opening.at(settings.depth.value.word(), &manifest);
+    let opening = opening
+        .at(settings.blind.value.command(), &manifest)
+        .at(Some(settings.depth.value.word()), &manifest);
     let (inbox, mut inputs) = mpsc::unbounded_channel();
     let tools = ToolServer::start(terms.tools.clone(), core::serve(inbox.clone()))
         .await
@@ -169,14 +182,6 @@ async fn start(
         let _reported = reports.send(Input::Follow(report));
     });
     let size = crossterm::terminal::size().map_err(Failure::Terminal)?;
-    let depth = Depth::detect();
-    let look = Look {
-        theme: settings.theme.value,
-        colour: Colour::detect(),
-        depth,
-        tint: settings.highlight.value.tint(depth),
-        duck: Duck::detect(),
-    };
     let place = Place::locate()?;
     let mut core = Core::new(
         session,
@@ -187,12 +192,7 @@ async fn start(
         },
         Editor::from_env(),
         place,
-        Canvas {
-            size,
-            look,
-            zooms: settings.zoom.value,
-            changes: settings.changes.value,
-        },
+        Canvas { size, standing },
         summons,
     );
     let ended = shell::run(&mut core, &mut inputs, opening, &notes, found).await;
@@ -202,7 +202,14 @@ async fn start(
         let _forgotten = aide.forget(&repo);
     }
     let end = ended.map_err(Failure::Terminal)?;
-    let parting = end.parting(session.id(), session.dir());
+    let carried = match end {
+        End::Erase => places
+            .carry(&store::documents(&session))
+            .await
+            .map_err(Failure::Unmade)?,
+        _ => Vec::new(),
+    };
+    let parting = end.parting(session.id(), session.dir(), &carried);
     if let End::Erase = end {
         let agents = id.forget(&repo);
         session.erase().await.map_err(Failure::Host)?;

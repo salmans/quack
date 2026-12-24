@@ -50,7 +50,8 @@ lines since rewritten go to the agent only.
 
 `/end` closes quack and erases the session instead of saving it: its log, the batch and every other document
 it kept, the agent's transcript, and every checkout under `.quack/changes`. Commits already fetched stay in
-the repository's store until git collects them.
+the repository's store until git collects them. A batch with findings is first copied
+to `.quack/batch.md` in the reviewed directory, in place of an earlier one, for a [second look](#a-second-look).
 
 ```
 quack [review] [--skill <component>] [--kind <code|pr>] [<setting flags>] [<directory>]
@@ -97,21 +98,37 @@ quack check [<session id>] [--accept-divergence]
 
 ### Settings
 
-Eight settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
-`changes`, `depth` and `aide`. Each is taken from the first of these that gives it, most specific first:
+Eleven settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
+`changes`, `depth`, `aide`, `blind`, `accent` and `motion`. Each is taken from the first of these that gives it, most specific first:
 
 1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
-   `--changes`, `--depth`, `--aide`;
+   `--changes`, `--depth`, `--aide`, `--blind`, `--accent`, `--motion`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
    whenever a flag gives them, and the follow choice also when `C-x C-e` changes it (the theme, the highlight, the zoom and the marks on changes belong to your
    terminal and your editor, not to the session, and the depth is said to a review once, when it
    starts, so they are not remembered);
 3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-   `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`, `QUACK_AIDE` (one set to nothing counts as unset);
+   `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`, `QUACK_AIDE`, `QUACK_BLIND`, `QUACK_ACCENT`,
+   `QUACK_MOTION` (one set to nothing counts as unset);
 4. the config file, `$XDG_CONFIG_HOME/quack/config.toml` (by default `~/.config/quack/config.toml`);
 5. quack's default: the agent's own model, Emacs when its server answers, the theme `COLORFGBG`
    suggests, a highlight derived from your Emacs theme, a zoom on the feedback and the batch,
-   marks on what a change altered, a standard review, and an aide on `haiku`.
+   marks on what a change altered, a standard review, an aide on `haiku`, the agent's read shown at
+   once, the sky-blue accent, and motion on.
+
+`/settings` (or `C-x ,`) opens a box over the review with every setting, its value and where the value comes
+from, and changes them there:
+
+- `C-n` and `C-p` (or the arrows, or a click) go from setting to setting, and what the selected one does is
+  said under the list. `←` and `→` go through its values. `RET` lets you type one, for a setting that takes
+  more than a few words.
+- For the accent and the highlight, `RET` opens a palette. The screen takes on each colour as you go over it;
+  `RET` keeps it, and `C-g` goes back to the one before. A colour can be typed there too, as `#rrggbb`.
+- `C-d` puts a setting back to its default, and `C-g` closes the box.
+- Each change is saved in the config file at once, and the rest of the file stays as you wrote it. The theme,
+  the accent, the highlight, the zoom, the marks on changes and motion also change on screen at once. The models and the editor
+  wait for the next start, and the depth and `blind` for the next new review; `/skim` and `/blind on` change the
+  one under way. When the environment also gives a setting, which comes first at a start, the box says so.
 
 Every place spells a value the same way. `quack config` opens the file in `$VISUAL` or `$EDITOR`,
 making it first when it is missing, with every setting commented out under a line saying what it
@@ -144,9 +161,18 @@ does and the values it takes, and prints its path when the editor exits:
 
 # The model of the aide, the second agent that finds the code you dig into and answers /help questions: haiku, sonnet, opus, a full model name, or off for no aide, when the agent itself runs those errands.
 # aide = "off"
+
+# Whether a new review hides the agent's read of each piece until you have said what you make of the piece, which /blind on and /blind off change while it runs: on or off.
+# blind = "on"
+
+# The colour of the interface's accent, in place of the sky blue of the focused pane, the marks and the keys: a colour as #rrggbb.
+# accent = "#ffd700"
+
+# Whether the screen moves for a moment when the view changes, a piece newly shown glowing and the title of a changed pane lit: on or off.
+# motion = "off"
 ```
 
-The file is the flat subset of TOML those eight need: one `key = "value"` per line (double quotes
+The file is the flat subset of TOML those eleven need: one `key = "value"` per line (double quotes
 with TOML's escapes, or single quotes taken as they are), `#` comments and blank lines. A mistake
 in it stops quack at start with one sentence naming the file, the line and what is wrong, an
 unknown key included; a missing file is no mistake. A variable holding a value quack cannot use
@@ -223,6 +249,36 @@ When you say "next" (or `/next`), the next stop of the plan opens at once, title
 for it, so you can read while the agent prepares its walk-through and its read. It is only a preview: the agent
 still decides what comes next, and whatever it shows takes the preview's place. `M-,` goes back to the piece you
 left. No preview opens when the plan only counted its places, or while an earlier one still waits for the agent.
+
+### Your call first
+
+For code you care about, read each piece before the agent tells you what it thinks. `/blind on` (or the
+`blind` setting, for every new review) hides the agent's read of each piece: the feedback box says "Your call
+first" until you say what you make of the piece. Then the read shows, and the agent sets the two side by
+side: what you saw that it did not, and what it saw that you did not. What you caught joins its read.
+
+- A question (anything with a `?`) is answered without giving the read away, and a word that moves on, such
+  as "next", moves on.
+- `/reveal` shows the read without your giving yours. `/blind off` ends it.
+- The closing card counts the pieces you called first.
+
+### A second opinion
+
+`challenge` on an observation in the feedback box (or `/challenge 3`, by its number) sends the aide to argue
+the other side: why the concern may be wrong or overstated, in at most four lines, each resting on code it
+read. `/challenge` without a number does the same for the agent's whole read of the piece on screen, which is
+how you doubt a piece it called sound. When the aide finds no honest reason against it, it says the read holds.
+With the aide off, the agent argues against itself.
+
+### A second look
+
+After you have worked on a batch, `/second-look` has the agent check it against the code as it is now. A
+pane lists every finding as fixed, partly fixed or untouched, the ones not fixed first, with one sentence you
+can check; `open` on one opens its place. The agent then takes you through the ones that are not fixed and
+skips the rest.
+
+The batch it checks is the session's own when you resume it. `/end` erases the session, so a batch with
+findings is first kept in `.quack/batch.md`, and a new review started later finds it there.
 
 ### Digging deeper, and bookmarks
 
@@ -537,7 +593,8 @@ does not have are kept for when one does.
 ### The look
 
 The screen takes its colours from your terminal's own palette (its foreground, background and the
-ANSI colours), so it follows your theme, dark or light. One accent, magenta, marks the focused pane,
+ANSI colours), so it follows your theme, dark or light. One accent, sky blue unless the `accent` setting
+gives another colour as `#rrggbb`, marks the focused pane,
 the bar down your remarks and the gauges; secondary text is dim; every state also has a shape (`?`
 pending, `✓` settled, `–` muted, `✗` an error) so nothing depends on colour alone. Until the
 conversation has its first turn the screen shows a small opening with the keys that matter. The top
@@ -551,6 +608,14 @@ From 140x40 on, panes are drawn as rounded boxes; below that, each has a title b
   the shown and marked lines, the only colours that are not your terminal's. Without it, quack reads
   the background from `COLORFGBG` where your terminal sets it (rxvt, Konsole, iTerm2 with that
   option on), and otherwise assumes a dark background.
+- In the code pane, the line that opens the block you are reading (the `fn` or `impl` line, say) stays
+  pinned over the first row once it scrolls away. It never covers the cursor's line or the first line of
+  the piece.
+- On a line a change modified, the words that differ from the line it replaced are shaded more strongly
+  than the rest of the line.
+- With `motion` on, a piece newly shown glows for half a second and settles into its shade, and the title
+  of a pane whose text just changed is lit and fades, which is how a read revealed, a finding in the batch
+  or a second look arriving catches the eye. `motion = "off"` keeps the screen still.
 - `NO_COLOR` set to anything but the empty string draws the screen with attributes only (bold, dim,
   italic, reversed), as <https://no-color.org> asks.
 

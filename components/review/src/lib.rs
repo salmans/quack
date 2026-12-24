@@ -1,5 +1,6 @@
 mod ahead;
 mod bindings;
+mod blind;
 mod bookmarks;
 mod change;
 mod command;
@@ -10,6 +11,7 @@ mod fake;
 mod glue;
 mod inner;
 mod kind;
+mod look;
 mod pace;
 mod pick;
 mod refusal;

@@ -16,10 +16,10 @@
 use std::fmt;
 
 use agent::Model;
-use tui::Theme;
+use tui::{Motion, Theme, Tint};
 
 use crate::follow::Choice;
-use crate::highlight::Highlight;
+use crate::highlight::{self, Colour, Highlight};
 
 /// A setting the owner can give, by its name in the config file and its flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,9 @@ pub(crate) enum Key {
     Changes,
     Depth,
     Aide,
+    Blind,
+    Accent,
+    Motion,
 }
 
 /// How deep a new review goes, which the skill hears as the command of that name.
@@ -52,6 +55,45 @@ impl Depth {
             Depth::Skim => "skim",
             Depth::Standard => "standard",
             Depth::Thorough => "thorough",
+        }
+    }
+}
+
+/// Whether a new review hides the agent's read of each piece until the owner has given theirs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Blind {
+    #[default]
+    Off,
+    On,
+}
+
+impl Blind {
+    /// The skill's command that turns it on, when it is on.
+    pub(crate) fn command(self) -> Option<&'static str> {
+        match self {
+            Blind::Off => None,
+            Blind::On => Some("blind on"),
+        }
+    }
+}
+
+/// The colour of the interface's accent: the sky blue, or the owner's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Accent {
+    #[default]
+    Sky,
+    Rgb(u8, u8, u8),
+}
+
+impl Accent {
+    /// The accent as the terminal can show it.
+    pub(crate) fn tint(self, depth: tui::Depth) -> Tint {
+        match (self, depth) {
+            (Accent::Sky, _) => Tint::Theme,
+            (Accent::Rgb(r, g, b), tui::Depth::True) => Tint::Rgb(r, g, b),
+            (Accent::Rgb(r, g, b), tui::Depth::Indexed) => {
+                Tint::Indexed(highlight::indexed(r, g, b))
+            }
         }
     }
 }
@@ -94,11 +136,16 @@ pub(crate) struct Values {
     pub(crate) changes: Option<Changes>,
     pub(crate) depth: Option<Depth>,
     pub(crate) aide: Option<Aide>,
+    pub(crate) blind: Option<Blind>,
+    pub(crate) accent: Option<Accent>,
+    pub(crate) motion: Option<Motion>,
 }
 
 /// Where a setting in force came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
+    /// The settings box, while the session runs.
+    Chosen,
     Flag,
     Remembered,
     Environment,
@@ -114,8 +161,9 @@ pub(crate) struct Setting<T> {
 }
 
 /// What each level gives, in the order of precedence.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Levels {
+    pub(crate) chosen: Values,
     pub(crate) flag: Values,
     pub(crate) remembered: Values,
     pub(crate) environment: Values,
@@ -134,6 +182,9 @@ pub(crate) struct Settings {
     pub(crate) changes: Setting<Changes>,
     pub(crate) depth: Setting<Depth>,
     pub(crate) aide: Setting<Aide>,
+    pub(crate) blind: Setting<Blind>,
+    pub(crate) accent: Setting<Accent>,
+    pub(crate) motion: Setting<Motion>,
 }
 
 impl Zooms {
@@ -155,6 +206,14 @@ impl Zooms {
         Ok(Self(panes))
     }
 
+    /// The panes as [`Zooms::parse`] reads them.
+    fn spelling(&self) -> String {
+        match self.0.is_empty() {
+            true => Self::NONE.to_owned(),
+            false => self.0.join(", "),
+        }
+    }
+
     pub(crate) fn panes(&self) -> &[String] {
         &self.0
     }
@@ -168,7 +227,7 @@ impl Default for Zooms {
 }
 
 impl Key {
-    pub(crate) const ALL: [Key; 8] = [
+    pub(crate) const ALL: [Key; 11] = [
         Key::Model,
         Key::Follow,
         Key::Theme,
@@ -177,6 +236,9 @@ impl Key {
         Key::Changes,
         Key::Depth,
         Key::Aide,
+        Key::Blind,
+        Key::Accent,
+        Key::Motion,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -189,6 +251,9 @@ impl Key {
             Key::Changes => "changes",
             Key::Depth => "depth",
             Key::Aide => "aide",
+            Key::Blind => "blind",
+            Key::Accent => "accent",
+            Key::Motion => "motion",
         }
     }
 
@@ -208,6 +273,9 @@ impl Key {
             Key::Changes => "QUACK_CHANGES",
             Key::Depth => "QUACK_DEPTH",
             Key::Aide => "QUACK_AIDE",
+            Key::Blind => "QUACK_BLIND",
+            Key::Accent => "QUACK_ACCENT",
+            Key::Motion => "QUACK_MOTION",
         }
     }
 
@@ -242,6 +310,19 @@ impl Key {
                  answers /help questions: haiku, sonnet, opus, a full model name, or off for \
                  no aide, when the agent itself runs those errands."
             }
+            Key::Blind => {
+                "Whether a new review hides the agent's read of each piece until you have said \
+                 what you make of the piece, which /blind on and /blind off change while it \
+                 runs: on or off."
+            }
+            Key::Accent => {
+                "The colour of the interface's accent, in place of the sky blue of the focused \
+                 pane, the marks and the keys: a colour as #rrggbb."
+            }
+            Key::Motion => {
+                "Whether the screen moves for a moment when the view changes, a piece newly \
+                 shown glowing and the title of a changed pane lit: on or off."
+            }
         }
     }
 
@@ -256,6 +337,36 @@ impl Key {
             Key::Changes => "off",
             Key::Depth => "skim",
             Key::Aide => "off",
+            Key::Blind => "on",
+            Key::Accent => "#ffd700",
+            Key::Motion => "off",
+        }
+    }
+
+    /// When a change made in the settings box holds.
+    pub(crate) fn effect(self) -> &'static str {
+        match self {
+            Key::Theme | Key::Zoom | Key::Changes | Key::Accent | Key::Motion => "at once",
+            Key::Highlight => "at once here, and in Emacs when it next starts to follow",
+            Key::Model | Key::Aide | Key::Follow => "from the next time quack starts",
+            Key::Depth | Key::Blind => "for the next new review",
+        }
+    }
+
+    /// What holds when nothing gives the setting a value that can be written.
+    pub(crate) fn otherwise(self) -> &'static str {
+        match self {
+            Key::Model => "the agent's own",
+            Key::Follow => "Emacs when its server answers",
+            Key::Highlight => "a shade of the theme",
+            Key::Accent => "sky blue",
+            Key::Theme
+            | Key::Zoom
+            | Key::Changes
+            | Key::Depth
+            | Key::Aide
+            | Key::Blind
+            | Key::Motion => "",
         }
     }
 
@@ -269,7 +380,78 @@ impl Key {
     }
 }
 
+impl Settings {
+    /// The value of `key` as [`Values::set`] reads it, when it has one that can be written, and
+    /// where it came from.
+    pub(crate) fn told(&self, key: Key) -> (Option<String>, Source) {
+        fn switch(on: bool) -> Option<String> {
+            Some(if on { "on" } else { "off" }.to_owned())
+        }
+        match key {
+            Key::Model => {
+                let name = self
+                    .model
+                    .value
+                    .as_ref()
+                    .map(|model| model.name().to_owned());
+                (name, self.model.source)
+            }
+            Key::Follow => {
+                let choice = self.follow.value.as_ref().map(Choice::spelling);
+                (choice, self.follow.source)
+            }
+            Key::Theme => {
+                let word = match self.theme.value {
+                    Theme::Dark => "dark",
+                    Theme::Light => "light",
+                };
+                (Some(word.into()), self.theme.source)
+            }
+            Key::Highlight => (self.highlight.value.spelling(), self.highlight.source),
+            Key::Zoom => (Some(self.zoom.value.spelling()), self.zoom.source),
+            Key::Changes => (
+                switch(self.changes.value == Changes::On),
+                self.changes.source,
+            ),
+            Key::Depth => (Some(self.depth.value.word().into()), self.depth.source),
+            Key::Aide => {
+                let word = match &self.aide.value {
+                    Aide::Off => "off",
+                    Aide::Runs(model) => model.name(),
+                };
+                (Some(word.to_owned()), self.aide.source)
+            }
+            Key::Blind => (switch(self.blind.value == Blind::On), self.blind.source),
+            Key::Accent => {
+                let colour = match self.accent.value {
+                    Accent::Sky => None,
+                    Accent::Rgb(r, g, b) => Some(Colour::Rgb(r, g, b).spelling()),
+                };
+                (colour, self.accent.source)
+            }
+            Key::Motion => (switch(self.motion.value == Motion::On), self.motion.source),
+        }
+    }
+}
+
 impl Values {
+    /// Gives `key` no value.
+    pub(crate) fn clear(&mut self, key: Key) {
+        match key {
+            Key::Model => self.model = None,
+            Key::Follow => self.follow = None,
+            Key::Theme => self.theme = None,
+            Key::Highlight => self.highlight = None,
+            Key::Zoom => self.zoom = None,
+            Key::Changes => self.changes = None,
+            Key::Depth => self.depth = None,
+            Key::Aide => self.aide = None,
+            Key::Blind => self.blind = None,
+            Key::Accent => self.accent = None,
+            Key::Motion => self.motion = None,
+        }
+    }
+
     /// Sets the value of `key` from its spelling, the same on the command line, in the
     /// environment and in the config file; a mistake is said in a sentence.
     pub(crate) fn set(&mut self, key: Key, text: &str) -> Result<(), String> {
@@ -309,6 +491,27 @@ impl Values {
                     }
                 });
             }
+            Key::Blind => {
+                self.blind = Some(match on(text, "blind")? {
+                    true => Blind::On,
+                    false => Blind::Off,
+                })
+            }
+            Key::Motion => {
+                self.motion = Some(match on(text, "motion")? {
+                    true => Motion::On,
+                    false => Motion::Off,
+                });
+            }
+            Key::Accent => {
+                let colour = match Highlight::parse(text) {
+                    Ok(Highlight::Colour(Colour::Rgb(r, g, b))) => Some(Accent::Rgb(r, g, b)),
+                    _ => None,
+                };
+                self.accent = Some(colour.ok_or_else(|| {
+                    format!("The accent must be a colour as #rrggbb, and \"{text}\" is not.")
+                })?);
+            }
             Key::Depth => {
                 let depth = Depth::ALL.into_iter().find(|depth| depth.word() == text);
                 self.depth = Some(depth.ok_or_else(|| {
@@ -342,12 +545,14 @@ impl Levels {
     /// the terminal suggests.
     pub(crate) fn settle(self, guess: Theme) -> Settings {
         let Self {
+            chosen,
             flag,
             remembered,
             environment,
             file,
         } = self;
         let levels = [
+            (Source::Chosen, chosen),
             (Source::Flag, flag),
             (Source::Remembered, remembered),
             (Source::Environment, environment),
@@ -362,22 +567,36 @@ impl Levels {
             changes: settle(each(&levels, |v| v.changes), Changes::default()),
             depth: settle(each(&levels, |v| v.depth), Depth::default()),
             aide: settle(each(&levels, |v| v.aide.clone()), Aide::default()),
+            blind: settle(each(&levels, |v| v.blind), Blind::default()),
+            accent: settle(each(&levels, |v| v.accent), Accent::default()),
+            motion: settle(each(&levels, |v| v.motion), Motion::On),
         }
+    }
+}
+
+/// A setting spelled on or off.
+fn on(text: &str, name: &str) -> Result<bool, String> {
+    match text {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!(
+            "The {name} must be on or off, and \"{text}\" is neither."
+        )),
     }
 }
 
 /// One setting's value at each level, in the order of precedence.
 fn each<T>(
-    levels: &[(Source, Values); 4],
+    levels: &[(Source, Values); 5],
     pick: impl Fn(&Values) -> Option<T>,
-) -> [(Source, Option<T>); 4] {
+) -> [(Source, Option<T>); 5] {
     levels
         .each_ref()
         .map(|(source, values)| (*source, pick(values)))
 }
 
 /// The value of the first level that has one, else the default.
-fn settle<T>(levels: [(Source, Option<T>); 4], default: T) -> Setting<T> {
+fn settle<T>(levels: [(Source, Option<T>); 5], default: T) -> Setting<T> {
     levels
         .into_iter()
         .find_map(|(source, value)| value.map(|value| Setting { value, source }))
@@ -390,6 +609,7 @@ fn settle<T>(levels: [(Source, Option<T>); 4], default: T) -> Setting<T> {
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Source::Chosen => "the settings box",
             Source::Flag => "the command line",
             Source::Remembered => "the session",
             Source::Environment => "the environment",
@@ -415,6 +635,10 @@ mod tests {
             ["none", "plan", "feedback", "plan, batch"],
             ["off", "on", "off", "on"],
             ["skim", "thorough", "standard", "skim"],
+            ["off", "haiku", "sonnet", "opus"],
+            ["on", "off", "on", "off"],
+            ["#010203", "#040506", "#070809", "#0a0b0c"],
+            ["off", "on", "off", "on"],
         ];
         for (key, values_of) in Key::ALL.iter().zip(spelled) {
             values.set(*key, values_of[level]).unwrap();
@@ -428,6 +652,7 @@ mod tests {
             false => Values::default(),
         };
         Levels {
+            chosen: Values::default(),
             flag: pick(0),
             remembered: pick(1),
             environment: pick(2),
@@ -503,6 +728,18 @@ mod tests {
                     value: Aide::default(),
                     source: Source::Default
                 },
+                blind: Setting {
+                    value: Blind::Off,
+                    source: Source::Default
+                },
+                accent: Setting {
+                    value: Accent::Sky,
+                    source: Source::Default
+                },
+                motion: Setting {
+                    value: Motion::On,
+                    source: Source::Default
+                },
             }
         );
     }
@@ -555,7 +792,7 @@ mod tests {
         assert_eq!(Key::find("--colour"), None);
         assert_eq!(
             Key::names(),
-            "model, follow, theme, highlight, zoom, changes, depth and aide"
+            "model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent and motion"
         );
     }
 

@@ -61,6 +61,15 @@ impl Highlight {
         }
     }
 
+    /// The highlight as [`Highlight::parse`] reads it, but for one quack derives.
+    pub(crate) fn spelling(&self) -> Option<String> {
+        match self {
+            Self::Derived => None,
+            Self::Colour(colour) => Some(colour.spelling()),
+            Self::Face(face) => Some(format!("{FACE}{}", face.name())),
+        }
+    }
+
     /// The code pane's shade for the span: the colour when the terminal can show it, else the
     /// theme's own.
     pub(crate) fn tint(&self, depth: Depth) -> Tint {
@@ -91,7 +100,7 @@ impl Face {
 }
 
 /// The nearest of the 256 indexed colours that are fixed: the 6x6x6 cube and the 24 greys.
-fn indexed(r: u8, g: u8, b: u8) -> u8 {
+pub(crate) fn indexed(r: u8, g: u8, b: u8) -> u8 {
     const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
     let level = |c: u8| (0..6).min_by_key(|&n| LEVELS[n].abs_diff(c)).unwrap_or(0);
     let distance = |(x, y, z): (u8, u8, u8)| {

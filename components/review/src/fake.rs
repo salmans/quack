@@ -16,7 +16,8 @@ use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::bindings::quack::workspace::history;
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
-use crate::inner::{Batch, Compared, Flagged, History, Picked, Pulls, Reads, Walk};
+use crate::inner::{Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Walk};
+use crate::look::Verdict;
 use crate::stops::Stops;
 
 /// The longest piece the fake walker accepts.
@@ -47,6 +48,7 @@ pub(crate) struct Fake {
     comparison: RefCell<Comparison>,
     stops: RefCell<Stops>,
     bookmarks: RefCell<Bookmarks>,
+    verdicts: RefCell<Vec<Verdict>>,
     forge: RefCell<Option<Result<Pull, pulls::Refusal>>>,
     opened: RefCell<Option<Pull>>,
 }
@@ -815,6 +817,12 @@ pub(crate) fn pull() -> Pull {
             text: "Ship it?".into(),
         }],
         more: false,
+    }
+}
+
+impl Looked for Fake {
+    fn verdicts<T>(&self, with: impl FnOnce(&mut Vec<Verdict>) -> T) -> T {
+        with(&mut self.verdicts.borrow_mut())
     }
 }
 

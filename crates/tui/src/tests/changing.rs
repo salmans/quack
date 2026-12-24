@@ -195,3 +195,48 @@ fn the_pieces_shade_lies_over_the_changes() {
     assert_eq!(back("▌-gone 1;"), Color::Indexed(224));
     assert_eq!(back("61"), Color::Reset);
 }
+
+#[test]
+fn a_reworded_line_shows_which_of_its_words_changed() {
+    let delta = Delta::Edited(vec![hunk(45, 1, &["            return Some(Place {"])]);
+    let screen = screen(80, 50, view("walk").changed(44, 46, delta).build());
+    let (shown, buffer) = (render(&screen), drawn(&screen));
+    let y = shown
+        .lines()
+        .position(|line| line.contains("45▌┇"))
+        .unwrap();
+    let line = shown.lines().nth(y).unwrap();
+    let reworded = crate::style::code(Look::default()).reworded.bg;
+    let marked: String = line
+        .chars()
+        .enumerate()
+        .filter(|(x, _)| {
+            Some(buffer[(u16::try_from(*x).unwrap(), u16::try_from(y).unwrap())].bg) == reworded
+        })
+        .map(|(_, c)| c)
+        .collect();
+    assert_eq!(marked, "Cursor");
+}
+
+#[test]
+fn the_line_that_opens_the_block_is_pinned_once_it_scrolls_away() {
+    let mut screen = changed();
+    let top = |screen: &Screen| render(screen).lines().nth(2).unwrap().to_owned();
+    assert!(
+        top(&screen).starts_with("  33  impl Plan {"),
+        "{}",
+        top(&screen)
+    );
+    let pinned = crate::style::code(Look::default()).pinned.bg;
+    assert_eq!(Some(drawn(&screen)[(8, 2)].bg), pinned);
+    // The piece's first line is never under the pinned one.
+    let fitted = super::fixture::screen(80, 24, view("walk").code(43, 58).build());
+    assert!(
+        top(&fitted).contains("43▌     pub fn advance"),
+        "{}",
+        top(&fitted)
+    );
+    focus(&mut screen);
+    screen.press(meta('<'));
+    assert!(top(&screen).contains("▸  1"), "{}", top(&screen));
+}

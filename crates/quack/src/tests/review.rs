@@ -705,16 +705,47 @@ async fn a_kind_given_at_launch_reaches_the_skill_before_anything_else() {
 }
 
 #[tokio::test]
+async fn a_new_review_opens_blind_when_the_setting_says_so() {
+    let shelf = Shelf::new();
+    let mut session = shelf.create(&fixture()).await;
+    let manifest = session.describe().await.unwrap();
+    let blind = crate::settings::Blind::On.command();
+    let Opening::New(commands) = Opening::New(Vec::new())
+        .at(crate::settings::Blind::Off.command(), &manifest)
+        .at(blind, &manifest)
+    else {
+        panic!("a new session stays one");
+    };
+    assert_eq!(commands, ["blind on"]);
+    let bench = Bench::over(
+        session,
+        shelf,
+        mpsc::unbounded_channel(),
+        Agent::scripted(Script::new()),
+        Editor::Unset,
+        (Opening::New(commands), &Notes::default(), Found::Off),
+    )
+    .await;
+    assert!(
+        bench
+            .said()
+            .contains("the agent's read stays hidden until you say"),
+        "{}",
+        bench.said()
+    );
+}
+
+#[tokio::test]
 async fn a_new_review_opens_at_the_depth_set_when_the_skill_has_a_command_for_it() {
     let shelf = Shelf::new();
     let mut session = shelf.create(&fixture()).await;
     let manifest = session.describe().await.unwrap();
     let opening = Opening::New(vec!["kind pr".into()]);
-    let Opening::New(unknown) = opening.at("deep", &manifest) else {
+    let Opening::New(unknown) = opening.at(Some("deep"), &manifest) else {
         panic!("a new session stays one");
     };
     assert_eq!(unknown, ["kind pr"]);
-    let opening = Opening::New(unknown).at("skim", &manifest);
+    let opening = Opening::New(unknown).at(Some("skim"), &manifest);
     let mut bench = Bench::over(
         session,
         shelf,

@@ -13,3 +13,4 @@ mod looks;
 mod pointing;
 mod scrolling;
 mod searching;
+mod tuning;

@@ -70,6 +70,63 @@ pub(crate) async fn prepare(path: &Path) -> Result<(), Unmade> {
     }
 }
 
+/// Gives `key` this value in the file at `path`, or none, and leaves every other line as it is.
+/// A file that is missing is made first, and one with a mistake in it is not touched.
+pub(crate) async fn keep(path: &Path, key: Key, value: Option<&str>) -> Result<(), String> {
+    prepare(path).await.map_err(|unmade| unmade.to_string())?;
+    read(path).await.map_err(|unread| unread.to_string())?;
+    let failed = |e| format!("The config file {} cannot be changed: {e}", path.display());
+    let text = tokio::fs::read_to_string(path).await.map_err(failed)?;
+    tokio::fs::write(path, changed(&text, key, value))
+        .await
+        .map_err(failed)
+}
+
+/// The file's text with the setting's line changed, taken out, or put in: under the commented line
+/// that shows the setting where there is one, else at the end. A comment after the value stays.
+fn changed(text: &str, key: Key, value: Option<&str>) -> String {
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let gives = |line: &str| {
+        line.split_once('=')
+            .is_some_and(|(name, _)| name.trim() == key.name())
+    };
+    let given = value.map(|value| {
+        let value = value.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("{} = \"{value}\"", key.name())
+    });
+    let at = lines.iter().position(|line| gives(line));
+    let comment = at.and_then(|at| {
+        let (_, rest) = lines[at].split_once('=')?;
+        let (_, comment) = string(rest.trim(), key).ok()?;
+        (!comment.is_empty()).then(|| comment.to_owned())
+    });
+    match (at, given) {
+        (Some(at), Some(given)) => {
+            lines[at] = match comment {
+                Some(comment) => format!("{given} {comment}"),
+                None => given,
+            };
+        }
+        (Some(at), None) => match comment {
+            Some(comment) => lines[at] = comment,
+            None => {
+                lines.remove(at);
+            }
+        },
+        (None, Some(given)) => {
+            let shown = |line: &String| line.trim().strip_prefix('#').is_some_and(gives);
+            let at = lines
+                .iter()
+                .position(shown)
+                .map_or(lines.len(), |at| at + 1);
+            lines.insert(at, given);
+        }
+        (None, None) => {}
+    }
+    lines.iter().map(|line| format!("{line}{end}")).collect()
+}
+
 /// The file quack makes: what it is, then each setting commented out under a line saying what it
 /// does and the values it takes.
 pub(crate) fn template() -> String {
@@ -126,14 +183,14 @@ fn parse(text: &str) -> Result<Values, (usize, String)> {
             )));
         }
         seen.push((key, number));
-        let value = string(rest.trim(), key).map_err(wrong)?;
+        let (value, _) = string(rest.trim(), key).map_err(wrong)?;
         values.set(key, &value).map_err(wrong)?;
     }
     Ok(values)
 }
 
-/// The string `text` holds, quoted, with nothing but a comment after it.
-fn string(text: &str, key: Key) -> Result<String, String> {
+/// The string `text` holds, quoted, and the comment after it, which is all that may follow.
+fn string(text: &str, key: Key) -> Result<(String, &str), String> {
     let unquoted = || {
         format!(
             "The value of {} must be in quotes, as {} = \"{}\".",
@@ -156,7 +213,7 @@ fn string(text: &str, key: Key) -> Result<String, String> {
     };
     let rest = rest.trim();
     match rest.is_empty() || rest.starts_with('#') {
-        true => Ok(value),
+        true => Ok((value, rest)),
         false => Err(format!(
             "\"{rest}\" follows the value of {}; only a comment may.",
             key.name()
@@ -259,13 +316,55 @@ mod tests {
     }
 
     #[test]
+    fn changing_a_setting_leaves_every_other_line_as_it_is() {
+        let text = "# mine\ntheme = \"dark\"  # at night\n\nmodel = 'opus'\n";
+        assert_eq!(
+            changed(text, Key::Theme, Some("light")),
+            "# mine\ntheme = \"light\" # at night\n\nmodel = 'opus'\n"
+        );
+        assert_eq!(
+            changed(text, Key::Theme, None),
+            "# mine\n# at night\n\nmodel = 'opus'\n"
+        );
+        assert_eq!(
+            changed(text, Key::Model, None),
+            "# mine\ntheme = \"dark\"  # at night\n\n"
+        );
+        assert_eq!(changed(text, Key::Zoom, None), text);
+        let template = template();
+        let set = changed(&template, Key::Accent, Some("#010203"));
+        assert!(
+            set.contains("# accent = \"#ffd700\"\naccent = \"#010203\"\n"),
+            "{set}"
+        );
+        assert_eq!(changed(&set, Key::Accent, None), template);
+        let quoted = r#"code "a\b" {file}"#;
+        let values = parse(&changed("", Key::Follow, Some(quoted))).unwrap();
+        assert_eq!(values.follow.unwrap().spelling(), quoted);
+        assert_eq!(
+            changed("a = 1\r\n", Key::Theme, Some("dark")),
+            "a = 1\r\ntheme = \"dark\"\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_with_a_mistake_is_not_touched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "theme = dark\n").unwrap();
+        let refused = keep(&path, Key::Zoom, Some("none")).await.unwrap_err();
+        assert!(refused.contains("has a mistake on line 1"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = dark\n");
+    }
+
+    #[test]
     fn each_mistake_names_its_line_and_what_is_wrong() {
         let cases = [
             (
                 "model = \"haiku\"\ncolour = \"red\"",
                 2,
                 "There is no setting named \"colour\"; the settings are model, follow, theme, \
-                 highlight, zoom, changes, depth and aide.",
+                 highlight, zoom, changes, depth, aide, blind, accent and motion.",
             ),
             (
                 "\n\ntheme = \"dim\"",

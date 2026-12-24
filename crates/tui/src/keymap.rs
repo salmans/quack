@@ -33,6 +33,8 @@ pub(crate) enum Context {
     /// A search is under way. Typed characters go into the query, and a key not bound here ends the
     /// search and then does its usual work.
     Searching,
+    /// The settings box is open. Typed characters go into the value being typed.
+    Tuning,
     /// The keys that arrange the screen, wherever the focus is.
     Arrange,
 }
@@ -147,6 +149,8 @@ pub(crate) enum Op {
     Reset,
     /// Show the help, or put it away.
     Help,
+    /// Open the settings box.
+    Settings,
     /// Start a search of the focused pane, or go to the next hit if one is under way. `SearchBack`
     /// does the same backwards.
     Search,
@@ -306,6 +310,22 @@ const KEYMAP: &[Binding] = &[
     also(C::List, key(K::Right), Op::Move(Column::Side)),
     bind(C::List, ctrl('g'), Op::Cancel, "close"),
     also(C::List, key(K::Esc), Op::Cancel),
+    bind(C::Tuning, key(K::Enter), Op::Choose, "change"),
+    bind(C::Tuning, key(K::Right), Op::Right, "next value"),
+    also(C::Tuning, ctrl('f'), Op::Right),
+    also(C::Tuning, key(K::Left), Op::Left),
+    also(C::Tuning, ctrl('b'), Op::Left),
+    bind(C::Tuning, ctrl('d'), Op::EraseNext, "default"),
+    also(C::Tuning, key(K::Delete), Op::EraseNext),
+    bind(C::Tuning, ctrl('g'), Op::Cancel, "close"),
+    also(C::Tuning, key(K::Esc), Op::Cancel),
+    bind(C::Tuning, ctrl('n'), Op::Down, "down"),
+    also(C::Tuning, key(K::Down), Op::Down),
+    bind(C::Tuning, ctrl('p'), Op::Up, "up"),
+    also(C::Tuning, key(K::Up), Op::Up),
+    also(C::Tuning, key(K::Backspace), Op::Erase),
+    also(C::Tuning, ctrl('h'), Op::Erase),
+    also(C::Tuning, ctrl('y'), Op::Yank),
     bind(C::Searching, ctrl('s'), Op::Search, "next"),
     bind(C::Searching, ctrl('r'), Op::SearchBack, "previous"),
     bind(C::Searching, key(K::Enter), Op::Stay, "stay"),
@@ -509,6 +529,7 @@ const KEYMAP: &[Binding] = &[
     },
     // The hint line has no room for the help either: the opening names its command.
     also_after_ctrl_x(C::Global, char('?'), Op::Help),
+    also_after_ctrl_x(C::Global, char(','), Op::Settings),
     after_ctrl_x(C::Global, ctrl('c'), Op::Quit, "quit"),
     // The hint line has no room for these everywhere: the code pane names the first, and the
     // notice of a bookmark set names the two that go through them.
@@ -534,7 +555,7 @@ pub(crate) struct Told {
 }
 
 /// The states the help tells of, in its order, each with the contexts whose keys it lists.
-const GUIDE: [(&str, &[Context]); 13] = [
+const GUIDE: [(&str, &[Context]); 14] = [
     (
         "Everywhere",
         &[
@@ -558,6 +579,7 @@ const GUIDE: [(&str, &[Context]); 13] = [
     ("A pane of text", &[C::Prose]),
     ("The conversation", &[C::Conversation]),
     ("Any pane, and the pane list", &[C::Pane, C::List]),
+    ("The settings box", &[C::Tuning]),
 ];
 
 /// Every binding of the table as the help lists it.
@@ -584,9 +606,9 @@ pub(crate) fn guide() -> Vec<Section> {
 }
 
 /// Returns the command that does the same as `op` in `context`. There is none in a search, the
-/// pane list or the input line, because typing a command would leave them.
+/// pane list, the settings box or the input line, because typing a command would leave them.
 fn command(context: Context, op: Op) -> Option<&'static str> {
-    if matches!(context, C::Searching | C::List | C::Input) {
+    if matches!(context, C::Searching | C::List | C::Tuning | C::Input) {
         return None;
     }
     match op.call() {
@@ -605,11 +627,11 @@ pub(crate) fn ops() -> Vec<Op> {
     ops
 }
 
-/// The keys bound to an op, leaving out those that work only in the pane list.
+/// The keys bound to an op, leaving out those that work only in the pane list or the settings box.
 pub(crate) fn keys(op: Op) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     let bound = KEYMAP.iter();
-    for binding in bound.filter(|b| b.op == op && b.context != C::List) {
+    for binding in bound.filter(|b| b.op == op && !matches!(b.context, C::List | C::Tuning)) {
         let key = label(binding.chord);
         if !keys.contains(&key) {
             keys.push(key);
@@ -621,6 +643,19 @@ pub(crate) fn keys(op: Op) -> Vec<String> {
 /// What an op does in a context, as the help says it.
 pub(crate) fn about(context: Context, op: Op) -> &'static str {
     match (op, context) {
+        (Op::Choose, C::Tuning) => {
+            "goes to the setting's next value, or opens its text or its colours, and then keeps \
+             the one chosen"
+        }
+        (Op::Right, C::Tuning) => "goes to the next value or colour, or opens the colours",
+        (Op::Left, C::Tuning) => "goes to the value or colour before",
+        (Op::Down, C::Tuning) => "goes to the next setting, or down the colours",
+        (Op::Up, C::Tuning) => "goes to the setting before, or up the colours",
+        (Op::EraseNext, C::Tuning) => "puts the setting back to its default",
+        (Op::Erase, C::Tuning) => "erases the last character of the value typed",
+        (Op::Yank, C::Tuning) => "adds the clipboard's text to the value typed",
+        (Op::Cancel, C::Tuning) => "leaves the text or the colours, or closes the box",
+        (Op::Settings, _) => "opens the settings box, to see and change every setting",
         (Op::NextPane, _) => "goes to the next pane, the conversation or the input line",
         (Op::PrevPane, _) => "goes to the one before",
         (Op::Prefix, _) => "begins a chord; the hint line then shows the keys that end it",

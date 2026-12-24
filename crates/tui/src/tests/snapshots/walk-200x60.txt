@@ -1,6 +1,6 @@
  walk · piece 3 of 9 · Plan::advance                                                                                                                                                    ⠋ replying · 0s
 ╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
-│  35          Self { sections }                                                                                                               ││▸? F1 advance skips empty sections                    │
+│  34      pub fn new(sections: Vec<Section>) -> Self {                                                                                        ││▸? F1 advance skips empty sections                    │
 │  36      }                                                                                                                                   ││    advance moves to the next section even when it    │
 │  37                                                                                                                                          ││    has no pieces.                                    │
 │  38      pub fn total(&self) -> u32 {                                                                                                        ││     adopt   reject                                   │

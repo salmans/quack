@@ -56,6 +56,10 @@ pub(super) struct Shelf {
 
 impl Shelf {
     /// Where the bench keeps the arrangement of the screen, beside its sessions.
+    pub(super) fn config(&self) -> std::path::PathBuf {
+        self.state.path().join("config.toml")
+    }
+
     pub(super) fn arrangement(&self) -> std::path::PathBuf {
         self.state.path().join("arrangement")
     }
@@ -192,7 +196,6 @@ impl Bench {
             // A test may end before the follower's last report.
             let _reported = reports.send(Input::Follow(report));
         });
-        let look = tui::Look::default();
         let place = Place::at(shelf.arrangement());
         let mut core = Core::new(
             session,
@@ -202,9 +205,12 @@ impl Bench {
             place,
             crate::core::Canvas {
                 size: (WIDTH, HEIGHT),
-                look,
-                changes: crate::settings::Changes::On,
-                zooms: crate::settings::Zooms::default(),
+                standing: crate::standing::Standing {
+                    levels: crate::settings::Levels::default(),
+                    file: shelf.config(),
+                    guess: tui::Theme::Dark,
+                    terminal: crate::standing::Terminal::default(),
+                },
             },
             summons,
         );

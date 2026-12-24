@@ -483,3 +483,61 @@ fn the_owners_tint_shades_the_span_in_place_of_the_themes() {
     assert_eq!(cell(crate::Tint::Rgb(1, 2, 3)), Color::Rgb(1, 2, 3));
     assert_eq!(cell(crate::Tint::Indexed(24)), Color::Indexed(24));
 }
+
+#[test]
+fn a_piece_newly_shown_glows_and_a_changed_panes_title_is_lit_until_the_ticks_run_out() {
+    let mut screen = screen(80, 24, walk().build());
+    screen.look(Look {
+        motion: crate::Motion::On,
+        ..Look::default()
+    });
+    assert!(!screen.ticking());
+    screen.show(walk().build());
+    assert!(!screen.ticking());
+    let other = super::fixture::view("walk")
+        .code(60, 64)
+        .items("batch", Vec::new())
+        .build();
+    screen.show(other);
+    assert!(screen.ticking());
+    let span = |screen: &Screen| {
+        let (shown, buffer) = (render(screen), drawn(screen));
+        let y = shown.lines().position(|line| line.contains("60▌")).unwrap();
+        buffer[(7, u16::try_from(y).unwrap())].bg
+    };
+    let title = |screen: &Screen| {
+        let (shown, buffer) = (render(screen), drawn(screen));
+        let x = shown.lines().nth(1).unwrap().find("batch").unwrap();
+        let x = shown.lines().nth(1).unwrap()[..x].chars().count();
+        buffer[(u16::try_from(x).unwrap(), 1)].fg
+    };
+    assert_eq!(span(&screen), Color::Indexed(240));
+    assert_eq!(
+        title(&screen),
+        crate::style::Role::Accent.style().fg.unwrap()
+    );
+    for _ in 0..6 {
+        screen.tick();
+    }
+    assert!(!screen.ticking());
+    assert_eq!(span(&screen), Color::Indexed(236));
+    assert_eq!(title(&screen), Color::Reset);
+}
+
+#[test]
+fn the_owners_accent_takes_the_place_of_the_sky_blue_everywhere() {
+    let screen = screen(80, 24, walk().build());
+    let sky = crate::style::Role::Accent.style().fg.unwrap();
+    let mut buffer = drawn(&screen);
+    let count = |buffer: &ratatui::buffer::Buffer, colour: Color| {
+        let cells = buffer.content.iter();
+        cells
+            .filter(|cell| cell.fg == colour || cell.bg == colour)
+            .count()
+    };
+    let before = count(&buffer, sky);
+    assert!(before > 0);
+    crate::style::accent(&mut buffer, crate::Tint::Rgb(255, 215, 0));
+    assert_eq!(count(&buffer, sky), 0);
+    assert_eq!(count(&buffer, Color::Rgb(255, 215, 0)), before);
+}

@@ -28,6 +28,7 @@ use crate::select::Selection;
 use crate::sheet::{self, Old, Row, Sheet, Touch};
 use crate::source::{self, Source};
 use crate::style::{self, Colour, Role};
+use crate::tuning;
 use crate::wrap::{clip, ellipsis, shorten};
 
 /// What the opening says to do.
@@ -50,6 +51,8 @@ pub fn draw(frame: &mut Frame, screen: &Screen) {
     if let Some(selection) = &screen.selection {
         highlight(frame.buffer_mut(), selection);
     }
+    style::accent(frame.buffer_mut(), screen.look.accent);
+    tuning::paint(frame.buffer_mut(), screen);
     if screen.look.colour == Colour::Off {
         style::strip(frame.buffer_mut());
     }
@@ -187,7 +190,11 @@ fn whole(buf: &mut Buffer, areas: &Areas, screen: &Screen) -> Option<Position> {
     }
     light(buf, areas, screen);
     hint(buf, areas.hint, screen);
-    input(buf, areas.input, screen)
+    let cursor = input(buf, areas.input, screen);
+    match screen.tuning {
+        Some(_) => tuning::draw(buf, screen),
+        None => cursor,
+    }
 }
 
 /// The strip: its word, then each pane not drawn with its jump key and its name, and the mark of
@@ -544,6 +551,8 @@ struct Title<'a> {
     name: &'a str,
     place: Option<String>,
     note: String,
+    /// The role the name is drawn in while the pane's text has just changed.
+    lit: Option<Role>,
 }
 
 /// Draws a pane's frame and its title bar. In rules the bar is the top row, a quiet rule between
@@ -583,7 +592,8 @@ fn frame(buf: &mut Buffer, area: Rect, chrome: Chrome, title: &Title, focused: b
     if let Some(key) = title.key {
         left.push(Span::styled(format!("[{key}] "), paint(Role::Quiet)));
     }
-    left.push(Span::styled(title.name.to_string(), paint(Role::Strong)));
+    let name = title.lit.unwrap_or(Role::Strong);
+    left.push(Span::styled(title.name.to_string(), paint(name)));
     if let Some(place) = &title.place {
         left.push(Span::styled(format!(" · {place}"), paint(Role::Quiet)));
     }
@@ -629,6 +639,7 @@ fn pane(
         name: &shown.title,
         place: None,
         note: String::new(),
+        lit: screen.moving.lit(&shown.id),
     };
     match &shown.board {
         Board::Code(code) => {
@@ -661,7 +672,10 @@ fn pane(
                 ) => Some(code.range(*from)),
                 _ => screen.draft.about.clone(),
             };
-            let colours = style::code(screen.look);
+            let mut colours = style::code(screen.look);
+            if let Some(glow) = style::glow(screen.look, screen.moving.glow()) {
+                colours.span = glow;
+            }
             let pointed = screen.pointed().filter(|_| focused);
             let owner = (marked.as_ref(), focused, pointed.as_ref());
             code_body(
@@ -855,19 +869,69 @@ fn code_body(
             spans.extend(clip(text, code.left, text_width).spans);
         }
         Line::from(spans).render(rect, buf);
-        // The name pointed at, as far as it is inside the text shown.
+        // The cells of these columns of the line, as far as they are inside the text shown.
+        let cells = |columns: Range<usize>| {
+            let from = columns.start.max(code.left);
+            let to = columns.end.min(code.left + text_width);
+            let x = u16::try_from(gutter(lines) + from.checked_sub(code.left)?).ok()?;
+            let width = u16::try_from(to.checked_sub(from).filter(|width| *width > 0)?).ok()?;
+            Some(Rect::new(rect.x.saturating_add(x), rect.y, width, 1).intersection(rect))
+        };
+        let reworded = (mark == Some(Touch::Modified) && !in_mark)
+            .then(|| sheet::reworded(hunks, line(r), &source.text(r)?))
+            .flatten();
+        if let Some(cells) = reworded.and_then(cells) {
+            buf.set_style(cells, colours.reworded);
+        }
         if let (Some(name), true) = (pointed, focused && at_cursor) {
-            let from = name.column.max(code.left);
-            let to = (name.column + name.text.chars().count()).min(code.left + text_width);
-            let x = gutter(lines) + from - code.left;
-            if let (true, Ok(x), Ok(width)) =
-                (from < to, u16::try_from(x), u16::try_from(to - from))
-            {
-                let chip = Rect::new(rect.x.saturating_add(x), rect.y, width, 1);
-                buf.set_style(chip.intersection(rect), Role::Chip.style());
+            let columns = name.column..name.column + name.text.chars().count();
+            if let Some(chip) = cells(columns) {
+                buf.set_style(chip, Role::Chip.style());
             }
         }
     }
+    pin(buf, area, code, (source, sheet), (top, mapped), colours);
+}
+
+/// Pins the line that opens the block the pane's first row is inside over that row, when that
+/// line is scrolled above it. The cursor's row and the piece's first line are never covered.
+fn pin(
+    buf: &mut Buffer,
+    area: Rect,
+    code: &Code,
+    (source, sheet): (&Source, &Sheet),
+    (top, mapped): (usize, usize),
+    colours: &style::Code,
+) {
+    let Some(Row::Line(first)) = sheet.rows().get(top).copied() else {
+        return;
+    };
+    let lines = source.lines.len();
+    let Some(head) = source.head(first).filter(|_| area.height > 3) else {
+        return;
+    };
+    if code.cursor == first || row(code.excerpt.span.first) == first {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_sub(u16::try_from(mapped).unwrap_or(0));
+    let rect = Rect {
+        width,
+        ..row_of(area, area.top())
+    };
+    let digits = lines.to_string().len().max(3);
+    let mut spans = vec![Span::styled(
+        format!(" {:>digits$}  ", head + 1),
+        Role::Quiet.style(),
+    )];
+    let room = usize::from(width).saturating_sub(gutter(lines));
+    if let Some(text) = source.lines.get(head) {
+        spans.extend(clip(text, code.left, room).spans);
+    }
+    Clear.render(rect, buf);
+    buf.set_style(rect, colours.pinned);
+    Line::from(spans).render(rect, buf);
 }
 
 /// What was dug through to reach the code shown, on one row: each title after the one it was
@@ -1273,6 +1337,7 @@ fn conversation(buf: &mut Buffer, area: Rect, chrome: Chrome, screen: &Screen) {
         name: CONVERSATION,
         place: None,
         note: note.to_string(),
+        lit: None,
     };
     frame(buf, area, chrome, &title, focused);
     let body = layout::body(area, chrome);
@@ -1393,11 +1458,12 @@ fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
     let right_width = u16::try_from(right.width())
         .unwrap_or(area.width)
         .min(area.width);
+    let name = match screen.tuning {
+        Some(_) => tuning::SETTINGS,
+        None => screen.focus.name(&screen.panes),
+    };
     let mut left = vec![
-        Span::styled(
-            format!(" {} ", screen.focus.name(&screen.panes)),
-            Role::Focus.style(),
-        ),
+        Span::styled(format!(" {name} "), Role::Focus.style()),
         Span::raw(" "),
     ];
     if screen.pending == Pending::CtrlX {

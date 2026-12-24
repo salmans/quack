@@ -2,6 +2,7 @@ use crate::bindings::exports::quack::skill::session::{self, Effect};
 use crate::bindings::quack::batch::findings;
 use crate::bindings::quack::feedback::reads;
 use crate::bindings::quack::workspace::files::Span;
+use crate::blind::Switch;
 use crate::depth::Depth;
 use crate::inner::Inner;
 use crate::kind::Kind;
@@ -39,6 +40,14 @@ pub(crate) enum Command {
     Next,
     /// Shows the synopsis pane during the walk, or puts it away again.
     Synopsis,
+    /// Hides the agent's read of each piece until the owner gives theirs, or stops hiding it.
+    Blind(Switch),
+    /// Shows the read that is hidden.
+    Reveal,
+    /// Asks for a second opinion on the agent's read of the piece on screen.
+    Doubt,
+    /// Asks the agent to check an earlier review's batch against the code as it is now.
+    SecondLook,
 }
 
 /// Lines of a file as the owner types them: `<path>:<line>` or `<path>:<first>-<last>`.
@@ -89,7 +98,7 @@ pub(crate) struct Spec {
     parse: fn(&mut Words<'_>) -> Option<Command>,
 }
 
-static SPECS: [Spec; 20] = [
+static SPECS: [Spec; 24] = [
     Spec {
         name: "begin",
         args: "",
@@ -251,12 +260,50 @@ static SPECS: [Spec; 20] = [
         parse: |_| Some(Command::Synopsis),
     },
     Spec {
+        name: "blind",
+        args: "<on | off>",
+        about: "With on, hides the agent's read of each piece until you have said what you make \
+                of the piece, and then shows the two side by side; with off, shows each read at \
+                once again.",
+        parse: |words| match words.word()? {
+            "on" => Some(Command::Blind(Switch::On)),
+            "off" => Some(Command::Blind(Switch::Off)),
+            _ => None,
+        },
+    },
+    Spec {
+        name: "reveal",
+        args: "",
+        about: "Shows the agent's read of the piece on screen that /blind on hides, without \
+                your giving yours.",
+        parse: |_| Some(Command::Reveal),
+    },
+    Spec {
+        name: Treatment::Challenge.word(),
+        args: "[<observation>]",
+        about: "Asks the aide for a second opinion that argues the other side: of an \
+                observation in the feedback box, by its number, or without one of the agent's \
+                read of the piece on screen.",
+        parse: |words| match words.word() {
+            None => Some(Command::Doubt),
+            Some(word) => Some(Command::Treat(Treatment::Challenge, word.parse().ok()?)),
+        },
+    },
+    Spec {
+        name: "second-look",
+        args: "",
+        about: "Has the agent check the batch of an earlier review against the code as it is \
+                now, say of each finding whether it is fixed, partly fixed or untouched, and \
+                walk you through the ones that are not fixed.",
+        parse: |_| Some(Command::SecondLook),
+    },
+    Spec {
         name: "end",
         args: "",
         about: "Closes quack and erases this session for good: its log, the batch and every \
                 other document it kept, the agent's transcript and every pull request checked \
-                out for review. Keep what you want of the batch first; plain quitting saves \
-                the session instead.",
+                out for review. A batch with findings is first kept in .quack/batch.md, for a \
+                second look; plain quitting saves the session instead.",
         parse: |_| Some(Command::End),
     },
 ];
@@ -320,6 +367,8 @@ impl Command {
                 | Self::Bookmark(_)
                 | Self::Next
                 | Self::Synopsis
+                | Self::Blind(_)
+                | Self::SecondLook
         )
     }
 
@@ -345,7 +394,7 @@ impl Command {
                 review.answer(inner, asked, answer)
             }
             Self::Batch => Ok(review.keep(inner)),
-            Self::End => Ok(vec![Effect::End]),
+            Self::End => Ok(review.end(inner)),
             Self::Dig(name) => review.dig(inner, name, None),
             Self::Back(steps) => review.back(inner, steps),
             Self::Bookmark(lines) => {
@@ -355,6 +404,10 @@ impl Command {
             }
             Self::Next => Ok(review.next()),
             Self::Synopsis => Ok(review.synopsis()),
+            Self::Blind(switch) => Ok(review.blind(inner, switch)),
+            Self::Reveal => Ok(review.reveal(inner)),
+            Self::Doubt => Ok(review.doubt(inner)),
+            Self::SecondLook => Ok(review.second_look(inner)),
             Self::Treat(treatment, number) => {
                 let noted = Noted::find(inner, number)?;
                 let line = Line::Observation(noted.clone());
@@ -696,7 +749,7 @@ mod tests {
             Err(
                 "Type a command. The commands are begin, delegate, adopt, reopen, remove, aside, answer, \
                  batch, dismiss, restore, kind, skim, standard, thorough, dig, back, \
-                 bookmark, next, synopsis, end."
+                 bookmark, next, synopsis, blind, reveal, challenge, second-look, end."
                     .into()
             )
         );
@@ -739,9 +792,30 @@ mod tests {
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
             [
-                "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
-                "dismiss", "restore", "kind", "skim", "standard", "thorough", "dig", "back",
-                "bookmark", "next", "synopsis", "end"
+                "begin",
+                "delegate",
+                "adopt",
+                "reopen",
+                "remove",
+                "aside",
+                "answer",
+                "batch",
+                "dismiss",
+                "restore",
+                "kind",
+                "skim",
+                "standard",
+                "thorough",
+                "dig",
+                "back",
+                "bookmark",
+                "next",
+                "synopsis",
+                "blind",
+                "reveal",
+                "challenge",
+                "second-look",
+                "end"
             ]
         );
         assert_eq!(

@@ -9,7 +9,8 @@ use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
-use crate::inner::{Batch, Compared, Flagged, History, Picked, Pulls, Reads, Walk};
+use crate::inner::{Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Walk};
+use crate::look::Verdict;
 use crate::refusal::Reader;
 use crate::review::{self, Review};
 use crate::stops::Stops;
@@ -21,6 +22,7 @@ thread_local! {
     static COMPARISON: RefCell<Comparison> = RefCell::new(Comparison::default());
     static STOPS: RefCell<Stops> = RefCell::new(Stops::default());
     static BOOKMARKS: RefCell<Bookmarks> = RefCell::new(Bookmarks::default());
+    static VERDICTS: RefCell<Vec<Verdict>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Component;
@@ -214,6 +216,12 @@ impl Picked for Imports {
 impl Flagged for Imports {
     fn bookmarks<T>(&self, with: impl FnOnce(&mut Bookmarks) -> T) -> T {
         BOOKMARKS.with_borrow_mut(with)
+    }
+}
+
+impl Looked for Imports {
+    fn verdicts<T>(&self, with: impl FnOnce(&mut Vec<Verdict>) -> T) -> T {
+        VERDICTS.with_borrow_mut(with)
     }
 }
 

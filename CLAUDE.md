@@ -39,7 +39,7 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   owner confirms it), `github` knows GitHub (a pull request's reference, its API paths and answers, the ref
   its head is kept under) and is the only component that imports `forge`, `review` is the skill: it maps tools, commands and verbs onto the other four and renders
   the view. Its `depth.rs` is the one table of the depths (a plan's room, the share a change of depth leaves the files
-  left), `stops.rs` the places a plan picked with their weights, `ahead.rs` the preview of the next stop when the owner moves on (a reference, so the walk and the agent's choices are untouched), `bookmarks.rs` the lines the owner bookmarked and their pane, `trail.rs` the pane of what was dug through, `define.rs` the search that finds a name's definition with no agent (what it cannot settle goes to the aide as an `ask` effect), and `pace.rs` how the owner leaves each piece,
+  left), `stops.rs` the places a plan picked with their weights, `ahead.rs` the preview of the next stop when the owner moves on (a reference, so the walk and the agent's choices are untouched), `blind.rs` the hiding of the agent's read until the owner gives theirs, `look.rs` the second look at an earlier batch with its pane, `bookmarks.rs` the lines the owner bookmarked and their pane, `trail.rs` the pane of what was dug through, `define.rs` the search that finds a name's definition with no agent (what it cannot settle goes to the aide as an `ask` effect), and `pace.rs` how the owner leaves each piece,
   from which the review offers another depth; all three are rebuilt by replay. Its `change.rs` reads the diff of the file on screen, through `history`, from the base the plan or the
   pull request gives; the agent never marks a change. Each has `bindings.rs` (the only declaration of
   contract types), logic modules that take imports as traits, and a thin `glue.rs`.
@@ -55,13 +55,16 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   serves the handler, the hint line and the help pane (`help.rs`, the screen's own pane and command). `search.rs` is the search of whichever place has focus. `call.rs` is the one table of which command does what a key's `Op` does, or that none can; a new `Op` needs its row. `cue.rs` is the one table of the marks a line opens with, and
   `message.rs` draws the agent's text with them and its folds; `skill/review.md` tells the agent of the same
   marks, so change them together. `diagram.rs` is the only place that knows the crate that draws Mermaid.
+  `motion.rs` is what moves for a moment after the view changes, counted in ticks.
   `sheet.rs` lays a file's lines and the lines a change removed out as rows: the pane scrolls by row, the
   cursor and a marked range stay lines of the file.
 - `crates/quack` wires them. `core.rs` is the single owner of the session, the screen and the agent's turns;
   everything reaches it as one ordered stream of inputs. `notes.rs` alone knows where the owner's notes live
   (`.quack/<skill>.md`, self-ignoring, and `<config>/quack/<skill>.md`) and appends them to the skill's prompt.
   `settings.rs` is the one order of precedence for the standing settings (flag, session, `QUACK_`
-  variable, `config.rs`'s `<config>/quack/config.toml`, default); `highlight.rs` is the highlight.
+  variable, `config.rs`'s `<config>/quack/config.toml`, default); `highlight.rs` is the highlight. `standing.rs` holds the settings
+  while a session runs, fills the settings box (`crates/tui/src/tuning.rs`, which knows no setting by name) and keeps what the owner turns there through `config::keep`. A setting that is a command of the skill (`depth`, `blind`) reaches a new
+  session through `Opening::at`; what an ended session kept is carried to `.quack/` by `notes.rs`.
 - `follow.rs` in `crates/quack` is the editor that follows the code: `Emacs` (all its elisp is in
   `follow/emacs.rs`, including the `quack-piece` face it defines for the `highlight` setting unless
   the owner defined it, and the overlays that mark a change under the piece), a command `Template`, or a test `Script`, run on a task of its own. The core decides

@@ -43,11 +43,15 @@ Setting flags:
                       and /thorough change it while the review runs
 --aide <model|off>    the model of the aide, the second agent that finds the code you dig into
                       and answers /help questions, by default haiku; off for no aide
+--blind <on|off>      whether a new review hides the agent's read of each piece until you
+                      have given yours; /blind on and /blind off change it while it runs
+--accent <colour>     the colour of the interface's accent, as #rrggbb
+--motion <on|off>     whether the screen moves for a moment when the view changes
 
 Each setting is taken from the first of these that gives it: the flag; what the session
 remembers, on resume (the model and --follow, which are remembered when given); the variable
-QUACK_MODEL, QUACK_FOLLOW, QUACK_THEME, QUACK_HIGHLIGHT, QUACK_ZOOM, QUACK_CHANGES, QUACK_DEPTH or
-QUACK_AIDE;
+QUACK_MODEL, QUACK_FOLLOW, QUACK_THEME, QUACK_HIGHLIGHT, QUACK_ZOOM, QUACK_CHANGES, QUACK_DEPTH,
+QUACK_AIDE, QUACK_BLIND, QUACK_ACCENT or QUACK_MOTION;
 the config file; quack's default.";
 
 /// What the command line asks for, parsed once.

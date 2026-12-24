@@ -118,7 +118,7 @@ impl Shown {
     }
 
     /// The pane as the skill last sent it.
-    fn body(&self) -> Body {
+    pub(crate) fn body(&self) -> Body {
         match &self.board {
             Board::Code(code) => Body::Code(code.excerpt.clone()),
             Board::Items(items) => Body::Items(Outline {

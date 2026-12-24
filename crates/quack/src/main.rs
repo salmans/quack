@@ -17,6 +17,7 @@ mod invocation;
 mod notes;
 mod settings;
 mod shell;
+mod standing;
 mod store;
 mod talk;
 mod terms;

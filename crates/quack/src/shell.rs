@@ -81,7 +81,7 @@ async fn drive(
                 None => return Ok(End::Quit),
             },
             Some(input) = inbox.recv() => input,
-            _ = beat.tick(), if core.screen().spinning() => Input::Tick,
+            _ = beat.tick(), if core.screen().ticking() => Input::Tick,
         };
         flow = core.handle(input).await;
     }

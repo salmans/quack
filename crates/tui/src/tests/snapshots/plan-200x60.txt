@@ -1,6 +1,6 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                                                                                                                                         ready
 ╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [l] plan ────────────────────────────────────── 18 ─╮
-│  35          Self { sections }                                                                                                               ││ ✓ 1. the contract                           ━━━━ 4/4 │
+│  34      pub fn new(sections: Vec<Section>) -> Self {                                                                                        ││ ✓ 1. the contract                           ━━━━ 4/4 │
 │  36      }                                                                                                                                   ││ • 2. the review skill                      ━━━── 2/5 │
 │  37                                                                                                                                          ││   ✓ view.rs                                          │
 │  38      pub fn total(&self) -> u32 {                                                                                                        ││   ✓ pick.rs                                          │

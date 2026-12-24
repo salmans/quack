@@ -1,6 +1,6 @@
  long                                                                                                                                                                                             ready
 ╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 4 ─╮
-│  35          Self { sections }                                                                                                               ││▸? F1 a finding with a long detail                    │
+│  34      pub fn new(sections: Vec<Section>) -> Self {                                                                                        ││▸? F1 a finding with a long detail                    │
 │  36      }                                                                                                                                   ││    The batch keeps every finding the walk records,   │
 │  37                                                                                                                                          ││    each with the rule it applies and the design it   │
 │  38      pub fn total(&self) -> u32 {                                                                                                        ││    proposes.                                         │

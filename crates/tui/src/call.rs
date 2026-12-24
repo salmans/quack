@@ -80,6 +80,7 @@ impl Op {
             Op::Narrow => Own("narrower", Screen),
             Op::Reset => Own("reset", Screen),
             Op::Help => Own(help::NAME, Screen),
+            Op::Settings => Own("settings", Screen),
             Op::Search => Own("search", Place),
             Op::SearchBack => Own("search-back", Place),
             Op::Prefix

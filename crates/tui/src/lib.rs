@@ -16,6 +16,7 @@ mod keymap;
 mod layout;
 mod markup;
 mod message;
+mod motion;
 mod name;
 mod rearrange;
 mod screen;
@@ -24,6 +25,7 @@ mod select;
 mod sheet;
 mod source;
 mod style;
+mod tuning;
 mod wrap;
 
 #[cfg(test)]
@@ -34,6 +36,8 @@ pub use conversation::Transcript;
 pub use draw::draw;
 pub use help::help;
 pub use input::Intent;
+pub use motion::Motion;
 pub use screen::{Reading, Screen, TICK};
 pub use sheet::{Held, Old};
 pub use style::{Colour, Depth, Duck, Look, Theme, Tint, mark};
+pub use tuning::{Dial, Swatch, Takes, Turn};

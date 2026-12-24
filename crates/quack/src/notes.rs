@@ -166,6 +166,30 @@ impl Places {
         }
     }
 
+    /// Carries the documents an ending session kept in `kept` into the project's notes
+    /// directory, in place of those of an earlier session, and names each as the owner reads it.
+    pub(crate) async fn carry(&self, kept: &Path) -> Result<Vec<String>, Unmade> {
+        let Ok(mut documents) = tokio::fs::read_dir(kept).await else {
+            return Ok(Vec::new());
+        };
+        let dir = self.project.join(DIR);
+        let mut carried = Vec::new();
+        while let Ok(Some(document)) = documents.next_entry().await {
+            let name = document.file_name();
+            let Some(name) = name.to_str().and_then(DocumentName::parse) else {
+                continue;
+            };
+            let to = dir.join(name.as_str());
+            self.hide(to.clone()).await?;
+            tokio::fs::copy(document.path(), &to)
+                .await
+                .map_err(|e| Unmade(to, e))?;
+            carried.push(Path::new(DIR).join(name.as_str()).display().to_string());
+        }
+        carried.sort();
+        Ok(carried)
+    }
+
     /// Makes the project's notes directory ignore itself, unless it has a `.gitignore` of its
     /// own, and says which it is for the notes file at `path`.
     async fn hide(&self, path: PathBuf) -> Result<Prepared, Unmade> {
@@ -521,5 +545,31 @@ mod tests {
             std::fs::read_to_string(dir.join(".gitignore")).unwrap(),
             "secrets.md\n"
         );
+    }
+
+    #[tokio::test]
+    async fn what_an_ended_session_kept_is_carried_into_the_hidden_project_directory() {
+        let desk = Desk::new();
+        let kept = tempfile::tempdir().unwrap();
+        assert_eq!(
+            desk.places()
+                .carry(&kept.path().join("none"))
+                .await
+                .unwrap(),
+            [""; 0]
+        );
+        std::fs::write(kept.path().join("batch.md"), "# The batch").unwrap();
+        std::fs::write(kept.path().join(".hidden"), "x").unwrap();
+        assert_eq!(
+            desk.places().carry(kept.path()).await.unwrap(),
+            [".quack/batch.md"]
+        );
+        let dir = desk.project.path().join(DIR);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("batch.md")).unwrap(),
+            "# The batch"
+        );
+        assert_eq!(std::fs::read_to_string(dir.join(IGNORE)).unwrap(), IGNORED);
+        assert!(!dir.join(".hidden").exists());
     }
 }

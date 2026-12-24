@@ -7,7 +7,12 @@ use crate::app::{self, Kept};
 use crate::config;
 use crate::core::Parting;
 use crate::editor::Editor;
-use crate::settings::{Source, Values};
+use crate::settings::{Key, Source, Values};
+
+use agent::Script;
+use ratatui::crossterm::event::KeyCode;
+
+use super::Bench;
 
 /// An editor that runs `script` with `sh`, the file as its first argument.
 fn editor(dir: &Path, script: &str) -> Editor {
@@ -49,7 +54,7 @@ async fn a_mistake_in_the_config_file_stops_quack_with_one_sentence() {
         failure.to_string(),
         format!(
             "The config file {} has a mistake on line 2. There is no setting named \"folow\"; \
-             the settings are model, follow, theme, highlight, zoom, changes, depth and aide.",
+             the settings are model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent and motion.",
             path.display()
         )
     );
@@ -72,4 +77,50 @@ async fn the_file_gives_what_the_environment_does_not() {
             .await
             .is_ok()
     );
+}
+
+#[tokio::test]
+async fn the_settings_box_changes_a_setting_at_once_and_keeps_it_in_the_file() {
+    let mut bench = Bench::new(Script::new(), Editor::Unset).await;
+    bench.line("/settings").await;
+    let shown = bench.text();
+    assert!(shown.contains("─ settings"), "{shown}");
+    for name in Key::ALL.map(Key::name) {
+        assert!(shown.contains(name), "{name}\n{shown}");
+    }
+    let file = bench.shelf.config();
+    // The theme is the third row; its next value is light.
+    bench
+        .keys(&[KeyCode::Down, KeyCode::Down, KeyCode::Right])
+        .await;
+    let shown = bench.text();
+    assert!(shown.contains("‹ light ›"), "{shown}");
+    assert!(
+        shown.contains("Saved in the config file. It holds at once."),
+        "{shown}"
+    );
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains("\ntheme = \"light\"\n"), "{kept}");
+    bench.keys(&[KeyCode::Delete]).await;
+    assert!(bench.text().contains("‹ dark ›"), "{}", bench.text());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), config::template());
+    // What is typed for the model is kept, and a wrong value is said to be.
+    bench
+        .keys(&[KeyCode::Up, KeyCode::Up, KeyCode::Enter])
+        .await;
+    bench
+        .keys(&"a b".chars().map(KeyCode::Char).collect::<Vec<_>>())
+        .await;
+    bench.keys(&[KeyCode::Enter]).await;
+    assert!(
+        bench.text().contains("The model must be one name"),
+        "{}",
+        bench.text()
+    );
+    bench
+        .keys(&[KeyCode::Backspace, KeyCode::Backspace, KeyCode::Enter])
+        .await;
+    assert!(bench.text().contains("from the next time quack starts"));
+    bench.keys(&[KeyCode::Esc]).await;
+    assert!(!bench.text().contains("─ settings"), "{}", bench.text());
 }

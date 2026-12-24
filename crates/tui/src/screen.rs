@@ -13,11 +13,13 @@ use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
 use crate::help;
 use crate::keymap::{self, Context, Hint, Pending};
 use crate::layout::{self, Placement, Stop};
+use crate::motion::{Motion, Moving};
 use crate::search::Search;
 use crate::select::Selection;
 use crate::sheet::{self, Old};
 use crate::source::Source;
 use crate::style::Look;
+use crate::tuning::Tuning;
 
 /// Everything on screen, as data the caller updates and keys change.
 pub struct Screen {
@@ -61,6 +63,9 @@ pub struct Screen {
     pub(crate) last_query: String,
     /// The text chosen with the mouse, until the next key or press.
     pub(crate) selection: Option<Selection>,
+    pub(crate) moving: Moving,
+    /// The settings box, while it is open.
+    pub(crate) tuning: Option<Tuning>,
 }
 
 /// How often the caller ticks the screen while the agent works.
@@ -106,6 +111,8 @@ impl Screen {
             search: None,
             last_query: String::new(),
             selection: None,
+            moving: Moving::default(),
+            tuning: None,
         }
     }
 
@@ -136,12 +143,18 @@ impl Screen {
         self.model = Some(name.to_string());
     }
 
-    /// Counts one [`TICK`] of the agent's turn; the caller ticks that often, and only while
-    /// [`Screen::spinning`].
+    /// Counts one [`TICK`]: of the agent's turn while it works, and of what moves on the screen.
+    /// The caller ticks that often, and only while [`Screen::ticking`].
     pub fn tick(&mut self) {
         if self.spinning() {
             self.spin = self.spin.wrapping_add(1);
         }
+        self.moving.step();
+    }
+
+    /// Whether a tick changes what is drawn.
+    pub fn ticking(&self) -> bool {
+        self.spinning() || self.moving.any()
     }
 
     /// Whether the spinner turns, which is while the agent works.
@@ -211,6 +224,10 @@ impl Screen {
     /// Pasted text, which goes into the input line as it is, newlines and all.
     /// During a search, pasted text is added to the query.
     pub fn paste(&mut self, text: &str) {
+        if self.tuning.is_some() {
+            self.dictate(text);
+            return;
+        }
         if self.search.is_some() {
             self.narrow(text);
             return;
@@ -258,6 +275,16 @@ impl Screen {
                     (&pane.body, old.as_ref().map(|old| &old.board))
                 {
                     finished.extend(Items::new(outline.clone()).finished(was));
+                }
+                if self.look.motion == Motion::On {
+                    match (&pane.body, old.as_ref().map(Shown::body)) {
+                        (Body::Code(now), Some(Body::Code(was))) if now.span == was.span => {}
+                        (Body::Code(_), _) => self.moving.arrived(),
+                        (now, Some(was)) if *now != was => {
+                            self.moving.changed(PaneId(pane.id.clone()));
+                        }
+                        _ => {}
+                    }
                 }
                 Shown::carry(pane, old)
             })
@@ -407,6 +434,9 @@ impl Screen {
 
     /// The keymap contexts in force, most specific first.
     pub(crate) fn contexts(&self) -> Vec<Context> {
+        if self.tuning.is_some() {
+            return vec![Context::Tuning];
+        }
         if self.search.is_some() {
             return vec![Context::Searching];
         }

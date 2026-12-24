@@ -1,5 +1,7 @@
 //! A file with what a change did to it: its lines, and among them the lines the change removed.
 
+use std::ops::Range;
+
 use host::{Delta, Excerpt, Hunk, Span};
 
 /// How many removed lines in a row are shown before the rest are counted.
@@ -193,6 +195,28 @@ pub(crate) fn mark(excerpt: &Excerpt, old: Old, line: u32, lines: usize) -> Opti
     })
 }
 
+/// The columns of a modified line that differ from the line it replaced: the line counted from 1
+/// with its text `now`, paired with the removed line at the same place in its hunk. None when the
+/// two share less than half of the shorter one, which are two lines and not one reworded.
+pub(crate) fn reworded(hunks: &[Hunk], line: u32, now: &str) -> Option<Range<usize>> {
+    let hunk = hunks
+        .iter()
+        .find(|hunk| (hunk.first..hunk.first.saturating_add(hunk.added)).contains(&line))?;
+    let at = usize::try_from(line - hunk.first).ok()?;
+    let was: Vec<char> = crate::source::plain(hunk.removed.get(at)?)
+        .chars()
+        .collect();
+    let now: Vec<char> = now.chars().collect();
+    let indent = now.iter().take_while(|c| c.is_whitespace()).count();
+    let shorter = was.len().min(now.len());
+    let head = was.iter().zip(&now).take_while(|(a, b)| a == b).count();
+    let tails = was[head..].iter().rev().zip(now[head..].iter().rev());
+    let tail = tails.take_while(|(a, b)| a == b).count();
+    let shared = (head + tail).saturating_sub(indent.min(head));
+    let range = head..now.len() - tail;
+    (!range.is_empty() && shared * 2 >= shorter.saturating_sub(indent)).then_some(range)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,5 +307,18 @@ mod tests {
         let excerpt = excerpt(1, 2, vec![hunk(1, 1, 1), hunk(90, 1, 1)]);
         assert_eq!(Sheet::new(&excerpt, Old::Whole, 2).len(), 4);
         assert_eq!(Sheet::new(&excerpt, Old::Whole, 0).len(), 2);
+    }
+
+    #[test]
+    fn a_reworded_line_marks_only_the_columns_that_differ() {
+        let hunks = [Hunk {
+            first: 4,
+            added: 2,
+            removed: vec!["    let n = old(a, b);".into(), "    done()".into()],
+        }];
+        assert_eq!(reworded(&hunks, 4, "    let n = new(a, b);"), Some(12..15));
+        assert_eq!(reworded(&hunks, 5, "    while x { y }"), None);
+        assert_eq!(reworded(&hunks, 5, "    done()"), None);
+        assert_eq!(reworded(&hunks, 6, "    done()"), None);
     }
 }

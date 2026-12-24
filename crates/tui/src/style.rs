@@ -61,6 +61,8 @@
 use std::env;
 
 use host::Tone;
+
+use crate::motion::Motion;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 
@@ -129,6 +131,9 @@ pub struct Look {
     pub depth: Depth,
     pub tint: Tint,
     pub duck: Duck,
+    /// The colour of the accent, in place of the sky blue.
+    pub accent: Tint,
+    pub motion: Motion,
 }
 
 /// How quack's own lines open: with the duck, or with one drawn in ASCII where the terminal
@@ -176,7 +181,8 @@ pub enum Depth {
     Indexed,
 }
 
-/// The background of the lines inside the code pane's span: the theme's, or one the owner chose.
+/// A colour the owner may choose in place of one of the theme's: the background of the lines
+/// inside the code pane's span, and the accent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tint {
     #[default]
@@ -253,6 +259,23 @@ fn background(pair: &str) -> Theme {
 pub(crate) fn strip(buf: &mut Buffer) {
     for cell in &mut buf.content {
         cell.set_fg(Color::Reset).set_bg(Color::Reset);
+    }
+}
+
+/// Draws the accent in the colour the owner chose, wherever the drawn screen has it.
+pub(crate) fn accent(buf: &mut Buffer, accent: Tint) {
+    let colour = match accent {
+        Tint::Theme => return,
+        Tint::Rgb(r, g, b) => Color::Rgb(r, g, b),
+        Tint::Indexed(n) => Color::Indexed(n),
+    };
+    for cell in &mut buf.content {
+        if cell.fg == SKY {
+            cell.set_fg(colour);
+        }
+        if cell.bg == SKY {
+            cell.set_bg(colour);
+        }
     }
 }
 
@@ -347,6 +370,10 @@ pub(crate) struct Code {
     pub(crate) modified: Style,
     /// Lines the change removed.
     pub(crate) removed: Style,
+    /// The part of a modified line that differs from the line it replaced.
+    pub(crate) reworded: Style,
+    /// The line pinned over the code that opens the block the first row is inside.
+    pub(crate) pinned: Style,
 }
 
 /// The code pane's colours in the look's theme, with its span in the look's tint.
@@ -358,6 +385,27 @@ pub(crate) fn code(look: Look) -> Code {
         Tint::Indexed(n) => code.span = Style::new().bg(Color::Indexed(n)),
     }
     code
+}
+
+/// The span's background while the piece glows with `steps` steps left: further from the
+/// terminal's background than the settled shade, and nearer to it with each step.
+pub(crate) fn glow(look: Look, steps: u8) -> Option<Style> {
+    let steps = steps.min(4);
+    let toward = |from: u8, to: u8| {
+        let (near, far, share) = (i32::from(from), i32::from(to), i32::from(steps));
+        u8::try_from(near + (far - near) * share * 6 / 100).unwrap_or(from)
+    };
+    let end = match look.theme {
+        Theme::Dark => 255,
+        Theme::Light => 0,
+    };
+    let colour = match (steps, look.tint, look.theme) {
+        (0, _, _) | (_, Tint::Indexed(_), _) => return None,
+        (_, Tint::Theme, Theme::Dark) => Color::Indexed(236 + steps),
+        (_, Tint::Theme, Theme::Light) => Color::Indexed(254 - steps),
+        (_, Tint::Rgb(r, g, b), _) => Color::Rgb(toward(r, end), toward(g, end), toward(b, end)),
+    };
+    Some(Style::new().bg(colour))
 }
 
 /// The code pane's colours in a theme as it gives them. The changed lines' backgrounds are faint,
@@ -374,7 +422,13 @@ pub(crate) fn scheme(theme: Theme, depth: Depth) -> Code {
                 ),
                 Depth::Indexed => (Style::new(), Style::new(), on(Color::Indexed(52))),
             };
+            let reworded = match depth {
+                Depth::True => on(Color::Rgb(0x5c, 0x4a, 0x12)),
+                Depth::Indexed => on(Color::Indexed(58)),
+            };
             Code {
+                reworded,
+                pinned: on(Color::Indexed(237)),
                 span: on(Color::Indexed(236)),
                 marked: on(Color::Indexed(24)),
                 cursor: on(Color::Indexed(238)),
@@ -396,7 +450,13 @@ pub(crate) fn scheme(theme: Theme, depth: Depth) -> Code {
                     on(Color::Indexed(224)),
                 ),
             };
+            let reworded = match depth {
+                Depth::True => on(Color::Rgb(0xff, 0xdf, 0x80)),
+                Depth::Indexed => on(Color::Indexed(222)),
+            };
             Code {
+                reworded,
+                pinned: on(Color::Indexed(253)),
                 span: on(Color::Indexed(254)),
                 marked: on(Color::Indexed(153)),
                 cursor: on(Color::Indexed(252)),

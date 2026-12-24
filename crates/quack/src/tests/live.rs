@@ -209,6 +209,83 @@ async fn the_agent_judges_each_comment() {
     assert!(!judged("delete", 16) && !judged("rewrite", 16), "{said:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
+async fn the_owners_call_comes_before_the_agents_read() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("gate.rs"), GATE).unwrap();
+    let calls = Calls::default();
+    let mut bench = opened(repo.path(), &calls, vec!["blind on".into()]).await;
+    turn(&mut bench, &calls, "Review gate.rs.").await;
+    turn(&mut bench, &calls, "/begin").await;
+    let hidden = bench.text();
+    eprintln!("\n=== hidden ===\n{hidden}");
+    assert!(hidden.contains("Your call first"), "{hidden}");
+    assert!(!hidden.contains("▲"), "{hidden}");
+    let reads = |calls: &Calls| {
+        let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let given = calls.iter();
+        given
+            .filter(|(name, _, result)| name == "feedback" && result.is_ok())
+            .count()
+    };
+    assert!(
+        reads(&calls) >= 1,
+        "the agent gives its read though it is hidden"
+    );
+    turn(
+        &mut bench,
+        &calls,
+        "The comment on line 6 only restates the push below it.",
+    )
+    .await;
+    let shown = bench.text();
+    eprintln!("\n=== shown ===\n{shown}");
+    assert!(!shown.contains("Your call first"), "{shown}");
+    bench.core.close().await;
+}
+
+const FIXED: &str = "\
+# The batch
+
+## 1. Delete the comment that restates the push
+
+gate.rs:6. The comment above `self.waiting.push(ticket)` says what the line says. Delete it.
+
+## 2. Make `next` take the lowest ticket, not the first to arrive
+
+gate.rs:12-14. `next` removes index 0, which is the ticket that came first. Return the lowest
+ticket number instead.
+";
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
+async fn a_second_look_says_what_became_of_each_finding() {
+    let repo = tempfile::tempdir().unwrap();
+    let fixed = GATE.replace("        // Push the ticket onto the waiting vector.\n", "");
+    std::fs::write(repo.path().join("gate.rs"), fixed).unwrap();
+    std::fs::create_dir(repo.path().join(".quack")).unwrap();
+    std::fs::write(repo.path().join(".quack/batch.md"), FIXED).unwrap();
+    let calls = Calls::default();
+    let mut bench = haiku(repo.path(), &calls).await;
+    turn(&mut bench, &calls, "/second-look").await;
+    eprintln!("\n=== screen ===\n{}", bench.text());
+    bench.core.close().await;
+    let report: serde_json::Value = {
+        let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut given = calls.iter().rev();
+        let last = given.find(|(name, _, result)| name == "second_look" && result.is_ok());
+        serde_json::from_str(&last.expect("second_look is called").1).unwrap()
+    };
+    let states: Vec<&str> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|finding| finding["state"].as_str())
+        .collect();
+    assert_eq!(states, ["fixed", "untouched"], "{report}");
+}
+
 const KELVIN: &str = "\
 use crate::Celsius;
 

@@ -273,6 +273,9 @@ impl Script {
     fn handle(&mut self, intent: Intent, screen: &mut Screen) -> bool {
         match intent {
             Intent::Quit => return false,
+            Intent::Settings | Intent::Tune(..) => {
+                screen.notice("This demo has no settings to show.");
+            }
             Intent::Interrupt => {
                 self.queue.clear();
                 screen.idle();

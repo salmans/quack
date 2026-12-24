@@ -6,6 +6,7 @@ use crate::bindings::quack::workspace::files::Span;
 use crate::bindings::quack::workspace::history;
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
+use crate::look::Verdict;
 use crate::stops::Stops;
 
 /// The walker as the review reaches it.
@@ -86,10 +87,16 @@ pub(crate) trait Flagged {
     fn bookmarks<T>(&self, with: impl FnOnce(&mut Bookmarks) -> T) -> T;
 }
 
-/// The four inner components, the history, the comparison, the plan's stops and the bookmarks.
+/// The verdicts of a second look, which the review keeps itself.
+pub(crate) trait Looked {
+    fn verdicts<T>(&self, with: impl FnOnce(&mut Vec<Verdict>) -> T) -> T;
+}
+
+/// The four inner components, the history, the comparison, the plan's stops, the bookmarks and
+/// the second look.
 pub(crate) trait Inner:
-    Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged
+    Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged + Looked
 {
 }
 
-impl<T: Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged> Inner for T {}
+impl<T: Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged + Looked> Inner for T {}

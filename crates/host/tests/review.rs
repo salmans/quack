@@ -165,6 +165,7 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
             "where_we_are",
             "git",
             "open_pull_request",
+            "second_look",
             "lay"
         ]
     );
@@ -177,9 +178,30 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
     assert_eq!(
         commands,
         [
-            "begin", "delegate", "adopt", "reopen", "remove", "aside", "answer", "batch",
-            "dismiss", "restore", "kind", "skim", "standard", "thorough", "dig", "back",
-            "bookmark", "next", "synopsis", "end"
+            "begin",
+            "delegate",
+            "adopt",
+            "reopen",
+            "remove",
+            "aside",
+            "answer",
+            "batch",
+            "dismiss",
+            "restore",
+            "kind",
+            "skim",
+            "standard",
+            "thorough",
+            "dig",
+            "back",
+            "bookmark",
+            "next",
+            "synopsis",
+            "blind",
+            "reveal",
+            "challenge",
+            "second-look",
+            "end"
         ]
     );
     assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
@@ -1489,7 +1511,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
                     .into(),
                 1,
                 Tone::Plain,
-                verbs(&["dismiss", "open"])
+                verbs(&["dismiss", "open", "challenge"])
             ),
             (
                 "2".into(),
@@ -1498,7 +1520,7 @@ async fn the_agents_read_reaches_the_feedback_box_and_its_recommendation_the_bat
                     .into(),
                 1,
                 Tone::Pending,
-                verbs(&["batch", "dismiss", "open"])
+                verbs(&["batch", "dismiss", "open", "challenge"])
             ),
         ]
     );

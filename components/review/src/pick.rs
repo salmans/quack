@@ -9,6 +9,7 @@ use crate::bindings::quack::workspace::files::Span;
 use crate::bookmarks::Marks;
 use crate::command;
 use crate::inner::Inner;
+use crate::look::Looks;
 use crate::refusal::Refusal;
 use crate::review::{Review, Target};
 use crate::stops::Stop;
@@ -94,6 +95,7 @@ pub(crate) fn act(
         <Opinions as Listing>::PANE => choose::<Opinions>(review, inner, pick),
         <Marks as Listing>::PANE => choose::<Marks>(review, inner, pick),
         <Stack as Listing>::PANE => choose::<Stack>(review, inner, pick),
+        <Looks as Listing>::PANE => choose::<Looks>(review, inner, pick),
         _ => Err(Refusal::NoPane(pick.pane)),
     }
 }
@@ -550,6 +552,8 @@ pub(crate) enum Treatment {
     /// Dismisses it, with the reason when the command gave one.
     Dismiss(Option<Text>),
     Restore,
+    /// Asks for a second opinion, which argues the other side.
+    Challenge,
     Open,
 }
 
@@ -560,6 +564,7 @@ impl Treatment {
             Self::Batch => "batch",
             Self::Dismiss(_) => "dismiss",
             Self::Restore => "restore",
+            Self::Challenge => "challenge",
             Self::Open => "open",
         }
     }
@@ -733,10 +738,19 @@ impl Listing for Opinions {
         let observation = noted.observation();
         let treatments = match (&observation.kind, &observation.state) {
             (Kind::Recommendation | Kind::CommentFix, State::Standing) => {
-                vec![Treatment::Batch, Treatment::Dismiss(None), Treatment::Open]
+                vec![
+                    Treatment::Batch,
+                    Treatment::Dismiss(None),
+                    Treatment::Open,
+                    Treatment::Challenge,
+                ]
             }
             (_, State::Standing | State::Confirmed) => {
-                vec![Treatment::Dismiss(None), Treatment::Open]
+                vec![
+                    Treatment::Dismiss(None),
+                    Treatment::Open,
+                    Treatment::Challenge,
+                ]
             }
             (_, State::Recorded(_)) => vec![Treatment::Open],
             (_, State::Dismissed(_)) => vec![Treatment::Restore, Treatment::Open],
@@ -757,6 +771,7 @@ impl Listing for Opinions {
             Treatment::Batch => review.confirm(inner, noted),
             Treatment::Dismiss(reason) => review.dismiss(inner, noted, reason),
             Treatment::Restore => review.restore(inner, noted),
+            Treatment::Challenge => Ok(review.challenge(&noted)),
             Treatment::Open => Ok(vec![Effect::Edit(noted.observation().site.clone())]),
         }
     }
@@ -1441,7 +1456,7 @@ mod tests {
                     "4 + Clear names.",
                     1,
                     Tone::Plain,
-                    &["dismiss", "open"]
+                    &["dismiss", "open", "challenge"]
                 ),
                 row(
                     "5",
@@ -1471,7 +1486,7 @@ mod tests {
                     "2 → Return a Result.",
                     1,
                     Tone::Pending,
-                    &["batch", "dismiss", "open"]
+                    &["batch", "dismiss", "open", "challenge"]
                 ),
                 row(
                     "1",
@@ -1519,7 +1534,7 @@ mod tests {
         let confirmed = rendered.iter().find(|item| item.id == "2").unwrap();
         assert_eq!(confirmed.label, "2 → Return a Result.");
         assert_eq!(confirmed.tone, Tone::Pending);
-        assert_eq!(confirmed.verbs, verbs(&["dismiss", "open"]));
+        assert_eq!(confirmed.verbs, verbs(&["dismiss", "open", "challenge"]));
     }
 
     #[test]
@@ -1587,7 +1602,10 @@ mod tests {
         assert_eq!(rendered[1].label, "1 ✎ `it` has no clear meaning.");
         assert_eq!(rendered[1].detail, ["Rewrite: Closes the link.", "a.rs:2"]);
         assert_eq!(rendered[1].tone, Tone::Pending);
-        assert_eq!(rendered[1].verbs, verbs(&["batch", "dismiss", "open"]));
+        assert_eq!(
+            rendered[1].verbs,
+            verbs(&["batch", "dismiss", "open", "challenge"])
+        );
         let told = pick(&mut Review::default(), &fake, "feedback", "1", "batch").unwrap();
         let [Effect::Tell(told)] = told.as_slice() else {
             panic!("{told:?}");
@@ -1650,7 +1668,7 @@ mod tests {
                     "6 bob: Why a loop?",
                     1,
                     Tone::Plain,
-                    &["batch", "dismiss", "open"]
+                    &["batch", "dismiss", "open", "challenge"]
                 ),
             ]
         );

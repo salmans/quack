@@ -10,7 +10,7 @@ use host::{
 };
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use tokio::sync::{mpsc, oneshot};
-use tui::{Intent, Look, Reading, Screen, Transcript};
+use tui::{Intent, Reading, Screen, Transcript, Turn};
 
 use crate::arrangement::Place;
 use crate::clipboard;
@@ -22,7 +22,8 @@ use crate::follow::{
 };
 use crate::gist::gist;
 use crate::notes::Notes;
-use crate::settings::{Changes, Settings, Values, Zooms};
+use crate::settings::{Changes, Key, Settings, Values};
+use crate::standing::Standing;
 use crate::store::{self, Refusal};
 use crate::talk::{Heard, Talk};
 
@@ -104,16 +105,22 @@ pub(crate) enum Opening {
 }
 
 impl Opening {
-    /// A new session opens at the depth of this name, when the skill has a command for it.
-    pub(crate) fn at(self, depth: &str, manifest: &Manifest) -> Self {
-        match self {
-            Self::New(mut commands)
-                if manifest.commands.iter().any(|known| known.name == depth) =>
-            {
-                commands.insert(0, depth.to_owned());
+    /// A new session opens with this command of a standing setting first, when the setting
+    /// gives one and the skill has a command of that name.
+    pub(crate) fn at(self, command: Option<&str>, manifest: &Manifest) -> Self {
+        let known = |command: &str| {
+            let name = command.split_whitespace().next();
+            manifest
+                .commands
+                .iter()
+                .any(|known| Some(&*known.name) == name)
+        };
+        match (self, command) {
+            (Self::New(mut commands), Some(command)) if known(command) => {
+                commands.insert(0, command.to_owned());
                 Self::New(commands)
             }
-            opening => opening,
+            (opening, _) => opening,
         }
     }
 }
@@ -191,6 +198,7 @@ pub(crate) struct Core {
     reader: Reader,
     loaded: HashSet<String>,
     changes: Changes,
+    standing: Standing,
     /// The code the view shows, with its pane's title.
     shown: Option<(Excerpt, String)>,
     /// The status line this run last recorded beside the session, for `quack list`.
@@ -249,13 +257,10 @@ pub(crate) struct Agents {
     pub(crate) aide: Option<Talk>,
 }
 
-/// How the screen starts: the terminal's size, its colours, the panes that zoom with focus, and
-/// whether changes are marked.
+/// How the screen starts: the terminal's size, and the settings.
 pub(crate) struct Canvas {
     pub(crate) size: (u16, u16),
-    pub(crate) look: Look,
-    pub(crate) zooms: Zooms,
-    pub(crate) changes: Changes,
+    pub(crate) standing: Standing,
 }
 
 impl Core {
@@ -270,8 +275,10 @@ impl Core {
     ) -> Self {
         let (width, height) = canvas.size;
         let mut screen = Screen::new(manifest, width, height);
-        screen.look(canvas.look);
-        screen.zooming(canvas.zooms.panes());
+        let standing = canvas.standing;
+        let settings = standing.settings();
+        screen.look(standing.look(&settings));
+        screen.zooming(settings.zoom.value.panes());
         Self {
             session,
             screen,
@@ -285,7 +292,8 @@ impl Core {
             editor,
             reader: Reader::Pane,
             loaded: HashSet::new(),
-            changes: canvas.changes,
+            changes: settings.changes.value,
+            standing,
             shown: None,
             recorded: None,
             denied: HashSet::new(),
@@ -511,6 +519,11 @@ impl Core {
                 }
                 Flow::Go
             }
+            Intent::Settings => {
+                self.screen.tune(self.standing.dials(), None);
+                Flow::Go
+            }
+            Intent::Tune(name, turn) => self.tune(&name, turn).await,
             Intent::Interrupt => {
                 if let Agent::Turn { .. } = self.agent {
                     self.talk.interrupt();
@@ -522,6 +535,56 @@ impl Core {
             }
             Intent::Quit => Flow::End(End::Quit),
         }
+    }
+
+    /// Turns the setting of this name as the owner does in the settings box.
+    async fn tune(&mut self, name: &str, turn: Turn) -> Flow {
+        let Some(key) = Key::find(name) else {
+            return Flow::Go;
+        };
+        let theme = self.standing.settings().theme.value;
+        let kept = match turn {
+            Turn::Try(text) => {
+                if let Ok(look) = self.standing.trying(key, &text) {
+                    self.screen.look(look);
+                }
+                return Flow::Go;
+            }
+            Turn::Leave => {
+                let settings = self.standing.settings();
+                self.screen.look(self.standing.look(&settings));
+                return Flow::Go;
+            }
+            Turn::Keep(text) => self.standing.keep(key, Some(&text)).await,
+            Turn::Default => self.standing.keep(key, None).await,
+        };
+        match kept {
+            Ok(said) => {
+                // The code is highlighted in the theme it is loaded under.
+                if self.standing.settings().theme.value != theme {
+                    self.loaded.clear();
+                }
+                let flow = self.wear().await;
+                self.screen.tune(self.standing.dials(), Some(said));
+                flow
+            }
+            Err(why) => {
+                self.screen.untuned(&why);
+                Flow::Go
+            }
+        }
+    }
+
+    /// Puts the settings that hold at once in force on the screen.
+    async fn wear(&mut self) -> Flow {
+        let settings = self.standing.settings();
+        self.screen.look(self.standing.look(&settings));
+        self.screen.zooming(settings.zoom.value.panes());
+        self.changes = settings.changes.value;
+        if let Follower::Emacs(emacs) = &mut self.summons.follower {
+            emacs.highlight = settings.highlight.value;
+        }
+        self.refresh().await
     }
 
     async fn act(&mut self, action: Action) -> Flow {
@@ -1177,14 +1240,20 @@ fn unread(path: &str, failure: &Failure) -> String {
 
 impl End {
     /// What to tell the owner about the session in `dir` once the terminal is restored.
-    pub(crate) fn parting(&self, id: &str, dir: &Path) -> Parting {
+    pub(crate) fn parting(&self, id: &str, dir: &Path, carried: &[String]) -> Parting {
         match self {
             Self::Quit => Parting::Plain(format!(
                 "Session {id} is saved. Resume it with: quack resume {id}"
             )),
-            Self::Erase => Parting::Plain(format!(
+            Self::Erase if carried.is_empty() => Parting::Plain(format!(
                 "Session {id} is ended and erased: its log, what it kept, the agent's \
                  transcript and the pull requests checked out for it are deleted."
+            )),
+            Self::Erase => Parting::Plain(format!(
+                "Session {id} is ended and erased: its log, the agent's transcript and the pull \
+                 requests checked out for it are deleted. What it kept is in {}, where \
+                 /second-look in a new review finds the batch.",
+                carried.join(" and ")
             )),
             Self::Dead(reason) => Parting::Failure(format!(
                 "Session {id} cannot go on: {} Its log is kept in {}.",

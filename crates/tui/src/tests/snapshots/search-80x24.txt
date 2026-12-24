@@ -1,6 +1,6 @@
  s                                                                        ready
  [e] piece · src/walk.rs:4-9                                        73-86 of 90
-  73          };
+  68      pub fn record(&mut self, piece: &Piece) {
   74          *tally.entry(piece.path.clone()).or_default() += lines;
   75      }
   76

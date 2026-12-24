@@ -46,6 +46,37 @@ impl Source {
     }
 }
 
+impl Source {
+    /// The text of a line counted from 0, as the pane draws it.
+    pub(crate) fn text(&self, line: usize) -> Option<String> {
+        let line = self.lines.get(line)?;
+        Some(line.spans.iter().map(|span| &*span.content).collect())
+    }
+
+    /// The line that opens the block the line `top` is inside: the nearest line above it that is
+    /// indented less than the first line with text from `top` on. A line that only closes or
+    /// continues what an earlier line opened, as `) -> T {` does, stands for that earlier line.
+    pub(crate) fn head(&self, top: usize) -> Option<usize> {
+        let depth = |line: usize| {
+            let text = self.text(line)?;
+            let depth = text.len() - text.trim_start().len();
+            (!text.trim().is_empty()).then_some((depth, text.trim_start().starts_with(CLOSERS)))
+        };
+        let (mut under, _) = (top..self.lines.len()).find_map(depth)?;
+        (0..top).rev().find(|&line| match depth(line) {
+            Some((depth, false)) => depth < under,
+            Some((depth, true)) => {
+                under = under.min(depth + 1);
+                false
+            }
+            None => false,
+        })
+    }
+}
+
+/// What a line opens with when it closes a block or a list an earlier line opened.
+const CLOSERS: [char; 3] = ['}', ')', ']'];
+
 fn coloured(highlighter: &mut HighlightLines<'static>, line: &str) -> Line<'static> {
     match highlighter.highlight_line(line, &SYNTAXES) {
         Ok(pieces) => Line::from(
@@ -109,6 +140,51 @@ fn quantize(c: syntect::highlighting::Color) -> Color {
     let step = |v: u8| (u16::from(v) * 5 + 127) / 255;
     let index = 16 + 36 * step(c.r) + 6 * step(c.g) + step(c.b);
     Color::Indexed(u8::try_from(index).unwrap_or(15))
+}
+
+#[cfg(test)]
+mod heads {
+    use super::*;
+
+    #[test]
+    fn the_head_of_a_line_is_the_line_that_opens_the_block_it_is_in() {
+        let lines = [
+            "impl Fold {",
+            "    fn run(",
+            "        &self,",
+            "    ) -> u32 {",
+            "        let n = 1;",
+            "",
+            "        if n > 0 {",
+            "            n",
+            "        } else {",
+            "            0",
+            "        }",
+            "    }",
+            "}",
+        ]
+        .map(String::from);
+        let source = Source::new("a.txt", &lines, Theme::Dark);
+        let heads: Vec<Option<usize>> = (0..lines.len()).map(|top| source.head(top)).collect();
+        assert_eq!(
+            heads,
+            [
+                None,
+                Some(0),
+                Some(1),
+                Some(0),
+                Some(1),
+                Some(1),
+                Some(1),
+                Some(6),
+                Some(1),
+                Some(6),
+                Some(1),
+                Some(0),
+                None
+            ]
+        );
+    }
 }
 
 #[cfg(test)]
