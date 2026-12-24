@@ -1,0 +1,61 @@
+package quack:workspace@0.1.0;
+
+/// The code under review, searched. Files git ignores, git's own directory and the files the
+/// owner keeps from the agent are left out. Paths are as in `files`.
+interface search {
+  use files.{failure};
+
+  record query {
+    /// A regular expression, in the syntax of Rust's `regex` crate.
+    pattern: string,
+    /// The file or directory searched; the workspace when there is none.
+    within: option<string>,
+    /// A glob the paths of the files searched match, such as `*.rs`.
+    glob: option<string>,
+    /// A kind of file searched, by ripgrep's name for it, such as `rust`.
+    kind: option<string>,
+    ignore-case: bool,
+    /// Whether a match may span lines.
+    multiline: bool,
+    /// How many lines are given before and after each that matches.
+    before: u32,
+    after: u32,
+  }
+
+  record line {
+    number: u32,
+    text: string,
+    /// Whether the line matches, or is given for the ones around it.
+    matches: bool,
+  }
+
+  record hit {
+    path: string,
+    lines: list<line>,
+  }
+
+  record hits {
+    files: list<hit>,
+    /// Whether there was more than the host gives.
+    cut: bool,
+  }
+
+  record listing {
+    /// The latest modified first.
+    paths: list<string>,
+    cut: bool,
+  }
+
+  variant refusal {
+    /// The file or directory searched cannot be.
+    unreachable(failure),
+    /// The pattern, the glob or the kind is not one; the sentence says why.
+    malformed(string),
+    /// It took longer than this many seconds and was stopped.
+    too-slow(u32),
+  }
+
+  grep: async func(query: query) -> result<hits, refusal>;
+  /// The files under `within` whose paths match the glob.
+  glob: async func(pattern: string, within: option<string>) -> result<listing, refusal>;
+}

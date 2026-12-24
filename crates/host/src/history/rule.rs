@@ -5,17 +5,21 @@ use std::path::Path;
 
 use crate::bindings::quack::workspace::history::Refusal;
 use crate::files::confined;
+use crate::permit::Secrets;
 
 /// A git command the table let through. Only `Allowed::check` builds one.
 #[derive(Debug)]
 pub(super) struct Allowed {
     rule: &'static Rule,
     args: Vec<String>,
+    /// The pathspecs that leave the owner's secrets out.
+    left_out: Vec<String>,
+    objects: Vec<String>,
 }
 
 impl Allowed {
     /// Lets the agent's arguments through only if the table allows every one of them.
-    pub(super) fn check(args: Vec<String>) -> Result<Self, Refusal> {
+    pub(super) fn check(args: Vec<String>, secrets: &Secrets) -> Result<Self, Refusal> {
         let Some(first) = args.first() else {
             return Err(refused(
                 "No git command was given; start with one, such as log.",
@@ -32,8 +36,24 @@ impl Allowed {
             .filter(|rule| rule.opens(&args))
             .max_by_key(|rule| rule.words.len())
             .ok_or_else(|| unknown(first))?;
-        rule.check(&args[rule.words.len()..])?;
-        Ok(Self { rule, args })
+        let given = &args[rule.words.len()..];
+        rule.check(given)?;
+        let left_out = guard(rule, given, secrets)?;
+        let objects = match secrets.patterns().is_empty() {
+            true => Vec::new(),
+            false => objects(rule, given),
+        };
+        Ok(Self {
+            rule,
+            args,
+            left_out,
+            objects,
+        })
+    }
+
+    /// The names that may be a file's contents by its hash, which only git can tell.
+    pub(super) fn objects(&self) -> &[String] {
+        &self.objects
     }
 
     /// What git runs: the subcommand, the flags the host adds, then the agent's arguments.
@@ -44,8 +64,110 @@ impl Allowed {
             .map(String::as_str)
             .chain(self.rule.forced.iter().copied())
             .chain(rest.iter().map(String::as_str))
+            .chain(self.left_out.iter().map(String::as_str))
     }
 }
+
+/// Keeps a command from printing what the owner's secrets hold: refuses one that names such a
+/// file, or that cannot be told to leave files out, and returns the pathspecs that tell the rest.
+fn guard(rule: &Rule, args: &[String], secrets: &Secrets) -> Result<Vec<String>, Refusal> {
+    if secrets.patterns().is_empty() {
+        return Ok(Vec::new());
+    }
+    // A path is an argument by itself, or follows a colon, as in `HEAD:.env` and `-L1,5:.env`.
+    let paths = |arg: &str| {
+        let after = arg.match_indices(':').map(|(at, _)| at + 1);
+        let mut starts = std::iter::once(0).chain(after);
+        starts.any(|at| secrets.hold(Path::new(arg[at..].trim_start_matches("./"))))
+    };
+    // What grep searches for may well be a secret's name.
+    let sought = match rule.names {
+        Names::Pattern if !args.iter().any(|arg| arg.starts_with("-e")) => {
+            args.iter().position(|arg| !arg.starts_with('-'))
+        }
+        _ => None,
+    };
+    let named = args
+        .iter()
+        .enumerate()
+        .find(|(n, arg)| Some(*n) != sought && paths(arg));
+    if let Some((_, named)) = named {
+        return Err(refused(format!(
+            "The owner keeps the file in {named} from you."
+        )));
+    }
+    let starts = |options: &[&str]| {
+        args.iter()
+            .find(|arg| options.iter().any(|option| arg.starts_with(option)))
+    };
+    let patch = "Its patch cannot leave out the files the owner keeps from you";
+    match rule.words {
+        ["log" | "show" | "diff" | "grep"] => {}
+        ["stash", ..] | ["reflog", ..] => {
+            let names = |arg: &&String| {
+                !arg.starts_with('-')
+                    || arg[1..].chars().all(|c| c.is_ascii_digit())
+                    || SUMMARIES.iter().any(|summary| arg.starts_with(summary))
+            };
+            return match args.iter().find(|arg| !names(arg)) {
+                Some(option) => Err(refused(format!(
+                    "{patch}, so {} runs only without {option}; use diff with the two commits, \
+                     as in diff stash@{{0}}^ stash@{{0}}.",
+                    rule.words.join(" ")
+                ))),
+                None => Ok(Vec::new()),
+            };
+        }
+        _ => return Ok(Vec::new()),
+    }
+    if let Some(option) = starts(&["--submodule"]) {
+        return Err(refused(format!("{patch}, so {option} is not allowed.")));
+    }
+    // These follow the one path they name, which was judged above, and take no other.
+    if starts(&["-L", "--follow"]).is_some() && rule.words == ["log"] {
+        if let Some(wild) = args.iter().find(|arg| arg.contains(['*', '?', '[', '('])) {
+            return Err(refused(format!(
+                "Name the one file to follow plainly, without the pattern in {wild}."
+            )));
+        }
+        return Ok(Vec::new());
+    }
+    Ok(secrets.pathspecs())
+}
+
+/// The names among the arguments that a command would print the contents of, were they a file's.
+fn objects(rule: &Rule, args: &[String]) -> Vec<String> {
+    if !matches!(rule.words, ["show" | "diff" | "cat-file" | "grep"]) {
+        return Vec::new();
+    }
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .filter(|arg| !arg.starts_with('-') && !arg.contains(':'))
+        // Two may be given as a range.
+        .flat_map(|arg| arg.split(".."))
+        .map(|name| name.trim_start_matches('.').to_owned())
+        .filter(|name| !name.is_empty() && !name.starts_with('-'))
+        .collect()
+}
+
+/// The options of a command that walks stashes that print names and counts, never contents.
+const SUMMARIES: &[&str] = &[
+    "--stat",
+    "--numstat",
+    "--shortstat",
+    "--name-only",
+    "--name-status",
+    "--summary",
+    "--oneline",
+    "--pretty",
+    "--format",
+    "--date",
+    "--all",
+    "--max-count",
+    "-n",
+    "--include-untracked",
+    "--only-untracked",
+];
 
 fn refused(why: impl Into<String>) -> Refusal {
     Refusal::NotAllowed(why.into())

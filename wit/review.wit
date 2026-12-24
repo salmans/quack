@@ -8,6 +8,8 @@ world review {
   import quack:walk/walker@0.1.0;
   import quack:feedback/reads@0.1.0;
   import quack:change/pulls@0.1.0;
+  import quack:workspace/files@0.1.0;
+  import quack:workspace/search@0.1.0;
   import quack:workspace/history@0.1.0;
   export quack:skill/session@0.1.0;
 }

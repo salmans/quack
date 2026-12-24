@@ -52,6 +52,7 @@ fn launch(repo: &std::path::Path, session: Session) -> Launch {
         model: Some(Model::new("haiku")),
         prompt: PROMPT.into(),
         builtins: vec![Builtin::Read, Builtin::Grep, Builtin::Glob],
+        denied: Vec::new(),
     }
 }
 

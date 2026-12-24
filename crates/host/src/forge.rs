@@ -14,6 +14,7 @@ use tokio::time::timeout;
 
 use crate::bindings::quack::workspace::forge::{Failure, Source};
 use crate::files::Workspace;
+use crate::permit::Switch;
 use crate::read::{Answered, Import, Read};
 
 /// The program that reaches GitHub with the owner's sign-in.
@@ -50,6 +51,7 @@ impl Import for Get {
     type Answer = Result<String, Failure>;
 
     async fn answer(&self, workspace: &Workspace) -> Self::Answer {
+        permitted(workspace)?;
         get(CLIENT.as_ref(), workspace.root(), &self.path).await
     }
 
@@ -71,6 +73,7 @@ impl Import for Checkout {
     type Answer = Result<String, Failure>;
 
     async fn answer(&self, workspace: &Workspace) -> Self::Answer {
+        permitted(workspace)?;
         checkout(workspace.root(), &self.source).await
     }
 
@@ -83,6 +86,16 @@ impl Import for Checkout {
             Read::Checkout(answered) => Some(answered),
             _ => None,
         }
+    }
+}
+
+/// Refuses while the owner has GitHub turned off.
+fn permitted(workspace: &Workspace) -> Result<(), Failure> {
+    match workspace.gate().permit().standing().github {
+        Switch::On => Ok(()),
+        Switch::Off => Err(Failure::NotAllowed(
+            "The owner has turned GitHub off in /permissions.".into(),
+        )),
     }
 }
 

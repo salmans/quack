@@ -1349,7 +1349,7 @@ mod tests {
         assert_eq!(manifest.name, "review");
         assert!(manifest.prompt.starts_with("# An interactive review"));
         assert_eq!(manifest.builtins, ["Read", "Grep", "Glob"]);
-        assert_eq!(manifest.tools.len(), 14);
+        assert_eq!(manifest.tools.len(), 17);
         let aide = manifest.aide.unwrap();
         assert_eq!(aide.tools, ["lay"]);
         assert!(

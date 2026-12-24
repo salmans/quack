@@ -5,11 +5,12 @@ use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Numbe
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::files::{self, Failure, Span};
 use crate::bindings::quack::workspace::history;
+use crate::bindings::quack::workspace::search::{self, Hits, Listing, Query};
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
-use crate::inner::{Batch, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Walk};
+use crate::inner::{Batch, Code, Compared, Flagged, History, Looked, Picked, Pulls, Reads, Walk};
 use crate::look::Verdict;
 use crate::refusal::Reader;
 use crate::review::{self, Review};
@@ -192,6 +193,28 @@ impl Reads for Imports {
 
     fn accounts(&self) -> Vec<Account> {
         reads::accounts()
+    }
+}
+
+impl Code for Imports {
+    async fn lines(&self, path: &str) -> Result<u32, Failure> {
+        files::line_count(path.to_owned()).await
+    }
+
+    async fn text(&self, span: Span) -> Result<Vec<String>, Failure> {
+        files::read(span).await
+    }
+
+    async fn grep(&self, query: Query) -> Result<Hits, search::Refusal> {
+        search::grep(query).await
+    }
+
+    async fn glob(
+        &self,
+        pattern: String,
+        within: Option<String>,
+    ) -> Result<Listing, search::Refusal> {
+        search::glob(pattern, within).await
     }
 }
 

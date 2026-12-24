@@ -38,7 +38,7 @@ fn tuned(width: u16, height: u16) -> Screen {
             },
         ),
     ];
-    screen.tune(dials, None);
+    screen.tune("settings", dials, None);
     screen
 }
 

@@ -13,6 +13,20 @@ interface session {
     name: string,
     description: string,
     schema: string,
+    manner: manner,
+  }
+
+  /// What a call of a tool may do, which decides how the host runs it.
+  variant manner {
+    /// It may change the session, so calls run one at a time and are logged and replayed.
+    acts,
+    /// It only reads. Each call runs beside the session in an instance of its own, which is
+    /// dropped after, so it sees nothing of the session's state and changes nothing in it. What
+    /// it reaches for may wait for the owner's leave.
+    reads,
+    /// It only reads, in place of the agent's own tool of this name: the host offers the agent
+    /// one of the two.
+    stands-in(string),
   }
 
   /// A command the owner may give by name.
@@ -244,6 +258,7 @@ interface session {
 
 world skill {
   import quack:workspace/files@0.1.0;
+  import quack:workspace/search@0.1.0;
   import quack:workspace/history@0.1.0;
   import quack:workspace/forge@0.1.0;
   export session;

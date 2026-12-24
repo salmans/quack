@@ -1,4 +1,4 @@
-//! The settings box: a row for each of the caller's settings over the screen, with what the
+//! The box of the settings, or of the permissions: a row for each of the caller's settings over the screen, with what the
 //! selected one does under them, or the palette a colour is picked from. The caller owns the
 //! settings; the box says which way the owner turns one, and the caller shows the outcome.
 
@@ -13,9 +13,6 @@ use crate::keymap::Op;
 use crate::screen::Screen;
 use crate::style::{self, Role, Tint};
 use crate::wrap::{shorten, wrap};
-
-/// What the hint line and the box call it.
-pub(crate) const SETTINGS: &str = "settings";
 
 /// The widest the box is.
 const WIDTH: u16 = 78;
@@ -73,6 +70,8 @@ pub enum Turn {
 
 /// The box while it is open.
 pub(crate) struct Tuning {
+    /// What the hint line and the box call it.
+    pub(crate) title: String,
     dials: Vec<Dial>,
     row: usize,
     hand: Hand,
@@ -260,12 +259,14 @@ impl Frame {
 }
 
 impl Screen {
-    /// Opens the settings box on these settings, or shows them in it as they are now, with what
-    /// came of the last change.
-    pub fn tune(&mut self, dials: Vec<Dial>, said: Option<String>) {
+    /// Opens the box of this title on these settings, or shows them in it as they are now, with
+    /// what came of the last change.
+    pub fn tune(&mut self, title: &str, dials: Vec<Dial>, said: Option<String>) {
         self.stay();
-        let row = self.tuning.as_ref().map_or(0, |tuning| tuning.row);
+        let open = self.tuning.as_ref().filter(|tuning| tuning.title == title);
+        let row = open.map_or(0, |tuning| tuning.row);
         self.tuning = Some(Tuning {
+            title: title.to_owned(),
             row: row.min(dials.len().saturating_sub(1)),
             dials,
             hand: Hand::Selecting,
@@ -342,7 +343,10 @@ pub(crate) fn draw(buf: &mut Buffer, screen: &Screen) -> Option<Position> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Role::Accent.style())
-        .title(Span::styled(format!("─ {SETTINGS} "), Role::Accent.style()))
+        .title(Span::styled(
+            format!("─ {} ", tuning.title),
+            Role::Accent.style(),
+        ))
         .render(frame.outer, buf);
     let width = usize::from(frame.rows.width);
     let dials = tuning.dials.iter().enumerate().skip(frame.top);

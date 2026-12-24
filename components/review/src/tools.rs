@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::error::Category;
 
-use crate::bindings::exports::quack::skill::session;
+use crate::bindings::exports::quack::skill::session::{self, Manner};
 use crate::bindings::quack::batch::findings::{Check, Draft, Number, Status};
 use crate::bindings::quack::feedback::reads::{self, State};
 use crate::bindings::quack::walk::walker::{
@@ -18,6 +18,7 @@ use crate::depth::Depth;
 use crate::inner::Inner;
 use crate::kind;
 use crate::look::{self, Done, Verdict};
+use crate::reading::{Glob, Grep, Read};
 use crate::refusal::Refusal;
 use crate::review::News;
 use crate::stops::{Stop, Weight};
@@ -29,6 +30,10 @@ use crate::view::{self, Chapter, Spot};
 /// description, its fields are the schema, and serde decodes a call into it.
 pub(crate) trait Tool: DeserializeOwned + JsonSchema {
     const NAME: &'static str;
+
+    fn manner() -> Manner {
+        Manner::Acts
+    }
 
     /// Refuses a call that does not fit the review under way.
     fn fit(&self, _: Terms) -> Result<(), Refusal> {
@@ -112,6 +117,9 @@ toolbox![
     AmendFinding,
     CheckPremise,
     WhereWeAre,
+    Read,
+    Grep,
+    Glob,
     Git,
     OpenPullRequest,
     SecondLook,
@@ -133,6 +141,7 @@ fn spec<T: Tool>() -> session::Tool {
             .and_then(|text| text.as_str().map(String::from))
             .unwrap_or_default(),
         schema: schema.to_value().to_string(),
+        manner: T::manner(),
     }
 }
 
@@ -1195,7 +1204,8 @@ impl Tool for WhereWeAre {
 /// is cut at a line. Examples: the files changed against a base, ["diff", "--name-status",
 /// "main...HEAD"]; one file's diff in a range, ["diff", "main...HEAD", "--", "src/lib.rs"]; a
 /// path's history, ["log", "--oneline", "-n", "20", "--", "src/lib.rs"]; who last changed some
-/// lines, ["blame", "-L", "10,30", "src/lib.rs"].
+/// lines, ["blame", "-L", "10,30", "src/lib.rs"]. The files the owner keeps from you are left out
+/// of what it prints.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Git {
     /// The command's arguments without the leading git, one per item, such as ["log",
@@ -1205,6 +1215,10 @@ struct Git {
 
 impl Tool for Git {
     const NAME: &'static str = "git";
+
+    fn manner() -> Manner {
+        Manner::Reads
+    }
 
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         let output = inner.git(self.args).await?;
@@ -1334,6 +1348,9 @@ mod tests {
                 "amend_finding",
                 "check_premise",
                 "where_we_are",
+                "Read",
+                "Grep",
+                "Glob",
                 "git",
                 "open_pull_request",
                 "second_look",
@@ -1401,7 +1418,7 @@ mod tests {
             Err(
                 "There is no review tool named \"adopt\". The review tools are propose_plan, \
                  show, refer, skip, next_section, feedback, record_finding, amend_finding, \
-                 check_premise, where_we_are, git, open_pull_request, second_look, lay."
+                 check_premise, where_we_are, Read, Grep, Glob, git, open_pull_request, second_look, lay."
                     .into()
             )
         );

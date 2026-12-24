@@ -2,8 +2,9 @@ use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Numbe
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
-use crate::bindings::quack::workspace::files::Span;
+use crate::bindings::quack::workspace::files::{Failure, Span};
 use crate::bindings::quack::workspace::history;
+use crate::bindings::quack::workspace::search::{self, Hits, Listing, Query};
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
 use crate::look::Verdict;
@@ -61,6 +62,19 @@ pub(crate) trait Reads {
     fn heard(&self) -> Vec<Observation>;
 }
 
+/// The code as the agent's reading tools reach it.
+pub(crate) trait Code {
+    /// How many lines the file has.
+    async fn lines(&self, path: &str) -> Result<u32, Failure>;
+    async fn text(&self, span: Span) -> Result<Vec<String>, Failure>;
+    async fn grep(&self, query: Query) -> Result<Hits, search::Refusal>;
+    async fn glob(
+        &self,
+        pattern: String,
+        within: Option<String>,
+    ) -> Result<Listing, search::Refusal>;
+}
+
 /// The repository's history as the review reaches it.
 pub(crate) trait History {
     async fn git(&self, args: Vec<String>) -> Result<String, history::Refusal>;
@@ -92,11 +106,14 @@ pub(crate) trait Looked {
     fn verdicts<T>(&self, with: impl FnOnce(&mut Vec<Verdict>) -> T) -> T;
 }
 
-/// The four inner components, the history, the comparison, the plan's stops, the bookmarks and
+/// The four inner components, the code, the history, the comparison, the plan's stops, the bookmarks and
 /// the second look.
 pub(crate) trait Inner:
-    Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged + Looked
+    Walk + Batch + Reads + Code + History + Pulls + Compared + Picked + Flagged + Looked
 {
 }
 
-impl<T: Walk + Batch + Reads + History + Pulls + Compared + Picked + Flagged + Looked> Inner for T {}
+impl<T: Walk + Batch + Reads + Code + History + Pulls + Compared + Picked + Flagged + Looked> Inner
+    for T
+{
+}

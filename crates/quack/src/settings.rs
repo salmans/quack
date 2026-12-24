@@ -2,20 +2,22 @@
 //! taken from the first of these that gives it, most specific first:
 //!
 //! 1. the command-line flag (`--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
-//!    `--changes`, `--depth`, `--aide`);
+//!    `--changes`, `--depth`, `--aide` and the rest of [`Key`]);
 //! 2. what is remembered with the session, on resume (the model and the follow choice only: the
 //!    theme, the highlight, the zoom and the marks on changes belong to the terminal and the
 //!    editor, not to the session);
 //! 3. the environment variable (`QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-//!    `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`, `QUACK_AIDE`);
+//!    `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`, `QUACK_AIDE` and the rest);
 //! 4. the config file, `<config>/quack/config.toml`;
 //! 5. the built-in default: the agent's own model, Emacs when its server answers, the theme
 //!    `COLORFGBG` suggests, a highlight derived from the editor's own colours, a zoom on the
 //!    feedback and the batch panes, and marks on what a change under review altered.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use agent::Model;
+use host::{Leave, Permissions, Secrets, Switch};
 use tui::{Motion, Theme, Tint};
 
 use crate::follow::Choice;
@@ -35,6 +37,83 @@ pub(crate) enum Key {
     Blind,
     Accent,
     Motion,
+    Reads,
+    Code,
+    Outside,
+    Folders,
+    Never,
+    Git,
+    GitHub,
+}
+
+/// The box a setting is shown and changed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group {
+    Settings,
+    /// What the agent may reach.
+    Permissions,
+}
+
+/// Whose tools the agent reads the code with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Reads {
+    /// The skill's, whose every read passes the permissions.
+    #[default]
+    Quack,
+    /// Claude Code's own, under its own rules.
+    Claude,
+}
+
+/// Directories outside the workspace that are read without asking, as the owner wrote them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Folders(Vec<String>);
+
+impl Folders {
+    const NONE: &'static str = "none";
+
+    /// `none`, or absolute paths separated by commas, where `~` is the owner's home.
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        if text == Self::NONE {
+            return Ok(Self::default());
+        }
+        let folders: Vec<String> = text.split(',').map(|path| path.trim().into()).collect();
+        let wrong = folders.iter().find(|path| {
+            !(path.starts_with('/') || path.starts_with("~/") || path.as_str() == "~")
+        });
+        match wrong {
+            Some(wrong) => Err(format!(
+                "The folders must be none or whole paths separated by commas, such as \
+                 ~/code/lib, and \"{wrong}\" is not one."
+            )),
+            None => Ok(Self(folders)),
+        }
+    }
+
+    pub(crate) fn spelling(&self) -> String {
+        match self.0.is_empty() {
+            true => Self::NONE.to_owned(),
+            false => self.0.join(", "),
+        }
+    }
+
+    /// These and `path`, or why it cannot be among them.
+    pub(crate) fn with(&self, path: &Path) -> Result<Self, String> {
+        let added = Self::parse(&path.display().to_string())?;
+        let mut folders = self.0.clone();
+        folders.extend(added.0.into_iter().filter(|path| !self.0.contains(path)));
+        Ok(Self(folders))
+    }
+
+    /// The directories themselves, with links followed for those that exist.
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        let home = std::env::home_dir();
+        let whole = |path: &String| match (path.strip_prefix('~'), &home) {
+            (Some(rest), Some(home)) => home.join(rest.trim_start_matches('/')),
+            _ => PathBuf::from(path),
+        };
+        let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
+        self.0.iter().map(whole).map(real).collect()
+    }
 }
 
 /// How deep a new review goes, which the skill hears as the command of that name.
@@ -139,6 +218,13 @@ pub(crate) struct Values {
     pub(crate) blind: Option<Blind>,
     pub(crate) accent: Option<Accent>,
     pub(crate) motion: Option<Motion>,
+    pub(crate) reads: Option<Reads>,
+    pub(crate) code: Option<Leave>,
+    pub(crate) outside: Option<Leave>,
+    pub(crate) folders: Option<Folders>,
+    pub(crate) never: Option<Secrets>,
+    pub(crate) git: Option<Switch>,
+    pub(crate) github: Option<Switch>,
 }
 
 /// Where a setting in force came from.
@@ -185,6 +271,13 @@ pub(crate) struct Settings {
     pub(crate) blind: Setting<Blind>,
     pub(crate) accent: Setting<Accent>,
     pub(crate) motion: Setting<Motion>,
+    pub(crate) reads: Setting<Reads>,
+    pub(crate) code: Setting<Leave>,
+    pub(crate) outside: Setting<Leave>,
+    pub(crate) folders: Setting<Folders>,
+    pub(crate) never: Setting<Secrets>,
+    pub(crate) git: Setting<Switch>,
+    pub(crate) github: Setting<Switch>,
 }
 
 impl Zooms {
@@ -227,7 +320,7 @@ impl Default for Zooms {
 }
 
 impl Key {
-    pub(crate) const ALL: [Key; 11] = [
+    pub(crate) const ALL: [Key; 18] = [
         Key::Model,
         Key::Follow,
         Key::Theme,
@@ -239,7 +332,34 @@ impl Key {
         Key::Blind,
         Key::Accent,
         Key::Motion,
+        Key::Reads,
+        Key::Code,
+        Key::Outside,
+        Key::Folders,
+        Key::Never,
+        Key::Git,
+        Key::GitHub,
     ];
+
+    pub(crate) fn group(self) -> Group {
+        match self {
+            Key::Code | Key::Outside | Key::Folders | Key::Never | Key::Git | Key::GitHub => {
+                Group::Permissions
+            }
+            Key::Model
+            | Key::Follow
+            | Key::Theme
+            | Key::Highlight
+            | Key::Zoom
+            | Key::Changes
+            | Key::Depth
+            | Key::Aide
+            | Key::Blind
+            | Key::Accent
+            | Key::Motion
+            | Key::Reads => Group::Settings,
+        }
+    }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -254,6 +374,13 @@ impl Key {
             Key::Blind => "blind",
             Key::Accent => "accent",
             Key::Motion => "motion",
+            Key::Reads => "reads",
+            Key::Code => "code",
+            Key::Outside => "outside",
+            Key::Folders => "folders",
+            Key::Never => "never",
+            Key::Git => "git",
+            Key::GitHub => "github",
         }
     }
 
@@ -276,6 +403,13 @@ impl Key {
             Key::Blind => "QUACK_BLIND",
             Key::Accent => "QUACK_ACCENT",
             Key::Motion => "QUACK_MOTION",
+            Key::Reads => "QUACK_READS",
+            Key::Code => "QUACK_CODE",
+            Key::Outside => "QUACK_OUTSIDE",
+            Key::Folders => "QUACK_FOLDERS",
+            Key::Never => "QUACK_NEVER",
+            Key::Git => "QUACK_GIT",
+            Key::GitHub => "QUACK_GITHUB",
         }
     }
 
@@ -324,6 +458,28 @@ impl Key {
                  shown glowing, the title of a changed pane lit and a finding that joins the \
                  batch celebrated: on or off."
             }
+            Key::Reads => {
+                "Whose tools the agent reads the code with: quack, whose every read passes your \
+                 permissions, or claude, Claude Code's own, which keep to the directory under \
+                 review and never ask you."
+            }
+            Key::Code => "Whether the agent reads the code under review: allow, ask or deny.",
+            Key::Outside => {
+                "Whether the agent reads files outside the directory under review, such as a \
+                 dependency's source: allow, ask or deny."
+            }
+            Key::Folders => {
+                "Directories outside the one under review that the agent reads without asking: \
+                 whole paths separated by commas, or none."
+            }
+            Key::Never => {
+                "The files the agent is never given, wherever they are, also from git's history: \
+                 patterns for their names separated by commas, or none."
+            }
+            Key::Git => "Whether the agent reads the repository's history: on or off.",
+            Key::GitHub => {
+                "Whether the agent reads pull requests from GitHub, with your sign-in: on or off."
+            }
         }
     }
 
@@ -341,6 +497,13 @@ impl Key {
             Key::Blind => "on",
             Key::Accent => "#ffd700",
             Key::Motion => "off",
+            Key::Reads => "claude",
+            Key::Code => "ask",
+            Key::Outside => "deny",
+            Key::Folders => "~/.cargo/registry/src",
+            Key::Never => ".env, *.pem, secrets",
+            Key::Git => "off",
+            Key::GitHub => "off",
         }
     }
 
@@ -348,8 +511,11 @@ impl Key {
     pub(crate) fn effect(self) -> &'static str {
         match self {
             Key::Theme | Key::Zoom | Key::Changes | Key::Accent | Key::Motion => "at once",
+            Key::Code | Key::Outside | Key::Folders | Key::Never | Key::Git | Key::GitHub => {
+                "at once"
+            }
             Key::Highlight => "at once here, and in Emacs when it next starts to follow",
-            Key::Model | Key::Aide | Key::Follow => "from the next time quack starts",
+            Key::Model | Key::Aide | Key::Follow | Key::Reads => "from the next time quack starts",
             Key::Depth | Key::Blind => "for the next new review",
         }
     }
@@ -367,7 +533,14 @@ impl Key {
             | Key::Depth
             | Key::Aide
             | Key::Blind
-            | Key::Motion => "",
+            | Key::Motion
+            | Key::Reads
+            | Key::Code
+            | Key::Outside
+            | Key::Folders
+            | Key::Never
+            | Key::Git
+            | Key::GitHub => "",
         }
     }
 
@@ -382,6 +555,18 @@ impl Key {
 }
 
 impl Settings {
+    /// What the agent may reach, as the settings give it.
+    pub(crate) fn permissions(&self) -> Permissions {
+        Permissions {
+            code: self.code.value,
+            outside: self.outside.value,
+            folders: self.folders.value.paths(),
+            secrets: self.never.value.clone(),
+            git: self.git.value,
+            github: self.github.value,
+        }
+    }
+
     /// The value of `key` as [`Values::set`] reads it, when it has one that can be written, and
     /// where it came from.
     pub(crate) fn told(&self, key: Key) -> (Option<String>, Source) {
@@ -431,6 +616,19 @@ impl Settings {
                 (colour, self.accent.source)
             }
             Key::Motion => (switch(self.motion.value == Motion::On), self.motion.source),
+            Key::Reads => {
+                let word = match self.reads.value {
+                    Reads::Quack => "quack",
+                    Reads::Claude => "claude",
+                };
+                (Some(word.into()), self.reads.source)
+            }
+            Key::Code => (Some(word(self.code.value).into()), self.code.source),
+            Key::Outside => (Some(word(self.outside.value).into()), self.outside.source),
+            Key::Folders => (Some(self.folders.value.spelling()), self.folders.source),
+            Key::Never => (Some(spelled(&self.never.value)), self.never.source),
+            Key::Git => (switch(self.git.value == Switch::On), self.git.source),
+            Key::GitHub => (switch(self.github.value == Switch::On), self.github.source),
         }
     }
 }
@@ -450,6 +648,13 @@ impl Values {
             Key::Blind => self.blind = None,
             Key::Accent => self.accent = None,
             Key::Motion => self.motion = None,
+            Key::Reads => self.reads = None,
+            Key::Code => self.code = None,
+            Key::Outside => self.outside = None,
+            Key::Folders => self.folders = None,
+            Key::Never => self.never = None,
+            Key::Git => self.git = None,
+            Key::GitHub => self.github = None,
         }
     }
 
@@ -504,6 +709,29 @@ impl Values {
                     false => Motion::Off,
                 });
             }
+            Key::Reads => {
+                self.reads = Some(match text {
+                    "quack" => Reads::Quack,
+                    "claude" => Reads::Claude,
+                    _ => {
+                        return Err(format!(
+                            "The reads must be quack or claude, and \"{text}\" is neither."
+                        ));
+                    }
+                });
+            }
+            Key::Code => self.code = Some(leave(text, "code")?),
+            Key::Outside => self.outside = Some(leave(text, "outside")?),
+            Key::Folders => self.folders = Some(Folders::parse(text)?),
+            Key::Never => {
+                let patterns = match text {
+                    "none" => Vec::new(),
+                    _ => text.split(',').map(|p| p.trim().to_owned()).collect(),
+                };
+                self.never = Some(Secrets::new(patterns)?);
+            }
+            Key::Git => self.git = Some(switched(on(text, "git")?)),
+            Key::GitHub => self.github = Some(switched(on(text, "github")?)),
             Key::Accent => {
                 let colour = match Highlight::parse(text) {
                     Ok(Highlight::Colour(Colour::Rgb(r, g, b))) => Some(Accent::Rgb(r, g, b)),
@@ -559,6 +787,7 @@ impl Levels {
             (Source::Environment, environment),
             (Source::File, file),
         ];
+        let standard = Permissions::default();
         Settings {
             model: settle(each(&levels, |v| v.model.clone().map(Some)), None),
             follow: settle(each(&levels, |v| v.follow.clone().map(Some)), None),
@@ -571,7 +800,45 @@ impl Levels {
             blind: settle(each(&levels, |v| v.blind), Blind::default()),
             accent: settle(each(&levels, |v| v.accent), Accent::default()),
             motion: settle(each(&levels, |v| v.motion), Motion::On),
+            reads: settle(each(&levels, |v| v.reads), Reads::default()),
+            code: settle(each(&levels, |v| v.code), standard.code),
+            outside: settle(each(&levels, |v| v.outside), standard.outside),
+            folders: settle(each(&levels, |v| v.folders.clone()), Folders::default()),
+            never: settle(each(&levels, |v| v.never.clone()), standard.secrets),
+            git: settle(each(&levels, |v| v.git), standard.git),
+            github: settle(each(&levels, |v| v.github), standard.github),
         }
+    }
+}
+
+fn word(leave: Leave) -> &'static str {
+    match leave {
+        Leave::Given => "allow",
+        Leave::Asked => "ask",
+        Leave::Refused => "deny",
+    }
+}
+
+fn leave(text: &str, name: &str) -> Result<Leave, String> {
+    let all = [Leave::Given, Leave::Asked, Leave::Refused];
+    let found = all.into_iter().find(|leave| word(*leave) == text);
+    found.ok_or_else(|| {
+        format!("The setting {name} must be allow, ask or deny, and \"{text}\" is none of them.")
+    })
+}
+
+/// The patterns as the owner writes them.
+fn spelled(secrets: &Secrets) -> String {
+    match secrets.patterns() {
+        [] => "none".into(),
+        patterns => patterns.join(", "),
+    }
+}
+
+fn switched(on: bool) -> Switch {
+    match on {
+        true => Switch::On,
+        false => Switch::Off,
     }
 }
 
@@ -640,6 +907,13 @@ mod tests {
             ["on", "off", "on", "off"],
             ["#010203", "#040506", "#070809", "#0a0b0c"],
             ["off", "on", "off", "on"],
+            ["claude", "quack", "claude", "quack"],
+            ["ask", "deny", "allow", "ask"],
+            ["deny", "allow", "ask", "deny"],
+            ["/a", "none", "/b, ~/c", "/d"],
+            [".env", "none", "*.pem, x", "y"],
+            ["off", "on", "off", "on"],
+            ["on", "off", "on", "off"],
         ];
         for (key, values_of) in Key::ALL.iter().zip(spelled) {
             values.set(*key, values_of[level]).unwrap();
@@ -681,6 +955,13 @@ mod tests {
             assert_eq!(Some(settings.zoom.value), expected.zoom, "{source:?}");
             assert_eq!(Some(settings.changes.value), expected.changes);
             assert_eq!(Some(settings.depth.value), expected.depth);
+            assert_eq!(Some(settings.reads.value), expected.reads);
+            assert_eq!(Some(settings.code.value), expected.code);
+            assert_eq!(Some(settings.outside.value), expected.outside);
+            assert_eq!(Some(settings.folders.value), expected.folders);
+            assert_eq!(Some(settings.never.value), expected.never);
+            assert_eq!(Some(settings.git.value), expected.git);
+            assert_eq!(Some(settings.github.value), expected.github);
             for found in [
                 settings.model.source,
                 settings.follow.source,
@@ -741,6 +1022,34 @@ mod tests {
                     value: Motion::On,
                     source: Source::Default
                 },
+                reads: Setting {
+                    value: Reads::Quack,
+                    source: Source::Default
+                },
+                code: Setting {
+                    value: Leave::Given,
+                    source: Source::Default
+                },
+                outside: Setting {
+                    value: Leave::Asked,
+                    source: Source::Default
+                },
+                folders: Setting {
+                    value: Folders::default(),
+                    source: Source::Default
+                },
+                never: Setting {
+                    value: Secrets::default(),
+                    source: Source::Default
+                },
+                git: Setting {
+                    value: Switch::On,
+                    source: Source::Default
+                },
+                github: Setting {
+                    value: Switch::On,
+                    source: Source::Default
+                },
             }
         );
     }
@@ -793,7 +1102,8 @@ mod tests {
         assert_eq!(Key::find("--colour"), None);
         assert_eq!(
             Key::names(),
-            "model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent and motion"
+            "model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent, motion, \
+             reads, code, outside, folders, never, git and github"
         );
     }
 
@@ -817,5 +1127,24 @@ mod tests {
             )
         );
         assert_eq!(Zooms::default().panes(), ["feedback", "batch"]);
+    }
+
+    #[test]
+    fn the_permissions_are_the_settings_and_by_default_the_hosts() {
+        let settings = Levels::default().settle(Theme::Dark);
+        assert_eq!(settings.permissions(), Permissions::default());
+        let home = std::env::home_dir().unwrap();
+        let folders = Folders::parse("~/no-such-dir, /no/such").unwrap();
+        assert_eq!(
+            folders.paths(),
+            [home.join("no-such-dir"), "/no/such".into()]
+        );
+        assert_eq!(folders.with(Path::new("/no/such")), Ok(folders.clone()));
+        let more = folders.with(Path::new("/x")).unwrap();
+        assert_eq!(more.spelling(), "~/no-such-dir, /no/such, /x");
+        for wrong in ["", "src", "/a,", "/a, b"] {
+            assert!(Folders::parse(wrong).is_err(), "{wrong:?}");
+        }
+        assert!(folders.with(Path::new("/a,b")).is_err());
     }
 }

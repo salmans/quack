@@ -1,7 +1,12 @@
 use super::*;
 
 fn check(args: &[&str]) -> Result<Vec<String>, String> {
-    match Allowed::check(args.iter().map(|arg| (*arg).to_owned()).collect()) {
+    let none = Secrets::new(Vec::new()).unwrap();
+    checked(args, &none)
+}
+
+fn checked(args: &[&str], secrets: &Secrets) -> Result<Vec<String>, String> {
+    match Allowed::check(strings(args), secrets) {
         Ok(allowed) => Ok(allowed.argv().map(String::from).collect()),
         Err(Refusal::NotAllowed(why)) => Err(why),
         Err(other) => panic!("{other:?}"),
@@ -412,5 +417,59 @@ fn no_rule_allows_an_option_that_writes_runs_a_program_or_reads_outside() {
         for name in everywhere.iter().chain(own) {
             assert!(rule.find(name).is_none(), "{:?} allows {name}", rule.words);
         }
+    }
+}
+
+#[test]
+fn a_command_that_prints_contents_is_told_to_leave_the_secrets_out() {
+    let secrets = Secrets::new(vec![".env".into()]).unwrap();
+    let left_out = [
+        ":(top,exclude,glob,icase)**/.env",
+        ":(top,exclude,glob,icase)**/.env/**",
+    ];
+    for args in [
+        &["log", "-p"][..],
+        &["show", "HEAD"],
+        &["diff", "main...HEAD", "--", "src"],
+        &["grep", ".env"],
+        &["grep", "-e", "x", "HEAD"],
+    ] {
+        let argv = checked(args, &secrets).unwrap();
+        assert!(argv.ends_with(&strings(&left_out)), "{argv:?}");
+    }
+    for args in [
+        &["status"][..],
+        &["ls-files"],
+        &["log", "--follow", "--", "src/a.rs"],
+        &["log", "-L1,5:src/a.rs"],
+        &["stash", "list", "-5"],
+        &["stash", "show", "--stat"],
+    ] {
+        let argv = checked(args, &secrets).unwrap();
+        assert!(!argv.iter().any(|arg| arg.starts_with(":(")), "{argv:?}");
+    }
+}
+
+#[test]
+fn a_command_that_names_a_secret_or_cannot_leave_one_out_is_refused() {
+    let secrets = Secrets::new(vec![".env".into()]).unwrap();
+    for args in [
+        &["show", "HEAD:.env"][..],
+        &["show", "HEAD:./app/.ENV"],
+        &["show", ":0:app/.env"],
+        &["cat-file", "-p", "HEAD:app/.env"],
+        &["diff", "HEAD", "--", "app/.env"],
+        &["blame", ".env"],
+        &["log", "-L1,5:.env"],
+        &["log", "-p", "--follow", "--", ".env"],
+        &["log", "-p", "--follow", "--", ".en?"],
+        &["log", "-p", "--follow", "--", ":(icase).ENV"],
+        &["grep", "x", "HEAD:.env"],
+        &["stash", "show", "-p"],
+        &["stash", "list", "-U3"],
+        &["reflog", "-p"],
+        &["diff", "--submodule=diff"],
+    ] {
+        assert!(checked(args, &secrets).is_err(), "{args:?} was allowed");
     }
 }

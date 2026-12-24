@@ -48,8 +48,8 @@ capabilities:
     just world {{out}}/parts/walker.wasm "import quack:workspace/files@0.1.0" "export quack:walk/walker@0.1.0"
     just world {{out}}/parts/feedback.wasm "import quack:workspace/files@0.1.0" "export quack:feedback/reads@0.1.0"
     just world {{out}}/parts/github.wasm "import quack:workspace/forge@0.1.0" "export quack:change/pulls@0.1.0"
-    just world {{out}}/parts/review.wasm "import quack:batch/findings@0.1.0" "import quack:walk/walker@0.1.0" "import quack:feedback/reads@0.1.0" "import quack:change/pulls@0.1.0" "import quack:workspace/files@0.1.0" "import quack:workspace/forge@0.1.0" "import quack:workspace/history@0.1.0" "export quack:skill/session@0.1.0"
-    just world {{out}}/review.wasm "import quack:workspace/files@0.1.0" "import quack:workspace/forge@0.1.0" "import quack:workspace/history@0.1.0" "export quack:skill/session@0.1.0"
+    just world {{out}}/parts/review.wasm "import quack:batch/findings@0.1.0" "import quack:walk/walker@0.1.0" "import quack:feedback/reads@0.1.0" "import quack:change/pulls@0.1.0" "import quack:workspace/files@0.1.0" "import quack:workspace/forge@0.1.0" "import quack:workspace/history@0.1.0" "import quack:workspace/search@0.1.0" "export quack:skill/session@0.1.0"
+    just world {{out}}/review.wasm "import quack:workspace/files@0.1.0" "import quack:workspace/search@0.1.0" "import quack:workspace/forge@0.1.0" "import quack:workspace/history@0.1.0" "export quack:skill/session@0.1.0"
 
 [private]
 [positional-arguments]

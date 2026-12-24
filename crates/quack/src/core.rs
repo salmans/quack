@@ -1,16 +1,17 @@
 use std::collections::{HashSet, VecDeque};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::Arc;
 
 use agent::{Builtin, Event, Handler, Outcome, ToolName};
 use host::{
-    Action, Body, Delta, Document, Effect, Error, Excerpt, Failure, Manifest, Pointer, Remark,
-    Session, Span, View,
+    Action, Asker, Body, Caller, Delta, Document, Effect, Error, Excerpt, Failure, Manifest,
+    Pointer, Reader as Reads, Remark, Request, Session, Span, View, Want as Wanted,
 };
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use tokio::sync::{mpsc, oneshot};
-use tui::{Intent, Reading, Screen, Transcript, Turn};
+use tui::{Answer, Dial, Intent, Question, Reading, Screen, Takes, Transcript, Turn};
 
 use crate::arrangement::Place;
 use crate::clipboard;
@@ -22,7 +23,7 @@ use crate::follow::{
 };
 use crate::gist::gist;
 use crate::notes::Notes;
-use crate::settings::{Changes, Key, Settings, Values};
+use crate::settings::{Changes, Folders, Group, Key, Settings, Values};
 use crate::standing::Standing;
 use crate::store::{self, Refusal};
 use crate::talk::{Heard, Talk};
@@ -30,6 +31,9 @@ use crate::talk::{Heard, Talk};
 const ENDED: &str = "The review session has ended, so no tool takes calls now.";
 const FAILED: &str = "The skill failed on this call and was restarted from its log without it. \
                       Make the call again if it is still wanted.";
+/// The row of the permissions box for what was granted while the session ran.
+const GRANTED: &str = "session";
+
 const RECOVERED: &str = "The skill stopped on an internal error and was restarted from its log. \
                          The session goes on.";
 
@@ -42,6 +46,10 @@ pub(crate) enum Input {
     Paste(String),
     Resize(u16, u16),
     Call(Call),
+    /// A reading tool was called and has answered.
+    Read(Done),
+    /// A reading tool waits for the owner's leave.
+    Ask(Caller, Request),
     Agent(Heard),
     /// What the aide's task reports.
     Aide(Heard),
@@ -57,6 +65,14 @@ pub(crate) struct Call {
     pub(crate) tool: ToolName,
     pub(crate) args: String,
     pub(crate) reply: oneshot::Sender<Result<String, String>>,
+}
+
+/// A call of a reading tool that has been answered.
+#[derive(Debug)]
+pub(crate) struct Done {
+    pub(crate) tool: ToolName,
+    pub(crate) args: String,
+    pub(crate) refused: bool,
 }
 
 /// What the terminal loop does after an input.
@@ -209,6 +225,8 @@ pub(crate) struct Core {
     /// Where the owner's arrangement of the screen is kept.
     place: Place,
     summons: Summons,
+    /// What the agents wait for the owner's leave for, the one asked about first.
+    requests: VecDeque<(Caller, Request)>,
 }
 
 /// What starts Emacs following when the owner asks for it during a session: the choice that is
@@ -237,11 +255,38 @@ impl Summons {
     }
 }
 
-/// Serves the skill's tools by passing each call to the core and waiting for its result.
-pub(crate) fn serve(inbox: mpsc::UnboundedSender<Input>) -> impl Handler {
+/// Has what an agent waits for the owner's leave for reach the core.
+pub(crate) fn asker(caller: Caller, inbox: mpsc::UnboundedSender<Input>) -> Asker {
+    Arc::new(move |request| {
+        // With the core gone the request is dropped, which refuses it.
+        let _sent = inbox.send(Input::Ask(caller, request));
+    })
+}
+
+/// Serves the skill's tools. A call of one named in `reading` runs here, beside the session, and
+/// the core is told of it after; any other is passed to the core, whose result it waits for.
+pub(crate) fn serve(
+    inbox: mpsc::UnboundedSender<Input>,
+    reader: Reads,
+    reading: Vec<String>,
+) -> impl Handler {
+    let reading: Arc<[String]> = reading.into();
     move |tool: ToolName, args: String| {
-        let inbox = inbox.clone();
+        let (inbox, reader, reading) = (inbox.clone(), reader.clone(), reading.clone());
         async move {
+            if reading.iter().any(|name| name == tool.as_str()) {
+                let result = reader.call(tool.as_str(), &args).await;
+                let result = result
+                    .unwrap_or_else(|error| Err(format!("The call failed: {}", Closing(error))));
+                let refused = result.is_err();
+                // The core has stopped listening only once the session has ended.
+                let _told = inbox.send(Input::Read(Done {
+                    tool,
+                    args,
+                    refused,
+                }));
+                return result;
+            }
             let (reply, result) = oneshot::channel();
             if inbox.send(Input::Call(Call { tool, args, reply })).is_err() {
                 return Err(ENDED.to_owned());
@@ -279,6 +324,7 @@ impl Core {
         let settings = standing.settings();
         screen.look(standing.look(&settings));
         screen.zooming(settings.zoom.value.panes());
+        session.permit().set(settings.permissions());
         Self {
             session,
             screen,
@@ -300,6 +346,7 @@ impl Core {
             kept: Kept::Nothing,
             place,
             summons,
+            requests: VecDeque::new(),
         }
     }
 
@@ -397,11 +444,21 @@ impl Core {
                 Flow::Go
             }
             Input::Call(call) => self.call(call).await,
+            Input::Read(done) => {
+                self.line(&done.tool, &done.args, done.refused);
+                Flow::Go
+            }
+            Input::Ask(caller, request) => {
+                self.requests.push_back((caller, request));
+                self.question();
+                Flow::Go
+            }
             Input::Agent(heard) => {
                 let ended = matches!(heard, Heard::Event(Event::TurnEnded(_)));
                 let flow = self.hear(heard);
                 self.rest();
                 if ended {
+                    self.give_up(Caller::Agent);
                     self.transcribe().await;
                 }
                 flow
@@ -411,6 +468,7 @@ impl Core {
                 self.aided(heard);
                 self.rest();
                 if ended {
+                    self.give_up(Caller::Aide);
                     self.transcribe().await;
                 }
                 Flow::Go
@@ -520,7 +578,15 @@ impl Core {
                 Flow::Go
             }
             Intent::Settings => {
-                self.screen.tune(self.standing.dials(), None);
+                self.tuned(Group::Settings, None);
+                Flow::Go
+            }
+            Intent::Permissions => {
+                self.tuned(Group::Permissions, None);
+                Flow::Go
+            }
+            Intent::Answer(answer) => {
+                self.answer(answer).await;
                 Flow::Go
             }
             Intent::Tune(name, turn) => self.tune(&name, turn).await,
@@ -539,6 +605,10 @@ impl Core {
 
     /// Turns the setting of this name as the owner does in the settings box.
     async fn tune(&mut self, name: &str, turn: Turn) -> Flow {
+        if name == GRANTED {
+            self.regrant(turn);
+            return Flow::Go;
+        }
         let Some(key) = Key::find(name) else {
             return Flow::Go;
         };
@@ -565,7 +635,7 @@ impl Core {
                     self.loaded.clear();
                 }
                 let flow = self.wear().await;
-                self.screen.tune(self.standing.dials(), Some(said));
+                self.tuned(key.group(), Some(said));
                 flow
             }
             Err(why) => {
@@ -581,6 +651,8 @@ impl Core {
         self.screen.look(self.standing.look(&settings));
         self.screen.zooming(settings.zoom.value.panes());
         self.changes = settings.changes.value;
+        self.session.permit().set(settings.permissions());
+        self.question();
         if let Follower::Emacs(emacs) = &mut self.summons.follower {
             emacs.highlight = settings.highlight.value;
         }
@@ -610,18 +682,159 @@ impl Core {
 
     async fn call(&mut self, call: Call) -> Flow {
         let Call { tool, args, reply } = call;
-        let line = gist(tool.as_str(), &args, self.session.header().workspace());
         let (result, flow) = match self.session.call(tool.as_str(), &args).await {
             Ok(result) => (result, Flow::Go),
             Err(error) => (Err(FAILED.to_owned()), self.fault(error)),
         };
-        match &result {
-            Ok(_) => self.screen.tool(&line),
-            Err(_) => self.screen.tool(&format!("{line}, refused")),
-        }
+        self.line(&tool, &args, result.is_err());
         // The tool server may have stopped waiting; the call is in the log either way.
         let _delivered = reply.send(result);
         self.settle(flow).await
+    }
+
+    fn line(&mut self, tool: &ToolName, args: &str, refused: bool) {
+        let line = gist(tool.as_str(), args, self.session.header().workspace());
+        match refused {
+            false => self.screen.tool(&line),
+            true => self.screen.tool(&format!("{line}, refused")),
+        }
+    }
+
+    /// Asks the owner about the first request that still waits and still needs their leave, and
+    /// answers those that no longer do.
+    fn question(&mut self) {
+        let root = self.session.header().workspace();
+        for (caller, request) in std::mem::take(&mut self.requests) {
+            if request.stale() {
+                continue;
+            }
+            match self.session.permit().covers(root, &request) {
+                true => request.allow(),
+                false => self.requests.push_back((caller, request)),
+            }
+        }
+        let question = self.requests.front().map(|(caller, request)| {
+            let who = match caller {
+                Caller::Agent => "agent",
+                Caller::Aide => "aide",
+            };
+            let does = match request.want {
+                Wanted::Read => "read",
+                Wanted::Search => "search",
+            };
+            Question {
+                wants: format!("The {who} asks to {does}"),
+                path: short(&request.path),
+                folder: request.folder.as_deref().map(short),
+                more: self.requests.len() - 1,
+            }
+        });
+        self.screen.question(question);
+    }
+
+    /// Takes the owner's answer to the request asked about.
+    async fn answer(&mut self, answer: Answer) {
+        let Some((_, request)) = self.requests.pop_front() else {
+            return;
+        };
+        let folder = request.folder.clone();
+        match (answer, folder) {
+            (Answer::No, _) => request.refuse(),
+            (Answer::Once, _) | (_, None) => request.allow(),
+            (Answer::Session, Some(folder)) => {
+                self.screen.notice(&format!(
+                    "The agent may read {} while this session runs; /permissions takes it back.",
+                    short(&folder)
+                ));
+                self.session.permit().grant(folder);
+                request.allow();
+            }
+            (Answer::Always, Some(folder)) => {
+                match self.open_up(&folder).await {
+                    Ok(()) => self.screen.notice(&format!(
+                        "The agent may read {} from now on; /permissions takes it back.",
+                        short(&folder)
+                    )),
+                    Err(why) => self.screen.error(&format!(
+                        "{why} The agent may read {} while this session runs.",
+                        short(&folder)
+                    )),
+                }
+                self.session.permit().grant(folder);
+                request.allow();
+            }
+        }
+        self.question();
+    }
+
+    /// Adds the directory to those the settings let the agent read.
+    async fn open_up(&mut self, folder: &Path) -> Result<(), String> {
+        let folders = self.standing.settings().folders.value.with(folder)?;
+        let spelling = folders.spelling();
+        self.standing.keep(Key::Folders, Some(&spelling)).await?;
+        let permissions = self.standing.settings().permissions();
+        self.session.permit().set(permissions);
+        Ok(())
+    }
+
+    /// Stops asking for an agent whose turn is over, and which waits for no answer.
+    fn give_up(&mut self, caller: Caller) {
+        self.requests.retain(|(asked, _)| *asked != caller);
+        self.question();
+    }
+
+    /// Opens the box of this group of settings, or shows them in it as they are now.
+    fn tuned(&mut self, group: Group, said: Option<String>) {
+        let mut dials = self.standing.dials(group);
+        let title = match group {
+            Group::Settings => "settings",
+            Group::Permissions => {
+                dials.push(self.granted());
+                "permissions"
+            }
+        };
+        self.screen.tune(title, dials, said);
+    }
+
+    /// The row of the permissions box for what was granted while the session ran.
+    fn granted(&self) -> Dial {
+        let granted = self.session.permit().granted();
+        let paths: Vec<String> = granted.iter().map(|path| short(path)).collect();
+        Dial {
+            name: GRANTED.into(),
+            value: (!paths.is_empty()).then(|| paths.join(", ")),
+            otherwise: "nothing".into(),
+            source: "this session".into(),
+            about: "Directories the agent may read for as long as this session runs, which you \
+                    allowed when it asked. A change holds at once."
+                .into(),
+            takes: Takes::Text(vec!["none".into(), "~/code/lib".into()]),
+        }
+    }
+
+    /// Turns the row of what was granted.
+    fn regrant(&mut self, turn: Turn) {
+        let folders = match &turn {
+            Turn::Try(_) | Turn::Leave => return,
+            Turn::Keep(text) => Folders::parse(text.trim()),
+            Turn::Default => Ok(Folders::default()),
+        };
+        match folders {
+            Ok(folders) => {
+                let permit = self.session.permit();
+                permit.revoke();
+                folders
+                    .paths()
+                    .into_iter()
+                    .for_each(|path| permit.grant(path));
+                self.question();
+                self.tuned(
+                    Group::Permissions,
+                    Some("It holds until this session is quit.".into()),
+                );
+            }
+            Err(why) => self.screen.untuned(&why),
+        }
     }
 
     /// The one place that decides what each effect does; `remark` is what the owner said, when
@@ -1219,6 +1432,15 @@ pub(crate) fn unmark(view: &mut View) {
     }
 }
 
+/// A path as the owner reads it, from their home where it is under it.
+fn short(path: &Path) -> String {
+    let below = std::env::home_dir().and_then(|home| {
+        let below = path.strip_prefix(home).ok()?;
+        (!below.as_os_str().is_empty()).then(|| PathBuf::from("~").join(below))
+    });
+    below.as_deref().unwrap_or(path).display().to_string()
+}
+
 /// A span as the owner reads it: the file, then its line or lines.
 pub(crate) fn place(span: &Span) -> String {
     match span.first == span.last {
@@ -1229,7 +1451,9 @@ pub(crate) fn place(span: &Span) -> String {
 
 fn unread(path: &str, failure: &Failure) -> String {
     let why = match failure {
-        Failure::OutsideWorkspace => "it lies outside the workspace".to_owned(),
+        Failure::OutsideWorkspace | Failure::Kept | Failure::Refused => {
+            "it is not to be read".to_owned()
+        }
         Failure::Missing => "it does not exist".to_owned(),
         Failure::NotText => "it is not text".to_owned(),
         Failure::Unreadable => "it cannot be read".to_owned(),

@@ -7,7 +7,9 @@ use crate::event::{self, Act, Call, Done, Entry, Event, Outcome};
 use crate::files::Workspace;
 use crate::forge;
 use crate::log::{self, Header, Log, Recorded};
+use crate::permit::{Asker, Permit};
 use crate::read::{Recorder, Script};
+use crate::reader::{Caller, Reader};
 use crate::skill::{Program, Runtime, Skill};
 
 /// One review over one skill component and one workspace; its state is the fold of its log.
@@ -161,6 +163,23 @@ impl Session {
         tokio::fs::remove_dir_all(&dir)
             .await
             .map_err(|error| Error::io(&dir, error))
+    }
+
+    /// What the owner lets the agent reach in this session.
+    pub fn permit(&self) -> &Permit {
+        self.workspace.gate().permit()
+    }
+
+    /// Runs the skill's reading tools for `caller` beside the session; a path that needs the
+    /// owner's leave is sent to `asker`.
+    pub fn reader(&self, caller: Caller, asker: Asker) -> Reader {
+        Reader::new(
+            self.program.clone(),
+            self.workspace.clone(),
+            self.dir.clone(),
+            caller,
+            asker,
+        )
     }
 
     /// The code under review, for showing it.

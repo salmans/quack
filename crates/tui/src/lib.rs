@@ -2,6 +2,7 @@
 //! that turns the owner's keys into intents for the caller.
 
 mod arrangement;
+mod asking;
 mod board;
 mod call;
 mod conversation;
@@ -32,6 +33,7 @@ mod wrap;
 mod tests;
 
 pub use arrangement::{Arrangement, Damage};
+pub use asking::{Answer, Question};
 pub use conversation::Transcript;
 pub use draw::draw;
 pub use help::help;

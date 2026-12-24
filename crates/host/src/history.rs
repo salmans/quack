@@ -15,6 +15,7 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::bindings::quack::workspace::history::Refusal;
 use crate::files::Workspace;
+use crate::permit::{Secrets, Switch};
 use crate::read::{Answered, Import, Read};
 use rule::Allowed;
 
@@ -51,6 +52,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("core.pager", "cat"),
     ("diff.autoRefreshIndex", "false"),
     ("diff.external", ""),
+    ("diff.submodule", "short"),
+    ("stash.showPatch", "false"),
     ("log.showSignature", "false"),
     ("protocol.allow", "never"),
     ("gc.auto", "0"),
@@ -78,7 +81,13 @@ impl Import for Git {
     type Answer = Result<String, Refusal>;
 
     async fn answer(&self, workspace: &Workspace) -> Self::Answer {
-        Runner::new(workspace.root().to_owned())
+        let standing = workspace.gate().permit().standing();
+        if standing.git == Switch::Off {
+            return Err(Refusal::NotAllowed(
+                "The owner has turned git off in /permissions.".into(),
+            ));
+        }
+        Runner::new(workspace.root().to_owned(), standing.secrets)
             .answer(self.args.clone())
             .await
     }
@@ -101,12 +110,16 @@ struct Runner {
     /// The inherited variables, by name.
     inherited: Vec<(&'static str, OsString)>,
     patience: Duration,
+    /// What git shows the agent nothing of.
+    secrets: Secrets,
 }
 
-/// What one git process runs: the host's own two questions, or the agent's checked command.
+/// What one git process runs: the host's own questions, or the agent's checked command.
 enum Invocation<'a> {
     Repository,
     Drivers,
+    /// What kind of object a name stands for.
+    Kind(&'a str),
     Agent(&'a Allowed),
 }
 
@@ -121,6 +134,7 @@ impl Invocation<'_> {
                 "--get-regexp",
                 r"^(filter|diff)\.",
             ],
+            Self::Kind(name) => vec!["cat-file", "-t", name],
             Self::Agent(allowed) => allowed.argv().collect(),
         }
     }
@@ -147,7 +161,7 @@ impl Exit {
 }
 
 impl Runner {
-    fn new(root: PathBuf) -> Self {
+    fn new(root: PathBuf, secrets: Secrets) -> Self {
         let inherited = INHERITED
             .iter()
             .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)))
@@ -156,13 +170,25 @@ impl Runner {
             root,
             inherited,
             patience: PATIENCE,
+            secrets,
         }
     }
 
     async fn answer(&self, args: Vec<String>) -> Result<String, Refusal> {
-        let allowed = Allowed::check(args)?;
+        let allowed = Allowed::check(args, &self.secrets)?;
         let deadline = Instant::now() + self.patience;
         let settings = self.settings(deadline).await?;
+        for name in allowed.objects() {
+            let kind = self
+                .run(Invocation::Kind(name), &settings, deadline)
+                .await?;
+            if kind.output.text().trim() == "blob" {
+                return Err(Refusal::NotAllowed(format!(
+                    "{name} is a file's contents by its hash, which does not say what file it \
+                     is; name it as <commit>:<path>."
+                )));
+            }
+        }
         let exit = self
             .run(Invocation::Agent(&allowed), &settings, deadline)
             .await?;

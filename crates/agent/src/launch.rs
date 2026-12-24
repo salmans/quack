@@ -129,9 +129,21 @@ pub struct Launch {
     /// Appended to the agent's system prompt.
     pub prompt: String,
     pub builtins: Vec<Builtin>,
+    /// Globs of the files the agent's own tools are not to read.
+    pub denied: Vec<String>,
 }
 
 impl Launch {
+    fn settings(&self) -> String {
+        let mut settings = serde_json::json!({"autoMemoryEnabled": false});
+        if !self.denied.is_empty() {
+            let rule = |glob: &String| format!("Read({glob})");
+            let rules: Vec<String> = self.denied.iter().map(rule).collect();
+            settings["permissions"] = serde_json::json!({"deny": rules});
+        }
+        settings.to_string()
+    }
+
     /// The arguments to `claude`.
     pub(crate) fn args(&self, tools: &ToolServer) -> Vec<String> {
         let mut builtins: Vec<_> = self.builtins.iter().map(|b| b.name()).collect();
@@ -153,7 +165,7 @@ impl Launch {
             "--setting-sources",
             "project",
             "--settings",
-            r#"{"autoMemoryEnabled":false}"#,
+            &self.settings(),
             "--disable-slash-commands",
             "--system-prompt-snapshot",
             "off",
@@ -212,6 +224,7 @@ mod tests {
             model: Some(Model::new("haiku")),
             prompt: "- Review.".into(),
             builtins: vec![Builtin::Read, Builtin::Grep, Builtin::Glob, Builtin::Read],
+            denied: Vec::new(),
         }
     }
 
@@ -283,6 +296,18 @@ mod tests {
             !args
                 .iter()
                 .any(|arg| arg == "--allowedTools" || arg == "--model")
+        );
+    }
+
+    #[test]
+    fn a_file_kept_from_the_agent_is_a_rule_of_its_settings() {
+        let launch = Launch {
+            denied: vec!["**/.env".into()],
+            ..launch(Session::New(SessionId::random()))
+        };
+        assert_eq!(
+            launch.settings(),
+            r#"{"autoMemoryEnabled":false,"permissions":{"deny":["Read(**/.env)"]}}"#
         );
     }
 

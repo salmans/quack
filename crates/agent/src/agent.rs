@@ -355,6 +355,7 @@ mod tests {
             model: None,
             prompt: String::new(),
             builtins: vec![],
+            denied: vec![],
         };
         assert!(matches!(
             Agent::start(&launch, &tools().await),

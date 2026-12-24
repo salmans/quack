@@ -10,6 +10,7 @@ mod following;
 mod handover;
 mod live;
 mod notes;
+mod permitting;
 mod review;
 mod settings;
 
@@ -87,6 +88,7 @@ pub(super) type Channel = (mpsc::UnboundedSender<Input>, mpsc::UnboundedReceiver
 pub(super) struct Bench {
     pub(super) core: Core,
     inputs: mpsc::UnboundedReceiver<Input>,
+    pub(super) inbox: mpsc::UnboundedSender<Input>,
     pub(super) shelf: Shelf,
 }
 
@@ -183,6 +185,7 @@ impl Bench {
             inbox: inbox.clone(),
         };
         let errands = inbox.clone();
+        let own = inbox.clone();
         let talk = Talk::spawn(agent, restart, id, move |news| {
             inbox.send(Input::Agent(news)).unwrap();
         });
@@ -218,6 +221,7 @@ impl Bench {
         Bench {
             core,
             inputs,
+            inbox: own,
             shelf,
         }
     }

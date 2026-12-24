@@ -4,21 +4,25 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::bindings::quack::workspace::files::{Failure, Span};
+use crate::permit::{Gate, Want};
 use crate::read::{Answered, Import, Read};
 
-/// A read-only view of the directory under review.
+/// A read-only view of the directory under review, and of what else the owner lets the agent
+/// read.
 #[derive(Debug, Clone)]
 pub struct Workspace {
     root: PathBuf,
+    gate: Gate,
 }
 
-// A path that resolved to an existing file under the root.
-struct Inside(PathBuf);
+/// A path to be read: one the gate let through, or one the owner is shown.
+pub(crate) struct Open(pub(crate) PathBuf);
 
 impl Workspace {
     pub fn open(root: impl AsRef<Path>) -> io::Result<Self> {
         Ok(Self {
             root: root.as_ref().canonicalize()?,
+            gate: Gate::default(),
         })
     }
 
@@ -26,6 +30,7 @@ impl Workspace {
     pub(crate) fn recorded(root: &Path) -> Self {
         Self {
             root: root.to_owned(),
+            gate: Gate::default(),
         }
     }
 
@@ -33,19 +38,37 @@ impl Workspace {
         &self.root
     }
 
-    /// Every line of a file, for showing code.
+    pub(crate) fn gate(&self) -> &Gate {
+        &self.gate
+    }
+
+    /// The same view, through this gate.
+    pub(crate) fn through(&self, gate: Gate) -> Self {
+        Self {
+            root: self.root.clone(),
+            gate,
+        }
+    }
+
+    /// Every line of a file, for showing it to the owner, whom nothing is kept from.
     pub async fn lines(&self, path: &str) -> Result<Vec<String>, Failure> {
-        let text = self.text(&self.resolve(path).await?).await?;
+        self.split(&Open(self.root.join(path))).await
+    }
+
+    async fn split(&self, file: &Open) -> Result<Vec<String>, Failure> {
+        let text = self.text(file).await?;
         Ok(text.lines().map(str::to_owned).collect())
     }
 
     async fn line_count(&self, path: &str) -> Result<u32, Failure> {
-        let text = self.text(&self.resolve(path).await?).await?;
+        let text = self.text(&self.resolve(path, Want::Read).await?).await?;
         Ok(count(&text))
     }
 
     async fn read(&self, span: &Span) -> Result<Vec<String>, Failure> {
-        let mut lines = self.lines(&span.path).await?;
+        let mut lines = self
+            .split(&self.resolve(&span.path, Want::Read).await?)
+            .await?;
         let total = u32::try_from(lines.len()).unwrap_or(u32::MAX);
         if span.first == 0 || span.first > span.last || span.last > total {
             return Err(Failure::OutOfRange(total));
@@ -54,22 +77,34 @@ impl Workspace {
         Ok(lines.split_off(span.first as usize - 1))
     }
 
-    async fn resolve(&self, path: &str) -> Result<Inside, Failure> {
-        let relative = Path::new(path);
-        if !confined(relative) {
-            return Err(Failure::OutsideWorkspace);
+    /// The file or directory at `path`, once the gate has let the agent have it.
+    pub(crate) async fn resolve(&self, path: &str, want: Want) -> Result<Open, Failure> {
+        let asked = Path::new(path);
+        let full = match tokio::fs::canonicalize(self.root.join(asked)).await {
+            Ok(full) => full,
+            // What is missing outside the root is not told from what is there.
+            Err(_) if !confined(asked) && !asked.starts_with(&self.root) => {
+                return Err(Failure::OutsideWorkspace);
+            }
+            Err(error) => return Err(failure(error)),
+        };
+        // A link is judged by its own name and by what it leads to.
+        if self.gate.keeps(&self.root, &self.root.join(asked)) {
+            return Err(Failure::Kept);
         }
-        let full = tokio::fs::canonicalize(self.root.join(relative))
-            .await
-            .map_err(failure)?;
-        // A symlink may still point outside.
-        if !full.starts_with(&self.root) {
-            return Err(Failure::OutsideWorkspace);
-        }
-        Ok(Inside(full))
+        self.gate.pass(&self.root, &full, want).await?;
+        Ok(Open(full))
     }
 
-    async fn text(&self, file: &Inside) -> Result<String, Failure> {
+    /// A path as the agent is told it: relative to the root when it is under it.
+    pub(crate) fn shown(&self, path: &Path) -> String {
+        path.strip_prefix(&self.root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
+    async fn text(&self, file: &Open) -> Result<String, Failure> {
         let bytes = tokio::fs::read(&file.0).await.map_err(failure)?;
         String::from_utf8(bytes).map_err(|_| Failure::NotText)
     }
@@ -199,9 +234,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lines_fail_as_reads_do() {
+    async fn the_owner_is_shown_any_file_that_is_text() {
         let (_dir, ws) = workspace();
-        assert_eq!(ws.lines("../a.rs").await, Err(Failure::OutsideWorkspace));
+        let secret = ws.root().join(".env");
+        std::fs::write(&secret, "KEY=1\n").unwrap();
+        let whole = secret.display().to_string();
+        assert_eq!(ws.lines(&whole).await, Ok(vec!["KEY=1".to_owned()]));
         assert_eq!(ws.lines("nope.rs").await, Err(Failure::Missing));
         assert_eq!(ws.lines("sub/b.bin").await, Err(Failure::NotText));
         assert_eq!(ws.lines("sub").await, Err(Failure::Unreadable));
@@ -235,10 +273,7 @@ mod tests {
             ws.line_count("sub/../../a.rs").await,
             Err(Failure::OutsideWorkspace)
         );
-        assert_eq!(
-            ws.line_count("/etc/hosts").await,
-            Err(Failure::OutsideWorkspace)
-        );
+        assert_eq!(ws.line_count("/etc/hosts").await, Err(Failure::Refused));
     }
 
     #[cfg(unix)]
@@ -247,7 +282,7 @@ mod tests {
         let (dir, ws) = workspace();
         let outside = tempfile::NamedTempFile::new().unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
-        assert_eq!(ws.line_count("link").await, Err(Failure::OutsideWorkspace));
+        assert_eq!(ws.line_count("link").await, Err(Failure::Refused));
     }
 
     #[tokio::test]
@@ -275,5 +310,27 @@ mod tests {
         std::fs::write(&file, "secret\n").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert_eq!(ws.line_count("locked.rs").await, Err(Failure::Unreadable));
+    }
+
+    #[tokio::test]
+    async fn a_secret_is_kept_under_any_name_that_leads_to_it() {
+        let (dir, ws) = workspace();
+        std::fs::write(dir.path().join(".env"), "KEY=1\n").unwrap();
+        assert_eq!(ws.line_count(".env").await, Err(Failure::Kept));
+        assert_eq!(ws.line_count("./sub/../.env").await, Err(Failure::Kept));
+        let whole = ws.root().join(".env").display().to_string();
+        assert_eq!(ws.line_count(&whole).await, Err(Failure::Kept));
+        #[cfg(unix)]
+        {
+            let link = |to: &str, from: &str| {
+                std::os::unix::fs::symlink(dir.path().join(to), dir.path().join(from)).unwrap();
+            };
+            link(".env", "plain.txt");
+            link("a.rs", "server.pem");
+            assert_eq!(ws.line_count("plain.txt").await, Err(Failure::Kept));
+            assert_eq!(ws.line_count("server.pem").await, Err(Failure::Kept));
+        }
+        let inside = ws.root().join("a.rs").display().to_string();
+        assert_eq!(ws.line_count(&inside).await, Ok(3));
     }
 }

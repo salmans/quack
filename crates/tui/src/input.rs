@@ -5,6 +5,7 @@ use ratatui::crossterm::event::{KeyEvent, KeyEventKind, MouseButton, MouseEvent,
 use ratatui::layout::Position;
 
 use crate::arrangement::{Arrangement, Change};
+use crate::asking::Answer;
 use crate::board::{Board, Code, Items, row};
 use crate::conversation::{Opener, Way};
 use crate::draft::Direction;
@@ -67,6 +68,10 @@ pub enum Intent {
     Yank,
     /// Show the settings, with [`Screen::tune`].
     Settings,
+    /// Show what the agent may reach, with [`Screen::tune`].
+    Permissions,
+    /// The owner's answer to the question of [`Screen::question`].
+    Answer(Answer),
     /// Turn the setting of this name, and show what came of it with [`Screen::tune`] or
     /// [`Screen::untuned`].
     Tune(String, Turn),
@@ -139,6 +144,11 @@ impl Screen {
                 MouseEventKind::Down(MouseButton::Left) => self.tap(at),
                 _ => None,
             };
+        }
+        if let MouseEventKind::Down(MouseButton::Left) = mouse.kind
+            && let Some(intent) = self.asked(at)
+        {
+            return intent;
         }
         let scroll = match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => None,
@@ -235,6 +245,10 @@ impl Screen {
             Op::Panes => self.list(),
             Op::Help => self.help(),
             Op::Settings => return Some(Intent::Settings),
+            Op::Permissions => return Some(Intent::Permissions),
+            Op::AllowOnce | Op::AllowSession | Op::AllowAlways | Op::Deny => {
+                return self.answer(op);
+            }
             Op::Search => self.seek(Seek::Next),
             Op::SearchBack => self.seek(Seek::Previous),
             Op::Visit => self.visit(),

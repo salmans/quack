@@ -7,10 +7,12 @@ use wasmtime::component::{Accessor, HasData};
 use crate::bindings::quack::workspace::files::{self, Failure, Span};
 use crate::bindings::quack::workspace::forge::{self, Source};
 use crate::bindings::quack::workspace::history::{self, Refusal};
+use crate::bindings::quack::workspace::search;
 use crate::files::{LineCount, Lines, Workspace};
 use crate::forge::{Checkout, Get};
 use crate::history::Git;
 use crate::log;
+use crate::search::{Glob, Grep};
 use crate::session::{Difference, Divergence};
 
 /// A host import the component may call: what it asks, and how the workspace answers.
@@ -45,6 +47,8 @@ pub(crate) enum Read {
     LineCount(Answered<LineCount>),
     #[serde(rename = "read")]
     Lines(Answered<Lines>),
+    Grep(Answered<Grep>),
+    Glob(Answered<Glob>),
     Git(Answered<Git>),
     Get(Answered<Get>),
     Checkout(Answered<Checkout>),
@@ -56,6 +60,8 @@ impl Read {
         match self {
             Self::LineCount(answered) => shown(&answered.question),
             Self::Lines(answered) => shown(&answered.question),
+            Self::Grep(answered) => shown(&answered.question),
+            Self::Glob(answered) => shown(&answered.question),
             Self::Git(answered) => shown(&answered.question),
             Self::Get(answered) => shown(&answered.question),
             Self::Checkout(answered) => shown(&answered.question),
@@ -191,6 +197,14 @@ impl Reads {
         }
     }
 
+    /// What was asked for, each in a line, without what was answered.
+    pub(crate) fn asked(&self) -> Vec<String> {
+        match self {
+            Self::Closed | Self::Replay(_) => Vec::new(),
+            Self::Live(recorder) => recorder.reads.iter().map(Read::question).collect(),
+        }
+    }
+
     /// The reads to log once the event is over: a live event's; none for a replay, whose reads
     /// are in the log already, unless they were not the ones it asked for.
     pub(crate) fn finish(self) -> Result<Vec<Read>, Difference> {
@@ -256,6 +270,25 @@ impl files::HostWithStore<Reads> for Imports {
         span: Span,
     ) -> wasmtime::Result<Result<Vec<String>, Failure>> {
         ask(accessor, Lines { span }).await
+    }
+}
+
+impl search::Host for Reads {}
+
+impl search::HostWithStore<Reads> for Imports {
+    async fn grep(
+        accessor: &Accessor<Reads, Self>,
+        query: search::Query,
+    ) -> wasmtime::Result<Result<search::Hits, search::Refusal>> {
+        ask(accessor, Grep { query }).await
+    }
+
+    async fn glob(
+        accessor: &Accessor<Reads, Self>,
+        pattern: String,
+        within: Option<String>,
+    ) -> wasmtime::Result<Result<search::Listing, search::Refusal>> {
+        ask(accessor, Glob { pattern, within }).await
     }
 }
 

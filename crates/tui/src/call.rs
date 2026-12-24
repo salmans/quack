@@ -81,6 +81,11 @@ impl Op {
             Op::Reset => Own("reset", Screen),
             Op::Help => Own(help::NAME, Screen),
             Op::Settings => Own("settings", Screen),
+            Op::Permissions => Own("permissions", Screen),
+            Op::AllowOnce => Own("allow", Screen),
+            Op::AllowSession => Own("allow-session", Screen),
+            Op::AllowAlways => Own("allow-always", Screen),
+            Op::Deny => Own("deny", Screen),
             Op::Search => Own("search", Place),
             Op::SearchBack => Own("search-back", Place),
             Op::Prefix

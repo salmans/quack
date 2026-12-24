@@ -9,7 +9,9 @@ wit_bindgen::generate!({
 
 use std::cell::{Cell, RefCell};
 
-use exports::quack::skill::session::{Action, Body, Effect, Guest, Manifest, Pane, Tool, View};
+use exports::quack::skill::session::{
+    Action, Body, Effect, Guest, Manifest, Manner, Pane, Tool, View,
+};
 use quack::workspace::files::{self, Span};
 
 thread_local! {
@@ -26,13 +28,20 @@ impl Guest for Probe {
         Manifest {
             name: "probe".into(),
             prompt: String::new(),
-            tools: ["count", "first", "trap", "first_then_trap"]
-                .map(|name| Tool {
-                    name: name.into(),
-                    description: String::new(),
-                    schema: r#"{"type":"string"}"#.into(),
-                })
-                .to_vec(),
+            tools: [
+                ("count", Manner::Acts),
+                ("first", Manner::Acts),
+                ("trap", Manner::Acts),
+                ("first_then_trap", Manner::Acts),
+                ("peek", Manner::Reads),
+            ]
+            .map(|(name, manner)| Tool {
+                name: name.into(),
+                description: String::new(),
+                schema: r#"{"type":"string"}"#.into(),
+                manner,
+            })
+            .to_vec(),
             commands: Vec::new(),
             builtins: Vec::new(),
             aide: None,
@@ -45,6 +54,9 @@ impl Guest for Probe {
         match tool.as_str() {
             "count" => Ok(calls.to_string()),
             "first" => first(args).await,
+            "peek" => first(args)
+                .await
+                .map(|line| format!("{line}, call {calls}")),
             "trap" => panic!("asked to trap"),
             "first_then_trap" => {
                 let _first = first(args).await;

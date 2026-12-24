@@ -98,13 +98,20 @@ impl Scene {
                 ("HOME", self.home.clone().into_os_string()),
             ],
             patience: PATIENCE,
+            secrets: Secrets::default(),
         }
     }
 
     async fn run(&self, args: &[&str]) -> Result<String, Refusal> {
-        self.git()
-            .answer(args.iter().map(|arg| (*arg).to_owned()).collect())
-            .await
+        self.git().answer(owned(args)).await
+    }
+
+    /// git with nothing kept from the agent, which allows the most commands.
+    fn bare(&self) -> Runner {
+        Runner {
+            secrets: Secrets::new(Vec::new()).unwrap(),
+            ..self.git()
+        }
     }
 
     /// A script that leaves a mark named after it, then copies its file argument or its input.
@@ -147,6 +154,10 @@ impl Scene {
         walk(&self.root, &self.root, &mut entries);
         entries
     }
+}
+
+fn owned(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -241,7 +252,8 @@ async fn review_commands_answer_and_change_nothing() {
         (&["tag"], "v1\n"),
         (&["tag", "-l", "v*"], "v1\n"),
         (&["stash", "list"], "parked"),
-        (&["stash", "show", "-p", "stash@{0}"], "+parked"),
+        (&["stash", "show", "--stat", "stash@{0}"], "b.txt"),
+        (&["diff", "stash@{0}^", "stash@{0}"], "+parked"),
         (&["reflog", "-n", "1"], "HEAD@{0}"),
         (&["reflog", "show", "-n", "1", "feature"], "feature@{0}"),
         (&["log", "--", "--output=out"], ""),
@@ -465,7 +477,7 @@ impl Scene {
         self.restat("b.txt");
         let before = self.snapshot();
         for args in DIFFING {
-            let output = self.run(args).await;
+            let output = self.bare().answer(owned(args)).await;
             assert!(output.is_ok(), "{args:?}: {output:?}");
             assert_eq!(self.marks(), Vec::<String>::new(), "{args:?} ran a program");
             assert!(before == self.snapshot(), "{args:?} changed the repository");
@@ -658,4 +670,68 @@ fn a_capture_stopped_early_says_at_least() {
             .text()
             .starts_with("ab\n[cut] at least 1 more line (at least 3 bytes)")
     );
+}
+
+#[tokio::test]
+async fn no_command_prints_what_a_secret_holds() {
+    const TOKEN: &str = "s3cr3t";
+    let scene = Scene::empty();
+    scene.setup(&["init", "-q", "-b", "main"]);
+    fs::create_dir(scene.root.join("app")).unwrap();
+    scene.write("a.txt", "one\n");
+    scene.write("app/.env", &format!("KEY={TOKEN}\n"));
+    scene.setup(&["add", "."]);
+    scene.setup(&["commit", "-q", "-m", "first"]);
+    scene.write("a.txt", "one\ntwo\n");
+    scene.write("app/.env", &format!("KEY={TOKEN}\nOTHER={TOKEN}\n"));
+    scene.setup(&["commit", "-q", "-a", "-m", "second"]);
+    scene.write("a.txt", "one\ntwo\nthree\n");
+    scene.write("app/.env", &format!("KEY={TOKEN}x\n"));
+    scene.setup(&["stash", "push", "-q"]);
+    scene.write("app/.env", &format!("KEY={TOKEN}y\n"));
+    let blob = scene.setup(&["rev-parse", "HEAD:app/.env"]);
+    let older = scene.setup(&["rev-parse", "HEAD~1:app/.env"]);
+    let (blob, older) = (blob.trim(), older.trim());
+    let range = format!("{older}..{blob}");
+    // Without the secrets in force each of these does print it, so the test is of something.
+    let bare = scene.bare();
+    for args in [
+        &["log", "-p"][..],
+        &["log", "-p", "--all"],
+        &["log", "-p", "--", "app"],
+        &["log", "-L1,1:app/.env"],
+        &["log", "-p", "--follow", "--", "app/.env"],
+        &["show", "HEAD"],
+        &["show", "HEAD", "--", "app"],
+        &["show", "HEAD:app/.env"],
+        &["show", blob],
+        &["show", &blob[..8]],
+        &["show", "stash@{0}"],
+        &["diff"],
+        &["diff", "HEAD~1", "HEAD"],
+        &["diff", "HEAD~1", "HEAD", "--", "app/.env"],
+        &["diff", older, blob],
+        &["diff", &range],
+        &["cat-file", "-p", blob],
+        &["cat-file", "-p", "HEAD:app/.env"],
+        &["blame", "app/.env"],
+        &["grep", TOKEN],
+        &["grep", "-e", TOKEN, "HEAD"],
+        &["grep", TOKEN, "HEAD:app/.env"],
+        &["grep", TOKEN, blob],
+        &["stash", "show", "-p"],
+        &["stash", "list", "-p"],
+        &["reflog", "-p"],
+    ] {
+        let args = owned(args);
+        let printed = bare.answer(args.clone()).await.unwrap();
+        assert!(printed.contains(TOKEN), "{args:?} printed {printed}");
+        match scene.git().answer(args.clone()).await {
+            Ok(printed) => assert!(!printed.contains(TOKEN), "{args:?} printed {printed}"),
+            Err(refusal) => assert!(matches!(refusal, Refusal::NotAllowed(_)), "{refusal:?}"),
+        }
+    }
+    // The rest of a change is still shown.
+    let shown = scene.run(&["show", "HEAD"]).await.unwrap();
+    assert!(shown.contains("+two"), "{shown}");
 }

@@ -163,6 +163,9 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
             "amend_finding",
             "check_premise",
             "where_we_are",
+            "Read",
+            "Grep",
+            "Glob",
             "git",
             "open_pull_request",
             "second_look",
@@ -1102,8 +1105,8 @@ async fn a_path_outside_the_workspace_is_refused() -> Outcome {
             )
             .await?,
         Err(
-            "The file ../review.rs lies outside the workspace. Check the path with Glob and \
-             propose the plan again; paths are relative to the workspace root."
+            "The owner has not let you have ../review.rs; a call of Read on it asks them to. \
+             Check the path with Glob and propose the plan again; paths are relative to the workspace root."
                 .into()
         )
     );

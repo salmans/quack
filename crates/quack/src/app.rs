@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 use agent::{Agent, Launch, ToolServer};
-use host::{Runtime, Session};
+use host::{Caller, Runtime, Session};
 use tokio::sync::mpsc;
 
 use crate::arrangement::Place;
@@ -22,7 +22,7 @@ use crate::shell::{self, Interrupt};
 use crate::standing::{Standing, Terminal};
 use crate::store::{self, Store};
 use crate::talk::Talk;
-use crate::terms::Terms;
+use crate::terms::{Kit, Terms};
 use tui::{Colour, Depth, Duck, Theme};
 
 /// Carries out the command line and says what to tell the owner at the end.
@@ -129,12 +129,18 @@ async fn start(
         .read()
         .await
         .map_err(|unread| Failure::Notes(id, unread))?;
-    let terms = Terms::read(&manifest).map_err(Failure::Manifest)?;
+    let terms = Terms::read(&manifest, settings.reads.value, &settings.never.value)
+        .map_err(Failure::Manifest)?;
     let opening = opening
         .at(settings.blind.value.command(), &manifest)
         .at(Some(settings.depth.value.word()), &manifest);
     let (inbox, mut inputs) = mpsc::unbounded_channel();
-    let tools = ToolServer::start(terms.tools.clone(), core::serve(inbox.clone()))
+    let serve = |caller: Caller, kit: &Kit| {
+        let reader = session.reader(caller, core::asker(caller, inbox.clone()));
+        core::serve(inbox.clone(), reader, kit.reading.clone())
+    };
+    let serving = serve(Caller::Agent, &terms.kit);
+    let tools = ToolServer::start(terms.kit.tools.clone(), serving)
         .await
         .map_err(|e| Failure::Agent(id, e))?;
     let conversation = match opening {
@@ -155,10 +161,10 @@ async fn start(
     let aide = match (&terms.aide, &settings.aide.value) {
         (Some(errands), settings::Aide::Runs(model)) => {
             let heard = inbox.clone();
-            let serve = core::serve(inbox.clone());
+            let serving = serve(Caller::Aide, &errands.kit);
             let aide = agent::SessionId::random();
             let launch = errands.launch(&repo, aide, model.clone(), &tui::help(&manifest));
-            let tools = ToolServer::start(errands.tools.clone(), serve)
+            let tools = ToolServer::start(errands.kit.tools.clone(), serving)
                 .await
                 .map_err(|e| Failure::Agent(id, e))?;
             let agent = Agent::start(&launch, &tools).map_err(|e| Failure::Agent(id, e))?;

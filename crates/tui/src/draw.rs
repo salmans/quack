@@ -11,6 +11,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Widget};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::Column;
+use crate::asking;
 use crate::board::{self, Board, Code, Items, News, Prose, Shown, line, row};
 use crate::conversation::{Agent, Scroll, place};
 use crate::cue;
@@ -190,6 +191,7 @@ fn whole(buf: &mut Buffer, areas: &Areas, screen: &Screen) -> Option<Position> {
     light(buf, areas, screen);
     hint(buf, areas.hint, screen);
     let cursor = input(buf, areas.input, screen);
+    asking::draw(buf, screen);
     match screen.tuning {
         Some(_) => tuning::draw(buf, screen),
         None => cursor,
@@ -1519,8 +1521,8 @@ fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
     let right_width = u16::try_from(right.width())
         .unwrap_or(area.width)
         .min(area.width);
-    let name = match screen.tuning {
-        Some(_) => tuning::SETTINGS,
+    let name = match &screen.tuning {
+        Some(tuning) => tuning.title.as_str(),
         None => screen.focus.name(&screen.panes),
     };
     let mut left = vec![

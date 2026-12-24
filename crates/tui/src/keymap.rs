@@ -37,6 +37,8 @@ pub(crate) enum Context {
     Tuning,
     /// The keys that arrange the screen, wherever the focus is.
     Arrange,
+    /// An agent waits for the owner's leave.
+    Asked,
 }
 
 impl Context {
@@ -50,6 +52,7 @@ impl Context {
                 | Context::Changed
                 | Context::Folded
                 | Context::Dug
+                | Context::Asked
         )
     }
 }
@@ -151,6 +154,14 @@ pub(crate) enum Op {
     Help,
     /// Open the settings box.
     Settings,
+    /// Open the permissions box.
+    Permissions,
+    /// Let the agent have what it asks for: this once, its directory while the session runs, or
+    /// its directory from now on; or do not.
+    AllowOnce,
+    AllowSession,
+    AllowAlways,
+    Deny,
     /// Start a search of the focused pane, or go to the next hit if one is under way. `SearchBack`
     /// does the same backwards.
     Search,
@@ -508,6 +519,10 @@ const KEYMAP: &[Binding] = &[
     after_ctrl_x(C::Arrange, char('}'), Op::Widen, "wider"),
     after_ctrl_x(C::Arrange, char('{'), Op::Narrow, "narrower"),
     after_ctrl_x(C::Arrange, char('+'), Op::Reset, "reset"),
+    bind(C::Asked, meta('1'), Op::AllowOnce, "allow"),
+    also(C::Asked, meta('2'), Op::AllowSession),
+    also(C::Asked, meta('3'), Op::AllowAlways),
+    bind(C::Asked, meta('0'), Op::Deny, "deny"),
     bind(C::Busy, ctrl('c'), Op::Interrupt, "interrupt"),
     bind(C::Folded, ctrl('o'), Op::Unfold, "deeper"),
     bind(C::Dug, meta(','), Op::Back, "back"),
@@ -530,6 +545,7 @@ const KEYMAP: &[Binding] = &[
     // The hint line has no room for the help either: the opening names its command.
     also_after_ctrl_x(C::Global, char('?'), Op::Help),
     also_after_ctrl_x(C::Global, char(','), Op::Settings),
+    also_after_ctrl_x(C::Global, char('.'), Op::Permissions),
     after_ctrl_x(C::Global, ctrl('c'), Op::Quit, "quit"),
     // The hint line has no room for these everywhere: the code pane names the first, and the
     // notice of a bookmark set names the two that go through them.
@@ -555,7 +571,7 @@ pub(crate) struct Told {
 }
 
 /// The states the help tells of, in its order, each with the contexts whose keys it lists.
-const GUIDE: [(&str, &[Context]); 14] = [
+const GUIDE: [(&str, &[Context]); 15] = [
     (
         "Everywhere",
         &[
@@ -568,6 +584,7 @@ const GUIDE: [(&str, &[Context]); 14] = [
         ],
     ),
     ("While your editor follows the code", &[C::Following]),
+    ("While an agent asks for your leave", &[C::Asked]),
     ("A search", &[C::Searching]),
     ("The input line", &[C::Input]),
     ("A command in the input line", &[C::CommandLine]),
@@ -579,7 +596,7 @@ const GUIDE: [(&str, &[Context]); 14] = [
     ("A pane of text", &[C::Prose]),
     ("The conversation", &[C::Conversation]),
     ("Any pane, and the pane list", &[C::Pane, C::List]),
-    ("The settings box", &[C::Tuning]),
+    ("The settings and permissions boxes", &[C::Tuning]),
 ];
 
 /// Every binding of the table as the help lists it.
@@ -656,6 +673,15 @@ pub(crate) fn about(context: Context, op: Op) -> &'static str {
         (Op::Yank, C::Tuning) => "adds the clipboard's text to the value typed",
         (Op::Cancel, C::Tuning) => "leaves the text or the colours, or closes the box",
         (Op::Settings, _) => "opens the settings box, to see and change every setting",
+        (Op::Permissions, _) => {
+            "opens the permissions box, to see and change what the agent may reach"
+        }
+        (Op::AllowOnce, _) => "lets the agent have what it asks for, this once",
+        (Op::AllowSession, _) => {
+            "lets the agent have the whole directory the box names, while the session runs"
+        }
+        (Op::AllowAlways, _) => "lets the agent have that directory from now on",
+        (Op::Deny, _) => "does not let the agent have what it asks for",
         (Op::NextPane, _) => "goes to the next pane, the conversation or the input line",
         (Op::PrevPane, _) => "goes to the one before",
         (Op::Prefix, _) => "begins a chord; the hint line then shows the keys that end it",

@@ -5,6 +5,7 @@ use host::{Body, Command, Gauge, Manifest, Remark, Span, View};
 use ratatui::layout::Rect;
 
 use crate::arrangement::{Arrangement, Zoom};
+use crate::asking::Question;
 use crate::board::{Board, Items, PaneId, Shown};
 use crate::call;
 use crate::conversation::{Agent, Conversation, Entry, Opener, Rows, Transcript};
@@ -66,6 +67,8 @@ pub struct Screen {
     pub(crate) moving: Moving,
     /// The settings box, while it is open.
     pub(crate) tuning: Option<Tuning>,
+    /// What an agent waits for the owner's leave for.
+    pub(crate) question: Option<Question>,
 }
 
 /// How often the caller ticks the screen while the agent works.
@@ -113,6 +116,7 @@ impl Screen {
             selection: None,
             moving: Moving::default(),
             tuning: None,
+            question: None,
         }
     }
 
@@ -491,6 +495,9 @@ impl Screen {
         };
         if *focus != Focus::Input {
             contexts.push(Context::Pane);
+        }
+        if self.question.is_some() {
+            contexts.push(Context::Asked);
         }
         if self.conversation.agent != Agent::Idle {
             contexts.push(Context::Busy);

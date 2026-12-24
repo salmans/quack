@@ -7,7 +7,7 @@ use crate::app::{self, Kept};
 use crate::config;
 use crate::core::Parting;
 use crate::editor::Editor;
-use crate::settings::{Key, Source, Values};
+use crate::settings::{Group, Key, Source, Values};
 
 use agent::Script;
 use ratatui::crossterm::event::KeyCode;
@@ -54,7 +54,8 @@ async fn a_mistake_in_the_config_file_stops_quack_with_one_sentence() {
         failure.to_string(),
         format!(
             "The config file {} has a mistake on line 2. There is no setting named \"folow\"; \
-             the settings are model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent and motion.",
+             the settings are model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent, \
+             motion, reads, code, outside, folders, never, git and github.",
             path.display()
         )
     );
@@ -85,8 +86,10 @@ async fn the_settings_box_changes_a_setting_at_once_and_keeps_it_in_the_file() {
     bench.line("/settings").await;
     let shown = bench.text();
     assert!(shown.contains("─ settings"), "{shown}");
-    for name in Key::ALL.map(Key::name) {
-        assert!(shown.contains(name), "{name}\n{shown}");
+    for key in Key::ALL {
+        let named = format!("  {} ", key.name());
+        let listed = shown.contains(&named) || shown.contains(&format!("▸ {} ", key.name()));
+        assert_eq!(listed, key.group() == Group::Settings, "{named}\n{shown}");
     }
     let file = bench.shelf.config();
     // The theme is the third row; its next value is light.

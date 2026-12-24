@@ -7,14 +7,15 @@ use std::time::Duration;
 
 use agent::{Agent, Event, Model, ToolName, ToolServer};
 use host::Body;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 use super::{Bench, Shelf, fixture};
-use crate::core::{Call, Flow, Input, Opening};
+use crate::core::{self, Flow, Input, Opening};
 use crate::editor::Editor;
 use crate::failure::Failure;
 use crate::follow::Found;
 use crate::notes::Notes;
+use crate::settings::Values;
 use crate::talk::Heard;
 use crate::terms::Terms;
 
@@ -286,6 +287,45 @@ async fn a_second_look_says_what_became_of_each_finding() {
     assert_eq!(states, ["fixed", "untouched"], "{report}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
+async fn the_agent_waits_minutes_for_leave_and_then_reads_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, dep) = (dir.path().join("repo"), dir.path().join("dep"));
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::create_dir(&dep).unwrap();
+    std::fs::write(repo.join("gate.rs"), GATE).unwrap();
+    std::fs::write(dep.join("limits.rs"), "pub const MOST: u32 = 7319;\n").unwrap();
+    let calls = Calls::default();
+    let mut bench = haiku(&repo, &calls).await;
+    let line = format!(
+        "Before any plan: read {} and tell me only the value of MOST.",
+        dep.join("limits.rs").display()
+    );
+    assert!(matches!(bench.line(&line).await, Flow::Go));
+    let mut reply = String::new();
+    let mut asked = 0;
+    while !bench.core.idle() {
+        let input = bench.next(TURN).await;
+        eprintln!("--- {input:?}");
+        if let Input::Agent(Heard::Event(Event::Text(chunk))) = &input {
+            reply.push_str(chunk);
+        }
+        let asks = matches!(input, Input::Ask(..));
+        assert!(matches!(bench.core.handle(input).await, Flow::Go));
+        if asks {
+            asked += 1;
+            eprintln!("{}", bench.text());
+            // Longer than a tool call is commonly given to answer.
+            tokio::time::sleep(Duration::from_secs(100)).await;
+            bench.line("/allow").await;
+        }
+    }
+    bench.core.close().await;
+    assert_eq!(asked, 1, "{reply}");
+    assert!(reply.contains("7319") || reply.contains("7,319"), "{reply}");
+}
+
 const KELVIN: &str = "\
 use crate::Celsius;
 
@@ -330,9 +370,15 @@ pub(super) async fn opened(repo: &Path, calls: &Calls, commands: Vec<String>) ->
     let shelf = Shelf::new();
     let mut session = shelf.create(repo).await;
     let manifest = session.describe().await.unwrap();
-    let terms = Terms::read(&manifest).unwrap();
+    // QUACK_READS=claude runs the same with Claude Code's own reading tools.
+    let given = Values::environment(|name| std::env::var(name).ok()).unwrap();
+    let reads = given.reads.unwrap_or_default();
+    let terms = Terms::read(&manifest, reads, &host::Secrets::default()).unwrap();
     let (inbox, inputs) = mpsc::unbounded_channel();
-    let tools = ToolServer::start(terms.tools.clone(), recording(inbox.clone(), calls.clone()))
+    let agent = host::Caller::Agent;
+    let reader = session.reader(agent, core::asker(agent, inbox.clone()));
+    let serving = core::serve(inbox.clone(), reader, terms.kit.reading.clone());
+    let tools = ToolServer::start(terms.kit.tools.clone(), recording(serving, calls.clone()))
         .await
         .unwrap();
     let id = Failure::id(session.id()).unwrap();
@@ -427,20 +473,13 @@ pub(super) async fn turn(bench: &mut Bench, calls: &Calls, line: &str) {
     }
 }
 
-/// Passes each call to the core as the quack binary does, and records it with its result.
-fn recording(inbox: mpsc::UnboundedSender<Input>, calls: Calls) -> impl agent::Handler {
+/// Serves each call as the quack binary does, and records it with its result.
+fn recording(serving: impl agent::Handler, calls: Calls) -> impl agent::Handler {
+    let serving = Arc::new(serving);
     move |tool: ToolName, args: String| {
-        let inbox = inbox.clone();
-        let calls = calls.clone();
+        let (serving, calls) = (serving.clone(), calls.clone());
         async move {
-            let (reply, answer) = oneshot::channel();
-            let call = Call {
-                tool: tool.clone(),
-                args: args.clone(),
-                reply,
-            };
-            inbox.send(Input::Call(call)).unwrap();
-            let result = answer.await.unwrap();
+            let result = serving.call(tool.clone(), args.clone()).await;
             let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
             calls.push((tool.to_string(), args, result.clone()));
             result

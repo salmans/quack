@@ -63,7 +63,7 @@ quack check [<session id>] [--accept-divergence]
 ```
 
 - `quack` starts a new session over the directory, the current one by default. The setting flags are
-  `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`, `--changes` and `--depth` (see [Settings](#settings)); `--model` is passed to
+  `--model`, `--follow`, `--theme` and one for each other setting (see [Settings](#settings)); `--model` is passed to
   the agent (`haiku`, `sonnet`, ...).
 - A review is one of two kinds. A code review is of your own code, and its batch is your action items. A PR
   review is of someone else's change, and its batch is feedback for its author: the agent gives each finding a
@@ -98,25 +98,25 @@ quack check [<session id>] [--accept-divergence]
 
 ### Settings
 
-Eleven settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
-`changes`, `depth`, `aide`, `blind`, `accent` and `motion`. Each is taken from the first of these that gives it, most specific first:
+These settings stand from session to session: `model`, `follow`, `theme`, `highlight`, `zoom`,
+`changes`, `depth`, `aide`, `blind`, `accent`, `motion` and `reads`, and what the agent may reach, `code`,
+`outside`, `folders`, `never`, `git` and `github` (see [What the agent may reach](#what-the-agent-may-reach)). Each is taken from the first of these that gives it, most specific first:
 
-1. the command-line flag: `--model`, `--follow`, `--theme`, `--highlight`, `--zoom`,
-   `--changes`, `--depth`, `--aide`, `--blind`, `--accent`, `--motion`;
+1. the command-line flag, which is `--` and the setting's name, such as `--model`;
 2. what is remembered with the session, on resume: the model and the follow choice are remembered
    whenever a flag gives them, and the follow choice also when `C-x C-e` changes it (the theme, the highlight, the zoom and the marks on changes belong to your
    terminal and your editor, not to the session, and the depth is said to a review once, when it
    starts, so they are not remembered);
-3. the environment variable: `QUACK_MODEL`, `QUACK_FOLLOW`, `QUACK_THEME`, `QUACK_HIGHLIGHT`,
-   `QUACK_ZOOM`, `QUACK_CHANGES`, `QUACK_DEPTH`, `QUACK_AIDE`, `QUACK_BLIND`, `QUACK_ACCENT`,
-   `QUACK_MOTION` (one set to nothing counts as unset);
+3. the environment variable, which is `QUACK_` and the setting's name in capitals, such as
+   `QUACK_MODEL` (one set to nothing counts as unset);
 4. the config file, `$XDG_CONFIG_HOME/quack/config.toml` (by default `~/.config/quack/config.toml`);
 5. quack's default: the agent's own model, Emacs when its server answers, the theme `COLORFGBG`
    suggests, a highlight derived from your Emacs theme, a zoom on the feedback and the batch,
    marks on what a change altered, a standard review, an aide on `haiku`, the agent's read shown at
-   once, the sky-blue accent, and motion on.
+   once, the sky-blue accent, motion on, the code read with quack's tools, and an agent that reads the
+   code, its history and GitHub, asks about files elsewhere and is given no credentials.
 
-`/settings` (or `C-x ,`) opens a box over the review with every setting, its value and where the value comes
+`/settings` (or `C-x ,`) opens a box over the review with every setting but the permissions, its value and where the value comes
 from, and changes them there:
 
 - `C-n` and `C-p` (or the arrows, or a click) go from setting to setting, and what the selected one does is
@@ -170,13 +170,79 @@ does and the values it takes, and prints its path when the editor exits:
 
 # Whether the screen moves for a moment when the view changes, a piece newly shown glowing, the title of a changed pane lit and a finding that joins the batch celebrated: on or off.
 # motion = "off"
+
+# Whose tools the agent reads the code with: quack, whose every read passes your permissions, or claude, Claude Code's own, which keep to the directory under review and never ask you.
+# reads = "claude"
+
+# Whether the agent reads the code under review: allow, ask or deny.
+# code = "ask"
+
+# Whether the agent reads files outside the directory under review, such as a dependency's source: allow, ask or deny.
+# outside = "deny"
+
+# Directories outside the one under review that the agent reads without asking: whole paths separated by commas, or none.
+# folders = "~/.cargo/registry/src"
+
+# The files the agent is never given, wherever they are, also from git's history: patterns for their names separated by commas, or none.
+# never = ".env, *.pem, secrets"
+
+# Whether the agent reads the repository's history: on or off.
+# git = "off"
+
+# Whether the agent reads pull requests from GitHub, with your sign-in: on or off.
+# github = "off"
 ```
 
-The file is the flat subset of TOML those eleven need: one `key = "value"` per line (double quotes
+The file is the flat subset of TOML those need: one `key = "value"` per line (double quotes
 with TOML's escapes, or single quotes taken as they are), `#` comments and blank lines. A mistake
 in it stops quack at start with one sentence naming the file, the line and what is wrong, an
 unknown key included; a missing file is no mistake. A variable holding a value quack cannot use
 stops it the same way.
+
+### What the agent may reach
+
+The agent has no tools of its own. It reads, searches and lists files, runs read-only git and asks GitHub
+through the review skill, which runs in a WebAssembly sandbox, and the only way out of that sandbox is a
+handful of functions in quack. Each of them checks your permissions first:
+
+| setting | what it covers | at first |
+|---|---|---|
+| `code` | the directory under review | `allow` |
+| `outside` | files anywhere else, such as a dependency's source | `ask` |
+| `folders` | directories elsewhere that are read without asking | `none` |
+| `never` | files the agent is not given, by their names, wherever they are | the usual names of credentials: `.env`, `*.pem`, `.ssh` and the like |
+| `git` | the repository's history | `on` |
+| `github` | pull requests, with your `gh` sign-in | `on` |
+
+`/permissions` (or `C-x .`) shows and changes them in a box that works as the settings box does; a change holds
+at once and is saved in the config file. Its last row, `session`, has what you allowed only for this session;
+`C-d` there takes it back.
+
+When the agent, or the aide, needs something set to `ask`, a box over the input line says who asks and for which
+path, and that agent waits while you go on. What you type still goes to the input line, so nothing is allowed by
+accident:
+
+| key | command | |
+|---|---|---|
+| `M-1` | `/allow` | this once |
+| `M-2` | `/allow-session` | the whole project the file is in, or its directory when it is in none, while the session runs |
+| `M-3` | `/allow-always` | the same from now on, by adding it to `folders` |
+| `M-0` | `/deny` | no |
+
+A click on a line of the box does the same. Your home directory and anything above it can be allowed only once at
+a time.
+
+A name in `never` is a pattern without regard to case (`*.pem`, `config/*.yml`), and a directory is kept with all
+that is in it. It comes before every other permission. It holds for git as well: diffs, logs and searches leave
+those files out, and a command that names one, or that cannot leave them out, is refused. It goes by names, so a
+credential in a file with an ordinary name is not caught. You are still shown any file yourself.
+
+Every read is written to `access.jsonl` in the session's directory: when, by which agent, what it asked for and
+what you answered, without what the files said.
+
+`reads = "claude"`, in `/settings`, goes back to Claude Code's own tools for reading, from the next start. They
+keep to the directory under review by Claude Code's rules: `code`, `outside` and `folders` do not reach them,
+`never` is passed on as deny rules, and their reads are not in `access.jsonl`.
 
 ### Notes
 
@@ -452,6 +518,7 @@ line starts with the focused pane's name and lists the keys that work there.
 | `C-x C-f` in code | opens the line in `$VISUAL` or `$EDITOR` |
 | `M-.` in code, `C-f` `C-b`, `RET` | points at a name on the line and digs into it; `M-,` goes back (see Digging deeper, and bookmarks) |
 | `C-x '`, `C-x ]`, `C-x [` | sets or removes a bookmark on the line, goes to the next one, the previous one |
+| `M-1`, `M-2`, `M-3`, `M-0` | answers an agent that asks for your leave (see [What the agent may reach](#what-the-agent-may-reach)) |
 | `C-c` | interrupts the agent's turn |
 | `C-x C-b` | lists the panes, to show, hide, move or go to any of them (see Arranging the screen) |
 | `C-x C-c` | quits |
@@ -662,7 +729,8 @@ Each crate under `components/` is compiled for `wasm32-unknown-unknown` as a cor
 component imports only what its world names. Building for `wasm32-wasip2` instead pulls in about fifteen
 `wasi:cli`, `wasi:io` and `wasi:clocks` imports through the standard library, which would break capability
 by import. `wac plug` then plugs `batch`, `walker`, `feedback` and `github` into `review`; the result
-imports only `quack:workspace/files`, `quack:workspace/history` and `quack:workspace/forge` and exports only
+imports only `quack:workspace/files`, `quack:workspace/search`, `quack:workspace/history` and
+`quack:workspace/forge` and exports only
 `quack:skill/session`. Everything that is GitHub's lives in the `github` component, which alone calls
 `forge`: the host only makes the GET it is asked for, of a repository's path, and the fetch and checkout.
 

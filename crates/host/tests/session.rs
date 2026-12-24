@@ -1,9 +1,11 @@
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use host::{
-    Action, Difference, Divergence, During, Effect, Error, Header, Runtime, Session, Workspace,
+    Action, Asker, Caller, Difference, Divergence, During, Effect, Error, Header, Leave,
+    Permissions, Request, Runtime, Session, Workspace,
 };
 use tempfile::TempDir;
 
@@ -537,5 +539,123 @@ async fn the_code_pane_reads_through_the_workspace() -> Outcome {
         session.workspace().lines("notes.txt").await,
         Ok(vec!["alpha".to_owned(), "beta".to_owned()])
     );
+    Ok(())
+}
+
+/// An asker that hands each request to the test.
+fn asking() -> (Asker, Arc<Mutex<Vec<Request>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let heard = asked.clone();
+    let asker: Asker = Arc::new(move |request| {
+        heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request);
+    });
+    (asker, asked)
+}
+
+async fn first(asked: &Mutex<Vec<Request>>) -> Request {
+    loop {
+        let next = asked.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        if let Some(request) = next {
+            return request;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_reading_call_runs_beside_the_session_and_leaves_no_trace_in_it() -> Outcome {
+    let fixture = Fixture::new()?;
+    let mut session = fixture.create().await?;
+    session.call("count", "").await??;
+    let (asker, _) = asking();
+    let reader = session.reader(Caller::Agent, asker);
+    // Each call is the first its instance takes.
+    for _ in 0..2 {
+        assert_eq!(
+            reader.call("peek", "notes.txt").await?,
+            Ok("alpha, call 1".into())
+        );
+    }
+    assert_eq!(fixture.lines()?.len(), 1);
+    assert_eq!(session.call("count", "").await?, Ok("2".into()));
+    // What was read is written down, and not what it said.
+    let access = std::fs::read_to_string(fixture.sessions().join("access.jsonl"))?;
+    assert_eq!(access.lines().count(), 2);
+    assert!(
+        access.contains("notes.txt") && access.contains("agent"),
+        "{access}"
+    );
+    assert!(!access.contains("alpha"), "{access}");
+    drop(session);
+    let mut again = Session::open(&fixture.runtime, fixture.sessions(), Divergence::Refuse).await?;
+    assert_eq!(again.call("count", "").await?, Ok("3".into()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reading_call_waits_for_the_owner_while_the_session_goes_on() -> Outcome {
+    let fixture = Fixture::new()?;
+    let outside = fixture.dir.path().join("dep");
+    std::fs::create_dir(&outside)?;
+    std::fs::write(outside.join("lib.rs"), "beyond\n")?;
+    let path = outside.join("lib.rs").canonicalize()?;
+    let peeked = path.display().to_string();
+    let mut session = fixture.create().await?;
+    let (asker, asked) = asking();
+    let reader = session.reader(Caller::Aide, asker);
+    let peek = || {
+        let (reader, path) = (reader.clone(), peeked.clone());
+        tokio::spawn(async move { reader.call("peek", &path).await })
+    };
+
+    let waiting = peek();
+    let request = first(&asked).await;
+    assert_eq!(request.path, path);
+    assert_eq!(session.call("count", "").await?, Ok("1".into()));
+    assert!(!waiting.is_finished());
+    request.refuse();
+    assert_eq!(waiting.await??, Err("Failure::Refused".into()));
+
+    let waiting = peek();
+    first(&asked).await.allow();
+    assert_eq!(waiting.await??, Ok("beyond, call 1".into()));
+
+    // An event cannot wait for the owner, so it is held to what was granted.
+    assert_eq!(
+        session.call("first", &peeked).await?,
+        Err("Failure::Refused".into())
+    );
+    session.permit().grant(path.parent().unwrap().to_owned());
+    assert_eq!(session.call("first", &peeked).await?, Ok("beyond".into()));
+    assert_eq!(peek().await??, Ok("beyond, call 1".into()));
+    assert!(asked.lock().unwrap().is_empty());
+
+    session.permit().revoke();
+    session.permit().set(Permissions {
+        outside: Leave::Refused,
+        ..Permissions::default()
+    });
+    assert_eq!(peek().await??, Err("Failure::OutsideWorkspace".into()));
+    assert!(asked.lock().unwrap().is_empty());
+    let access = std::fs::read_to_string(fixture.sessions().join("access.jsonl"))?;
+    assert!(access.contains(r#""allowed":false"#) && access.contains(r#""allowed":true"#));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reading_call_that_is_given_up_leaves_a_request_nobody_waits_for() -> Outcome {
+    let fixture = Fixture::new()?;
+    let session = fixture.create().await?;
+    let (asker, asked) = asking();
+    let reader = session.reader(Caller::Agent, asker);
+    let waiting = tokio::spawn(async move { reader.call("peek", "/").await });
+    let request = first(&asked).await;
+    assert!(!request.stale());
+    waiting.abort();
+    let _ended = waiting.await;
+    assert!(request.stale());
     Ok(())
 }

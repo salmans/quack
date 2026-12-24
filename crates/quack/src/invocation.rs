@@ -47,12 +47,21 @@ Setting flags:
                       have given yours; /blind on and /blind off change it while it runs
 --accent <colour>     the colour of the interface's accent, as #rrggbb
 --motion <on|off>     whether the screen moves for a moment when the view changes
+--reads <whose>       whose tools the agent reads the code with: quack, whose every read passes
+                      your permissions, or claude, Claude Code's own
+
+Permission flags, which /permissions shows and changes while the review runs:
+--code <leave>        whether the agent reads the code under review: allow, ask or deny
+--outside <leave>     whether it reads files anywhere else: allow, ask or deny, by default ask
+--folders <paths>     directories elsewhere it reads without asking, separated by commas
+--never <patterns>    the names of files it is never given, such as \".env, *.pem\"
+--git <on|off>        whether it reads the repository's history
+--github <on|off>     whether it reads pull requests from GitHub
 
 Each setting is taken from the first of these that gives it: the flag; what the session
 remembers, on resume (the model and --follow, which are remembered when given); the variable
-QUACK_MODEL, QUACK_FOLLOW, QUACK_THEME, QUACK_HIGHLIGHT, QUACK_ZOOM, QUACK_CHANGES, QUACK_DEPTH,
-QUACK_AIDE, QUACK_BLIND, QUACK_ACCENT or QUACK_MOTION;
-the config file; quack's default.";
+named QUACK_ and the flag's name in capitals, such as QUACK_MODEL; the config file; quack's
+default.";
 
 /// What the command line asks for, parsed once.
 #[derive(Debug, PartialEq)]

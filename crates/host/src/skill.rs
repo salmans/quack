@@ -5,7 +5,7 @@ use wasmtime::{Config, Engine, Store};
 
 use crate::bindings;
 use crate::bindings::exports::quack::skill::session::{Action, Effect, Manifest, View};
-use crate::bindings::quack::workspace::{files, forge, history};
+use crate::bindings::quack::workspace::{files, forge, history, search};
 use crate::error::Error;
 use crate::read::{Imports, Reads};
 
@@ -21,6 +21,7 @@ impl Runtime {
         let engine = Engine::new(&Config::new()).map_err(Error::setup)?;
         let mut linker = Linker::new(&engine);
         files::add_to_linker::<_, Imports>(&mut linker, |reads| reads).map_err(Error::setup)?;
+        search::add_to_linker::<_, Imports>(&mut linker, |reads| reads).map_err(Error::setup)?;
         history::add_to_linker::<_, Imports>(&mut linker, |reads| reads).map_err(Error::setup)?;
         forge::add_to_linker::<_, Imports>(&mut linker, |reads| reads).map_err(Error::setup)?;
         Ok(Self { engine, linker })
@@ -41,6 +42,7 @@ impl Runtime {
 }
 
 /// A compiled component, from which any number of fresh instances start.
+#[derive(Clone)]
 pub(crate) struct Program {
     runtime: Runtime,
     component: Component,
@@ -101,6 +103,19 @@ impl Skill {
             .await
             .and_then(|outcome| outcome)
             .map_err(Error::trapped)
+    }
+
+    /// One call with the component's reads served from `reads`, and what became of them.
+    pub(crate) async fn call_reading(
+        &mut self,
+        tool: &str,
+        args: &str,
+        reads: Reads,
+    ) -> (Result<Result<String, String>, Error>, Reads) {
+        *self.store.data_mut() = reads;
+        let done = self.call(tool, args).await;
+        let reads = std::mem::replace(self.store.data_mut(), Reads::Closed);
+        (done, reads)
     }
 
     pub(crate) async fn act(

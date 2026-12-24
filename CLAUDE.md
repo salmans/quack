@@ -28,7 +28,7 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
 
 - `wit/` is the contract. `wit/deps/skill/skill.wit` is what any skill is to the host: a manifest (prompt,
   tools, commands), `call` for the agent's tool calls, `act` for the owner's actions, `render` for the view
-  (panes as data, and gauges, the status in measures that the interface draws in its place), and effects. `wit/deps/workspace/` is what the host gives a skill: `files`, `history`
+  (panes as data, and gauges, the status in measures that the interface draws in its place), and effects. `wit/deps/workspace/` is what the host gives a skill: `files`, `search`, `history`
   (read-only git) and `forge` (a GET of the forge's API through the owner's `gh`, and a change's commit
   fetched and checked out under `.quack/changes/`). `batch`, `walk`, `feedback` and `change` (a pull request
   opened for review) are the review skill's four inner interfaces.
@@ -48,13 +48,19 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   into a fresh instance and serves those reads back, so replay never touches the repository. A trap is
   recovered by replaying without the trapping event.
   `Session::check` replays without opening the log for writing; `quack check` uses it.
+  A tool's `manner` in the manifest says how it runs: one that `acts` is an event; one that `reads`, or
+  `stands-in` for the agent's own tool, runs through `reader.rs` in a fresh instance beside the session, is no
+  event, and may wait for the owner. `permit.rs` is the one authority on what the agent may reach: every import's
+  answer passes its `Gate`. An event cannot wait, so what would be asked is refused there.
 - `crates/agent` runs `claude -p` with stream-json both ways and serves a skill's tools to it over an
-  in-process MCP server. The agent's built-in tools are limited to Read, Grep, Glob; the flag set and what each
+  in-process MCP server. By default the agent has none of its built-in tools (the skill's stand in for
+  them); `reads = "claude"` gives it Read, Grep, Glob; the flag set and what each
   flag does are in `docs/transport.md`.
 - `crates/tui` is a screen model, a pure `draw`, and key handling that returns intents. One keymap table
   serves the handler, the hint line and the help pane (`help.rs`, the screen's own pane and command). `search.rs` is the search of whichever place has focus. `call.rs` is the one table of which command does what a key's `Op` does, or that none can; a new `Op` needs its row. `cue.rs` is the one table of the marks a line opens with, and
   `message.rs` draws the agent's text with them and its folds; `skill/review.md` tells the agent of the same
   marks, so change them together. `diagram.rs` is the only place that knows the crate that draws Mermaid.
+  `asking.rs` is the question of an agent that waits for the owner's leave, which takes no key that types.
   `motion.rs` is what moves for a moment after the view changes, counted in ticks.
   `sheet.rs` lays a file's lines and the lines a change removed out as rows: the pane scrolls by row, the
   cursor and a marked range stay lines of the file.
@@ -84,6 +90,9 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   wait on an async import; a trap poisons the whole composed instance.
 - Every host import goes through `crates/host/src/read.rs` so that it is recorded and replayed. A new import
   needs an `Import` type, a `Read` variant and an adapter method that calls `ask`, nothing else.
+- A path from the skill reaches the disk only through `Workspace::resolve`; `Workspace::lines` is for the owner's
+  own screen. A git subcommand that prints contents must be told to leave the owner's secrets out, or be refused
+  (`guard` in `rule.rs`).
 - Read-only git is an allowlist (`crates/host/src/history/rule.rs`): an option not listed for a subcommand is
   refused. Adding one means reading that option's documentation for anything that writes or runs a program.
 - Changing the text of a tool reply or a `[tool]` line changes replay outcomes: sessions recorded before it

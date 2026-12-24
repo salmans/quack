@@ -1,4 +1,7 @@
-use std::{collections::HashSet, fmt, future::Future, net::Ipv4Addr, str::FromStr, sync::Arc};
+use std::{
+    collections::HashSet, fmt, future::Future, net::Ipv4Addr, str::FromStr, sync::Arc,
+    time::Duration,
+};
 
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -19,6 +22,9 @@ use crate::Error;
 
 /// The MCP server name; the agent sees each tool as `mcp__skill__<tool>`.
 const SERVER: &str = "skill";
+
+/// How long the agent waits for a tool to answer. A tool may wait for the owner, who may be away.
+const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A tool name: 1 to 64 ASCII letters, digits, `_` or `-`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -168,7 +174,9 @@ impl ToolServer {
 
     /// The `--mcp-config` value that attaches this server.
     pub(crate) fn config(&self) -> String {
-        json!({"mcpServers": {SERVER: {"type": "http", "url": self.0.url}}}).to_string()
+        let server =
+            json!({"type": "http", "url": self.0.url, "timeout": PATIENCE.as_millis() as u64});
+        json!({"mcpServers": {SERVER: server}}).to_string()
     }
 
     /// The names to permit with `--allowedTools`.
@@ -392,6 +400,7 @@ mod tests {
         assert_eq!(server.allowed(), ["mcp__skill__echo", "mcp__skill__fail"]);
         let config: Value = serde_json::from_str(&server.config()).unwrap();
         assert_eq!(config["mcpServers"]["skill"]["url"], json!(server.0.url));
+        assert_eq!(config["mcpServers"]["skill"]["timeout"], json!(86_400_000));
     }
 
     #[tokio::test]

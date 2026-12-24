@@ -5,6 +5,7 @@ use crate::bindings::quack::walk::walker::{self, Stage};
 use crate::bindings::quack::workspace::files::Failure;
 use crate::bindings::quack::workspace::forge;
 use crate::bindings::quack::workspace::history;
+use crate::bindings::quack::workspace::search;
 use crate::change::Baseless;
 use crate::command::{self, Spec};
 use crate::depth::Depth;
@@ -20,6 +21,10 @@ pub(crate) enum Refusal {
     Feedback(reads::Refusal),
     History(history::Refusal),
     Pull(pulls::Refusal),
+    /// The file at this path could not be read for the agent.
+    Unread(String, Failure),
+    /// The file or directory at this path could not be searched.
+    Unsearched(String, search::Refusal),
     UnknownTool {
         name: String,
         known: Vec<&'static str>,
@@ -153,6 +158,8 @@ impl Refusal {
             Self::Feedback(refusal) => feedback(refusal, reader),
             Self::History(refusal) => git(refusal),
             Self::Pull(refusal) => pull(refusal),
+            Self::Unread(path, failure) => unread(&path, failure),
+            Self::Unsearched(path, refusal) => unsearched(&path, refusal),
             Self::Base(baseless) => base(baseless),
             Self::UnknownTool { name, known } => format!(
                 "There is no review tool named \"{name}\". The review tools are {}.",
@@ -444,11 +451,53 @@ fn failure(path: &str, failure: Failure) -> String {
     match failure {
         Failure::Missing => format!("The file {path} does not exist in the workspace."),
         Failure::OutsideWorkspace => format!("The file {path} lies outside the workspace."),
+        Failure::Kept => format!("The owner keeps the file {path} from you."),
+        Failure::Refused => {
+            format!("The owner has not let you have {path}; a call of Read on it asks them to.")
+        }
         Failure::NotText => format!("The file {path} is not a text file."),
         Failure::Unreadable => format!("The file {path} could not be read."),
         Failure::OutOfRange(lines) => {
             format!("The file {path} could not be measured; it has {lines} lines.")
         }
+    }
+}
+
+/// What a reading tool says of a path it could not have, once the owner was asked if they were
+/// to be.
+fn unread(path: &str, failed: Failure) -> String {
+    match failed {
+        Failure::Missing => format!("There is nothing at {path}. Look for it with Glob."),
+        Failure::OutsideWorkspace => format!(
+            "{path} is outside the workspace, where the owner lets you read nothing. Say so if \
+             the review needs it, and go on."
+        ),
+        Failure::Kept => format!(
+            "The owner keeps {path} from you, by its name. Do not look for what it holds \
+             another way; if the review needs it, ask them."
+        ),
+        Failure::Refused => format!(
+            "The owner did not let you have {path}. Go on without it, and do not ask for it \
+             again unless they bring it up."
+        ),
+        Failure::OutOfRange(lines) => {
+            format!("The file {path} has {lines} lines; read from a line in it.")
+        }
+        Failure::Unreadable => {
+            format!("{path} could not be read. If it is a directory, list it with Glob.")
+        }
+        Failure::NotText => failure(path, failed),
+    }
+}
+
+fn unsearched(path: &str, refusal: search::Refusal) -> String {
+    match refusal {
+        search::Refusal::Unreachable(failed) => unread(path, failed),
+        search::Refusal::Malformed(why) => why,
+        search::Refusal::TooSlow(seconds) => format!(
+            "The search ran longer than {seconds} seconds and was stopped. Narrow it with a \
+             path, a glob or a type."
+        ),
     }
 }
 
@@ -738,6 +787,8 @@ mod tests {
             [
                 Failure::Missing,
                 Failure::OutsideWorkspace,
+                Failure::Kept,
+                Failure::Refused,
                 Failure::NotText,
                 Failure::Unreadable,
                 Failure::OutOfRange(3),

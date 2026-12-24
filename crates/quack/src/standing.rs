@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tui::{Colour, Depth, Dial, Duck, Look, Swatch, Takes, Theme};
 
 use crate::config;
-use crate::settings::{Key, Levels, Settings, Source, Values};
+use crate::settings::{Group, Key, Levels, Settings, Source, Values};
 
 /// What the terminal can show, which no setting changes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -86,8 +86,8 @@ impl Standing {
         })
     }
 
-    /// The rows of the settings box.
-    pub(crate) fn dials(&self) -> Vec<Dial> {
+    /// The rows of the box of this group.
+    pub(crate) fn dials(&self, group: Group) -> Vec<Dial> {
         let settings = self.settings();
         let dial = |key: Key| {
             let (value, source) = settings.told(key);
@@ -100,7 +100,8 @@ impl Standing {
                 takes: self.takes(key, &settings),
             }
         };
-        Key::ALL.into_iter().map(dial).collect()
+        let shown = Key::ALL.into_iter().filter(|key| key.group() == group);
+        shown.map(dial).collect()
     }
 
     fn takes(&self, key: Key, settings: &Settings) -> Takes {
@@ -113,7 +114,13 @@ impl Standing {
             Key::Zoom => Takes::Text(words(&["feedback, batch", "feedback", "batch", "none"])),
             Key::Theme => Takes::Word(words(&["dark", "light"])),
             Key::Depth => Takes::Word(words(&["skim", "standard", "thorough"])),
-            Key::Changes | Key::Blind | Key::Motion => Takes::Word(words(&["on", "off"])),
+            Key::Reads => Takes::Word(words(&["quack", "claude"])),
+            Key::Code | Key::Outside => Takes::Word(words(&["allow", "ask", "deny"])),
+            Key::Folders => Takes::Text(words(&["none", "~/.cargo/registry/src"])),
+            Key::Never => Takes::Text(words(&[".env, *.pem", "none"])),
+            Key::Changes | Key::Blind | Key::Motion | Key::Git | Key::GitHub => {
+                Takes::Word(words(&["on", "off"]))
+            }
             Key::Highlight => Takes::Colour {
                 now: look.tint,
                 palette: self.palette(key, look.theme),
@@ -232,7 +239,11 @@ mod tests {
     #[test]
     fn every_value_offered_is_one_its_setting_takes() {
         let standing = standing(PathBuf::new());
-        for (key, dial) in Key::ALL.into_iter().zip(standing.dials()) {
+        let dials = [Group::Settings, Group::Permissions].map(|group| standing.dials(group));
+        let dials: Vec<Dial> = dials.into_iter().flatten().collect();
+        assert_eq!(dials.len(), Key::ALL.len());
+        for dial in dials {
+            let key = Key::find(&dial.name).unwrap();
             let offered = match dial.takes {
                 Takes::Word(offered) | Takes::Text(offered) => offered,
                 Takes::Colour { palette, .. } => {
