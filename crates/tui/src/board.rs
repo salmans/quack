@@ -405,6 +405,16 @@ impl Items {
         done.map(|(_, item)| item.label.clone()).collect()
     }
 
+    /// The ids of the top items of `now` that are not here.
+    pub(crate) fn gained(&self, now: &Outline) -> Vec<String> {
+        let here = |item: &Item| self.items.iter().any(|old| old.id == item.id);
+        let new = now
+            .items
+            .iter()
+            .filter(|item| item.depth == 0 && !here(item));
+        new.map(|item| item.id.clone()).collect()
+    }
+
     /// Whether the item at `n` heads the items after it.
     pub(crate) fn heads(&self, n: usize) -> bool {
         match (self.items.get(n), self.items.get(n + 1)) {

@@ -168,7 +168,7 @@ does and the values it takes, and prints its path when the editor exits:
 # The colour of the interface's accent, in place of the sky blue of the focused pane, the marks and the keys: a colour as #rrggbb.
 # accent = "#ffd700"
 
-# Whether the screen moves for a moment when the view changes, a piece newly shown glowing and the title of a changed pane lit: on or off.
+# Whether the screen moves for a moment when the view changes, a piece newly shown glowing, the title of a changed pane lit and a finding that joins the batch celebrated: on or off.
 # motion = "off"
 ```
 
@@ -615,7 +615,9 @@ From 140x40 on, panes are drawn as rounded boxes; below that, each has a title b
   than the rest of the line.
 - With `motion` on, a piece newly shown glows for half a second and settles into its shade, and the title
   of a pane whose text just changed is lit and fades, which is how a read revealed, a finding in the batch
-  or a second look arriving catches the eye. `motion = "off"` keeps the screen still.
+  or a second look arriving catches the eye. A finding that joins the batch gets more: light
+  sweeps over its row, sparks run round the batch pane, and the status line says `✦ +1` beside the counts,
+  so you see it with the pane hidden too. `motion = "off"` keeps the screen still.
 - `NO_COLOR` set to anything but the empty string draws the screen with attributes only (bold, dim,
   italic, reversed), as <https://no-color.org> asks.
 

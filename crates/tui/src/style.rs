@@ -307,6 +307,8 @@ pub(crate) const ABOVE: &str = "↑";
 pub(crate) const BELOW: &str = "↓";
 pub(crate) const RULE: &str = "─";
 pub(crate) const DIVIDER: &str = "│";
+/// What a pane's frame is drawn with.
+pub(crate) const FRAME: [&str; 6] = [RULE, DIVIDER, "╭", "╮", "╰", "╯"];
 /// The bar beside the line numbers of the view's span.
 pub(crate) const BAR: &str = "▌";
 /// Beside the number of a line the change added, and of one it modified.
@@ -344,6 +346,10 @@ pub(crate) const PLACE: &str = "◆";
 pub(crate) const AIDE: &str = "✧ ";
 /// Beside a line the owner bookmarked, and at its place on the file's map.
 pub(crate) const BOOKMARK: &str = "⚑";
+/// The head of the sparks that run round a pane an item landed in, and what trails it; the head
+/// also goes before the count of what landed.
+pub(crate) const SPARK: &str = "✦";
+pub(crate) const TRAIL: &str = "•";
 pub(crate) const WINDOW: &str = "▐";
 pub(crate) const TRACK: &str = " ";
 /// The opening mark: a small duck, in ASCII so that every font draws it.

@@ -1,6 +1,6 @@
 use host::{
-    Body, Command, Count, Delta, Enter, Excerpt, Gauge, Item, Manifest, Outline, Pane, Place,
-    Share, Span, Tone, View,
+    Body, Census, Command, Count, Delta, Enter, Excerpt, Gauge, Item, Manifest, Outline, Pane,
+    Place, Share, Span, Tone, View,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -74,16 +74,19 @@ impl Views {
                 done: 2,
                 all: 3,
             }),
-            Gauge::Counts(vec![
-                Count {
-                    tone: Tone::Settled,
-                    count: 2,
-                },
-                Count {
-                    tone: Tone::Pending,
-                    count: 1,
-                },
-            ]),
+            Gauge::Counts(Census {
+                pane: "batch".into(),
+                counts: vec![
+                    Count {
+                        tone: Tone::Settled,
+                        count: 2,
+                    },
+                    Count {
+                        tone: Tone::Pending,
+                        count: 1,
+                    },
+                ],
+            }),
         ];
         let place = |first, last, tone| Place { first, last, tone };
         for pane in &mut self.view.panes {

@@ -8,8 +8,8 @@
 use std::io::{self, Write};
 
 use host::{
-    Body, Command, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane,
-    Remark, Share, Span, Tone, View,
+    Body, Census, Command, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Manifest, Outline,
+    Pane, Remark, Share, Span, Tone, View,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -424,16 +424,19 @@ fn view() -> View {
                 done: 2,
                 all: 3,
             }),
-            Gauge::Counts(vec![
-                Count {
-                    tone: Tone::Settled,
-                    count: 1,
-                },
-                Count {
-                    tone: Tone::Pending,
-                    count: 1,
-                },
-            ]),
+            Gauge::Counts(Census {
+                pane: "batch".into(),
+                counts: vec![
+                    Count {
+                        tone: Tone::Settled,
+                        count: 1,
+                    },
+                    Count {
+                        tone: Tone::Pending,
+                        count: 1,
+                    },
+                ],
+            }),
         ],
         panes: vec![
             Pane {

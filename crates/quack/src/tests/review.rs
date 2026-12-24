@@ -409,6 +409,10 @@ async fn quit_ends_the_session() {
 async fn reopened(between: impl FnOnce(&Path)) -> (Vec<String>, Bench) {
     let mut bench = walked(Editor::Unset).await;
     bench.focus_input().await;
+    // What moves for a moment is not part of the panes.
+    while bench.core.screen().ticking() {
+        bench.core.handle(crate::core::Input::Tick).await;
+    }
     let before = bench.rows();
     let Bench { core, shelf, .. } = bench;
     let session = core.close().await;

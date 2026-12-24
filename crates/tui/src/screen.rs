@@ -263,6 +263,10 @@ impl Screen {
     pub fn show(&mut self, view: View) {
         let mut before = std::mem::take(&mut self.panes);
         let mut finished = Vec::new();
+        let counted = view.gauges.iter().find_map(|gauge| match gauge {
+            Gauge::Counts(census) => Some(census.pane.clone()),
+            Gauge::Bar(_) | Gauge::Level(_) => None,
+        });
         self.panes = view
             .panes
             .into_iter()
@@ -275,6 +279,13 @@ impl Screen {
                     (&pane.body, old.as_ref().map(|old| &old.board))
                 {
                     finished.extend(Items::new(outline.clone()).finished(was));
+                    let new = was.gained(outline);
+                    if self.look.motion == Motion::On
+                        && counted.as_ref() == Some(&pane.id)
+                        && !new.is_empty()
+                    {
+                        self.moving.landed(PaneId(pane.id.clone()), new);
+                    }
                 }
                 if self.look.motion == Motion::On {
                     match (&pane.body, old.as_ref().map(Shown::body)) {

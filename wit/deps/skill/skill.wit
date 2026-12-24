@@ -148,13 +148,19 @@ interface session {
     count: u32,
   }
 
+  /// The items of a pane counted by tone. The interface celebrates a top item the pane gains.
+  record census {
+    pane: string,
+    counts: list<count>,
+  }
+
   /// A measure the status line draws in place of words.
   variant gauge {
     /// Drawn as a bar with its count.
     bar(share),
     /// A level out of a few, drawn as one pip each with its label.
     level(share),
-    counts(list<count>),
+    counts(census),
   }
 
   record view {

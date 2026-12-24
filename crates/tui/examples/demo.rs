@@ -8,8 +8,8 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use host::{
-    Body, Command, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Manifest, Outline, Pane, Share,
-    Span, Tone, View,
+    Body, Census, Command, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Manifest, Outline,
+    Pane, Share, Span, Tone, View,
 };
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
@@ -129,16 +129,19 @@ impl Script {
                     done: 2,
                     all: 3,
                 }),
-                Gauge::Counts(vec![
-                    Count {
-                        tone: Tone::Settled,
-                        count: narrow(self.findings.len()),
-                    },
-                    Count {
-                        tone: Tone::Pending,
-                        count: 1,
-                    },
-                ]),
+                Gauge::Counts(Census {
+                    pane: "batch".into(),
+                    counts: vec![
+                        Count {
+                            tone: Tone::Settled,
+                            count: narrow(self.findings.len()),
+                        },
+                        Count {
+                            tone: Tone::Pending,
+                            count: 1,
+                        },
+                    ],
+                }),
             ],
             panes: vec![
                 pane("piece", Body::Code(self.shown(name))),
@@ -367,6 +370,7 @@ impl Script {
                 "next" if self.piece + 1 < PIECES.len() => {
                     self.piece += 1;
                     self.dug.clear();
+                    self.findings.push(found(self.piece));
                     screen.show(self.view());
                     self.explain();
                 }
@@ -416,6 +420,20 @@ fn plan(current: usize) -> Vec<Item> {
         });
     }
     items
+}
+
+/// A finding that joins the batch as the walk goes on to its next piece.
+fn found(piece: usize) -> Item {
+    let id = format!("N{piece}");
+    Item {
+        label: format!("{id} a finding of piece {piece}"),
+        detail: vec!["It landed as the walk went on.".to_string()],
+        id,
+        tone: Tone::Settled,
+        depth: 0,
+        enter: Enter::Choose,
+        verbs: vec!["adopt".to_string(), "reject".to_string()],
+    }
 }
 
 fn findings() -> Vec<Item> {
@@ -506,8 +524,8 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
     let mut beat = Instant::now() + SPIN;
     loop {
         terminal.draw(|frame| draw(frame, &screen))?;
-        // With nothing scripted and nothing spinning, the demo waits for a key and draws nothing.
-        let wake = match (script.queue.is_empty(), screen.spinning()) {
+        // With nothing scripted and nothing moving, the demo waits for a key and draws nothing.
+        let wake = match (script.queue.is_empty(), screen.ticking()) {
             (true, false) => None,
             (true, true) => Some(beat),
             (false, false) => Some(next),
@@ -569,6 +587,7 @@ fn look() -> Look {
             .unwrap_or_else(Theme::guess),
         colour: Colour::detect(),
         duck: tui::Duck::detect(),
+        motion: tui::Motion::On,
         ..Look::default()
     }
 }

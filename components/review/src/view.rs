@@ -1,6 +1,6 @@
 use crate::ahead;
 use crate::bindings::exports::quack::skill::session::{
-    Body, Count, Document, Excerpt, Gauge, Pane, Place, Share, Tone, View,
+    Body, Census, Count, Document, Excerpt, Gauge, Pane, Place, Share, Tone, View,
 };
 use crate::bindings::quack::batch::findings::{Check, Finding, Status};
 use crate::bindings::quack::change::pulls::Pull;
@@ -379,7 +379,11 @@ fn gauges(spot: &Spot, findings: &[Finding]) -> Vec<Gauge> {
         tone,
         count: narrow(count),
     });
-    vec![Gauge::Bar(walk), Gauge::Counts(counts.collect())]
+    let census = Census {
+        pane: Findings::PANE.into(),
+        counts: counts.collect(),
+    };
+    vec![Gauge::Bar(walk), Gauge::Counts(census)]
 }
 
 fn narrow(count: usize) -> u32 {

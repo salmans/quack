@@ -525,6 +525,57 @@ fn a_piece_newly_shown_glows_and_a_changed_panes_title_is_lit_until_the_ticks_ru
 }
 
 #[test]
+fn an_item_that_lands_in_the_pane_the_status_counts_is_celebrated() {
+    let batch = |ids: &[&str]| {
+        let items = ids.iter().map(|id| host::Item {
+            id: id.to_string(),
+            label: format!("finding {id}"),
+            detail: Vec::new(),
+            tone: host::Tone::Settled,
+            depth: 0,
+            verbs: Vec::new(),
+            enter: host::Enter::Choose,
+        });
+        let view = super::fixture::view("walk").code(43, 58);
+        view.items("batch", items.collect()).measured().build()
+    };
+    for (motion, celebrated) in [(crate::Motion::Off, false), (crate::Motion::On, true)] {
+        for (width, height) in [(80, 24), (160, 48)] {
+            let mut screen = screen(width, height, batch(&["1"]));
+            screen.look(Look {
+                motion,
+                ..Look::default()
+            });
+            screen.show(batch(&["1", "2"]));
+            for _ in 0..4 {
+                screen.tick();
+            }
+            let shown = render(&screen);
+            assert_eq!(shown.contains("?1  ✦ +1 "), celebrated, "{shown}");
+            let sparked = shown.contains("✦•") || shown.contains("•✦");
+            assert_eq!(sparked, celebrated, "{shown}");
+            let buffer = drawn(&screen);
+            let lit = |label: &str| {
+                let y = shown.lines().position(|line| line.contains(label)).unwrap();
+                let line = shown.lines().nth(y).unwrap();
+                let x = line[..line.find(label).unwrap()].chars().count();
+                let cell = &buffer[(u16::try_from(x).unwrap(), u16::try_from(y).unwrap())];
+                cell.style().add_modifier.contains(Modifier::REVERSED)
+            };
+            assert!(!lit("finding 1"), "{shown}");
+            assert_eq!(lit("finding 2"), celebrated, "{shown}");
+            for _ in 0..10 {
+                screen.tick();
+            }
+            assert!(!screen.ticking() && !render(&screen).contains("✦"));
+            // One that goes, or only changes, is no landing.
+            screen.show(batch(&["2"]));
+            assert!(!render(&screen).contains("✦"));
+        }
+    }
+}
+
+#[test]
 fn the_owners_accent_takes_the_place_of_the_sky_blue_everywhere() {
     let screen = screen(80, 24, walk().build());
     let sky = crate::style::Role::Accent.style().fg.unwrap();

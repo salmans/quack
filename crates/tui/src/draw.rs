@@ -21,6 +21,7 @@ use crate::layout::{
     self, Areas, Chrome, Lead, MIN_HEIGHT, MIN_WIDTH, Meter, Placement, State, Stop, Strip,
 };
 use crate::message;
+use crate::motion::Landing;
 use crate::name::Name;
 use crate::screen::{Reading, Screen, TICK};
 use crate::search;
@@ -96,9 +97,7 @@ fn light(buf: &mut Buffer, areas: &Areas, screen: &Screen) {
     for cells in search::lit(buf, area, &search.query, alone) {
         let hit = cells.first().is_some_and(|(_, y)| screen.on_hit(area, *y));
         let role = if hit { Role::Focus } else { Role::Chip };
-        let style = role
-            .style()
-            .remove_modifier(Modifier::DIM | Modifier::ITALIC);
+        let style = loud(role);
         for at in cells {
             buf[at].set_style(style);
         }
@@ -381,6 +380,11 @@ fn status(buf: &mut Buffer, area: Rect, screen: &Screen) {
                 spans.push(Span::raw("   "));
             }
             spans.extend(measure(gauge));
+            if let (Gauge::Counts(_), Some(landing)) = (gauge, screen.moving.landing()) {
+                let landed = format!(" {} +{} ", style::SPARK, landing.items.len());
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(landed, Role::Focus.style()));
+            }
         }
         ellipsis(&Line::from(spans), usize::from(left.width)).render(left, buf);
         facts.right_aligned().render(area, buf);
@@ -436,8 +440,8 @@ fn measure(gauge: &Gauge) -> Vec<Span<'static>> {
                 Span::styled(format!(" {}", share.label), Role::Text.style()),
             ]
         }
-        Gauge::Counts(counts) => {
-            let counts = counts.iter().enumerate().flat_map(|(n, count)| {
+        Gauge::Counts(census) => {
+            let counts = census.counts.iter().enumerate().flat_map(|(n, count)| {
                 let (mark, role) = style::tone(count.tone);
                 let gap = Span::raw(if n == 0 { "" } else { " " });
                 let count = Span::styled(count.count.to_string(), Role::Text.style());
@@ -696,6 +700,11 @@ fn pane(
                 _ => Verbs::Closed,
             };
             items_body(buf, body, items, verbs, focused);
+            if let Some(landing) = screen.moving.landing().filter(|l| l.pane == shown.id) {
+                sparks(buf, area, chrome, landing);
+                let laid = laid(body, items, verbs, focused);
+                sweep(buf, body, items, &laid, landing);
+            }
         }
         Board::Prose(prose) => {
             if body.height == 0 {
@@ -994,6 +1003,58 @@ fn items_body(buf: &mut Buffer, area: Rect, items: &Items, verbs: Verbs, focused
     let laid = laid(area, items, verbs, focused);
     rows_into(buf, area, laid.rows.into_iter().map(|(line, _)| line));
     signs(buf, area, laid.above, laid.below);
+}
+
+/// Lights the rows of the items that landed as far as the light has come.
+fn sweep(buf: &mut Buffer, area: Rect, items: &Items, laid: &Laid, landing: &Landing) {
+    let columns = landing.sweep(area.width);
+    for (y, (_, n)) in (area.top()..area.bottom()).zip(&laid.rows) {
+        let landed = |item: &Item| landing.items.contains(&item.id);
+        if items.items.get(*n).is_some_and(landed) {
+            let lit = Rect {
+                x: area.x + columns.start,
+                width: columns.end - columns.start,
+                ..row_of(area, y)
+            };
+            buf.set_style(lit, loud(Role::Focus));
+        }
+    }
+}
+
+/// Draws the sparks on the pane's frame: both ways round a box from its top left corner, or in from
+/// both ends of a title bar. They pass behind the title.
+fn sparks(buf: &mut Buffer, area: Rect, chrome: Chrome, landing: &Landing) {
+    if area.is_empty() {
+        return;
+    }
+    let (right, bottom) = (area.right() - 1, area.bottom() - 1);
+    let top = (area.left()..=right).map(|x| (x, area.top()));
+    let path: Vec<(u16, u16)> = match chrome {
+        Chrome::Rules => top.collect(),
+        Chrome::Boxes => top
+            .chain((area.top() + 1..bottom).map(|y| (right, y)))
+            .chain((area.left()..=right).rev().map(|x| (x, bottom)))
+            .chain((area.top() + 1..bottom).rev().map(|y| (area.left(), y)))
+            .collect(),
+    };
+    let places = landing.sparks(path.len());
+    for n in places.clone() {
+        let symbol = match n + 1 == places.end {
+            true => style::SPARK,
+            false => style::TRAIL,
+        };
+        for at in [path[n], path[path.len() - 1 - n]] {
+            if style::FRAME.contains(&buf[at].symbol()) {
+                buf[at].set_symbol(symbol).set_style(loud(Role::Accent));
+            }
+        }
+    }
+}
+
+/// A role's style over cells already drawn, which leaves none of them dim or slanted.
+fn loud(role: Role) -> Style {
+    let soft = Modifier::DIM | Modifier::ITALIC;
+    role.style().remove_modifier(soft)
 }
 
 /// The item drawn at a place in the body of an items pane.

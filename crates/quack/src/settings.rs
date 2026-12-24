@@ -321,7 +321,8 @@ impl Key {
             }
             Key::Motion => {
                 "Whether the screen moves for a moment when the view changes, a piece newly \
-                 shown glowing and the title of a changed pane lit: on or off."
+                 shown glowing, the title of a changed pane lit and a finding that joins the \
+                 batch celebrated: on or off."
             }
         }
     }
