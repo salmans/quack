@@ -1,6 +1,6 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [l] plan ────────────── 18
-  43▌     pub fn advance(&self, cursor: Cursor, p  │ • 2. the review skill  2/5↑
+▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │ • 2. the review skill  2/5↑
   44▌         if cursor.piece + 1 < pieces {      ◆│▸  ? tools.rs
   45▌             return Some(Cursor {            ◆│      120 lines, 3 places
   46▌                 piece: cursor.piece + 1,    ◆│      planned

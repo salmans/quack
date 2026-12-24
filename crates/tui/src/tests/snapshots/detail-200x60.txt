@@ -8,7 +8,7 @@
 │  40      }                                                                                                                                   ││    questions is unanswered, and the refusal names    │
 │  41                                                                                                                                          ││    the question.                                     │
 │  42      /// The next cursor, or none at the end of the plan.                                                                                ││    An adopted finding returns to open when a premise │
-│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            ││    it rests on fails, so the batch never holds an    │
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            ││    it rests on fails, so the batch never holds an    │
 │  44▌         if cursor.piece + 1 < pieces {                                                                                                  ││    adoption the code no longer supports.             │
 │  45▌             return Some(Cursor {                                                                                                        ││    The last paragraph of a long detail says where    │
 │  46▌                 piece: cursor.piece + 1,                                                                                                ││    the finding is kept.                              │

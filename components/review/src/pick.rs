@@ -1,3 +1,4 @@
+use crate::ahead;
 use crate::bindings::exports::quack::skill::session::{
     Body, Effect, Enter, Item, Outline, Pane, Pick, Tone,
 };
@@ -603,20 +604,25 @@ impl Listing for Opinions {
 
     // Only the read of the piece on screen; earlier reads stay reachable by number in a command.
     fn subjects(inner: &impl Inner) -> Vec<Line> {
-        let Some(here) = inner.position().piece else {
-            return Vec::new();
+        // A preview has no read yet, and the last piece's would seem to be about it.
+        let here = match ahead::shown(inner) {
+            Some(ahead) => ahead.span,
+            None => match inner.position().piece {
+                Some(piece) => piece.span,
+                None => return Vec::new(),
+            },
         };
         let every = Noted::every(inner);
         // What reviewers wrote on the lines on screen shows with the piece, read or not.
         let heard = every
             .iter()
-            .filter(|n| n.reviewer().is_some() && overlap(&n.observation().site, &here.span))
+            .filter(|n| n.reviewer().is_some() && overlap(&n.observation().site, &here))
             .cloned()
             .collect();
         let read = inner
             .accounts()
             .into_iter()
-            .find(|account| account.piece.span == here.span)
+            .find(|account| account.piece.span == here)
             .and_then(|account| account.read.map(|read| (account.piece, read)));
         let mut rows = Vec::new();
         if let Some((piece, read)) = read {

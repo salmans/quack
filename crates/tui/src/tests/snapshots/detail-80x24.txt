@@ -1,6 +1,6 @@
  long                                                                     ready
  [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch                4
-  43▌     pub fn advance(&self, cursor: Cursor, p  │▸? F1 a finding with a long
+▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │▸? F1 a finding with a long
   44▌         if cursor.piece + 1 < pieces {       │   detail
   45▌             return Some(Cursor {             │    The batch keeps every
   46▌                 piece: cursor.piece + 1,     │    finding the walk

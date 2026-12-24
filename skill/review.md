@@ -256,6 +256,9 @@ history, who calls it. The owner is reading the code as you speak, so the words 
 
 - "Walk me through X" means the first piece of X, from the top. Not the file.
 - "Next", "go on", "okay" mean the next piece, and only that.
+- When the owner moves on, the tool may preview a place of your plan in the code pane while they wait. It is only
+  there to look at and binds you to nothing: skip, reorder, or show something else as you see fit. Whatever you
+  `show` takes its place, and a previewed place counts only once you `show` it.
 - Skip what needs no walk-through, and skip freely. Much good code does the obvious thing well and has nothing
   to decide, notice or doubt in it: plumbing, boilerplate, accessors, a constructor that only fills fields, a
   match that only forwards. The owner wants their attention spent on the rest. Ask of each stretch whether you

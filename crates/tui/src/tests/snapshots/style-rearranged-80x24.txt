@@ -1,6 +1,6 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [e] piece · src/walk.rs:43-58 43-49 of 90 │ [b] batch ────────────────────── 4
-  43▌     pub fn advance(&self, cursor: C ◆│▸? F1 advance skips empty sections
+▸ 43▌     pub fn advance(&self, cursor: C ◆│▸? F1 advance skips empty sections
   44▌         if cursor.piece + 1 < piece ◆│    advance moves to the next
   45▌             return Some(Cursor {     │    section even when it has no
   46▌                 piece: cursor.piece ◆│    pieces.
@@ -25,13 +25,13 @@
 
 .AAAAAAqqqqqq........AAq............g..w.............................qqqqqqqqqqq
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.qqqqSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqq
-0111023333333333333333333333333333333333324qAwwSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
-0111023333333333333333333333333333333333324q....qqqqqqqqqqqqqqqqqqqqqqqqq
-0111023333333333333333333333333333333322225q....qqqqqqqqqqqqqqqqqqqqqqqqqqq
-0111023333333333333333333333333333333333326q....qqqqqqq
-0111023333333333333333333333332222222222226q....qqqqqqq.qqqqqqqq
-0111023333333333333332222222222222222222225qAgg
-0111023333333332222222222222222222222222225qAqq
+0111234444444444444444444444444444444444435qAwwSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
+2111234444444444444444444444444444444444435q....qqqqqqqqqqqqqqqqqqqqqqqqq
+2111234444444444444444444444444444444433330q....qqqqqqqqqqqqqqqqqqqqqqqqqqq
+2111234444444444444444444444444444444444436q....qqqqqqq
+2111234444444444444444444444443333333333336q....qqqqqqq.qqqqqqqq
+2111234444444444444443333333333333333333330qAgg
+2111234444444443333333333333333333333333330qAqq
 .qqqqSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqAqqqqqqqqqqqqqqqqqqqqqqqqqq
 AqqSSSSSSSSSSSSSSSSSSS...........SSAqq.qqqAq.qqqqSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqq
 A..gg......................................q
@@ -49,12 +49,12 @@ AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq......SSSqqqqq..SSSqqqqq
 
 .  Text: 
-0  fg=Sky bg=256:236 BOLD
+0  bg=256:236 DIM
 1  bg=256:236 BOLD
-2  bg=256:236
-3  fg=syntax bg=256:236
-4  fg=Green bg=256:236 BOLD
-5  bg=256:236 DIM
+2  fg=Sky bg=256:236 BOLD
+3  bg=256:236
+4  fg=syntax bg=256:236
+5  fg=Green bg=256:236 BOLD
 6  fg=Yellow bg=256:236 BOLD
 A  Accent: fg=Sky BOLD
 F  Focus: fg=Sky BOLD | REVERSED

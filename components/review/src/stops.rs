@@ -4,6 +4,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::ahead::Ahead;
 use crate::bindings::quack::workspace::files::Span;
 
 /// How much a place matters to the review, the most first.
@@ -52,15 +53,36 @@ impl Stop {
 /// The stops of the plan last proposed, by the path of their file; none for a plan that only
 /// counted its places.
 #[derive(Debug, Default)]
-pub(crate) struct Stops(Vec<(String, Vec<Stop>)>);
+pub(crate) struct Stops {
+    named: Vec<(String, Vec<Stop>)>,
+    /// The stops a change of depth during the walk kept; none while the plan's own all stand.
+    kept: Option<Vec<(String, Vec<Stop>)>>,
+    /// The stop last opened as a preview, until the agent shows a piece.
+    pub(crate) ahead: Option<Ahead>,
+}
 
 impl Stops {
     pub(crate) fn set(&mut self, stops: Vec<(String, Vec<Stop>)>) {
-        self.0 = stops;
+        *self = Self {
+            named: stops,
+            ..Self::default()
+        };
+    }
+
+    pub(crate) fn keep(&mut self, kept: Option<Vec<(String, Vec<Stop>)>>) {
+        self.kept = kept;
+    }
+
+    /// Whether the depth of the review leaves room for the stop.
+    pub(crate) fn keeps(&self, path: &str, stop: &Stop) -> bool {
+        self.kept.as_ref().is_none_or(|kept| {
+            let mut kept = kept.iter();
+            kept.any(|(named, stops)| named == path && stops.contains(stop))
+        })
     }
 
     pub(crate) fn of(&self, path: &str) -> &[Stop] {
-        let found = self.0.iter().find(|(named, _)| named == path);
+        let found = self.named.iter().find(|(named, _)| named == path);
         found.map_or(&[], |(_, stops)| stops)
     }
 }

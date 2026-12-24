@@ -1,6 +1,6 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [e] piece · src/walk.rs:43-58 43-49 of 90 │ [b] batch ────────────────────── 4
-  43▌     pub fn advance(&self, cursor: C ◆│▸? F1 advance skips empty sections
+▸ 43▌     pub fn advance(&self, cursor: C ◆│▸? F1 advance skips empty sections
   44▌         if cursor.piece + 1 < piece ◆│    advance moves to the next
   45▌             return Some(Cursor {     │    section even when it has no
   46▌                 piece: cursor.piece ◆│    pieces.

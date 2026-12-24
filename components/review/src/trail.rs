@@ -1,6 +1,7 @@
 //! The stack of what the owner dug through, as a pane: the walk's piece, then each reference laid
 //! over it, the last of which is on screen.
 
+use crate::ahead;
 use crate::bindings::exports::quack::skill::session::{Effect, Enter, Tone};
 use crate::command::Steps;
 use crate::inner::Inner;
@@ -41,7 +42,7 @@ impl Listing for Stack {
     fn subjects(inner: &impl Inner) -> Vec<Frame> {
         let spot = Spot::read(inner);
         let trail = &spot.position.trail;
-        if trail.is_empty() {
+        if trail.is_empty() || ahead::shown(inner).is_some() {
             return Vec::new();
         }
         let walk = spot.position.piece.as_ref();

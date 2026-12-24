@@ -1,6 +1,6 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
-  43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
+▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
   44▌   ╭─ panes ──────────────────────────────────────────────────────╮ll  2/5
   45▌   │ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open…   │
   46▌   │ [e] piece         main  shown                                │

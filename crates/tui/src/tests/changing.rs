@@ -34,7 +34,7 @@ fn changed() -> Screen {
 fn row<'a>(shown: &'a str, start: &str) -> &'a str {
     shown
         .lines()
-        .find(|row| row.trim_start().starts_with(start))
+        .find(|row| row.trim_start_matches(['▸', ' ']).starts_with(start))
         .unwrap_or_else(|| panic!("no row starts with {start:?}:\n{shown}"))
 }
 
@@ -43,6 +43,26 @@ fn focus(screen: &mut Screen) {
     while !matches!(screen.focus, Focus::Code { .. }) {
         screen.press(key(KeyCode::Tab));
     }
+}
+
+#[test]
+fn the_cursors_line_is_shaded_with_focus_and_keeps_a_faint_mark_without() {
+    let look = Look::default();
+    let shade = crate::style::code(look).cursor.bg;
+    let mut screen = changed();
+    let shaded = |screen: &Screen| -> Vec<u16> {
+        let buf = drawn(screen);
+        let rows = 0..buf.area.height;
+        rows.filter(|y| Some(buf[(20, *y)].bg) == shade).collect()
+    };
+    assert!(shaded(&screen).is_empty());
+    assert!(render(&screen).contains("▸ 43"), "{}", render(&screen));
+    focus(&mut screen);
+    let before = shaded(&screen);
+    assert_eq!(before.len(), 1);
+    screen.press(ctrl('n'));
+    assert_eq!(shaded(&screen), [before[0] + 1]);
+    assert!(render(&screen).contains("▸ 44"));
 }
 
 fn old(screen: &mut Screen) -> Option<Intent> {
@@ -125,7 +145,7 @@ fn paging_goes_through_removed_lines_longer_than_the_pane_to_the_end_and_back() 
         screen.press(ctrl('v'));
     }
     let last = render(&screen);
-    assert!(row(&last, "▸ 90").contains("90"), "{last}");
+    assert!(row(&last, "90").contains("▸ 90"), "{last}");
     for _ in 0..60 {
         screen.press(meta('v'));
     }
@@ -137,10 +157,10 @@ fn a_new_file_and_a_deleted_one_are_named_and_marked_throughout() {
     let whole = |delta| render(&screen(80, 24, view("walk").changed(43, 58, delta).build()));
     let made = whole(Delta::Created);
     assert!(made.contains("of 90 · new file"), "{made}");
-    assert!(row(&made, "43").starts_with("  43▌┃"), "{made}");
+    assert!(row(&made, "43").starts_with("▸ 43▌┃"), "{made}");
     let gone = whole(Delta::Deleted(Vec::new()));
     assert!(gone.contains("of 90 · deleted file"), "{gone}");
-    assert!(row(&gone, "43").starts_with("  43▌-"), "{gone}");
+    assert!(row(&gone, "43").starts_with("▸ 43▌-"), "{gone}");
 }
 
 #[test]

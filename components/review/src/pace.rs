@@ -105,16 +105,30 @@ const NOD: [&str; 14] = [
     "looks good",
 ];
 
-/// Whether a remark only moves the walk on: at most three words, no question, ending in a word such as
-/// "next", or a nod alone.
+/// Whether a remark only moves the walk on: a remark that asks for the next piece, or a nod alone.
 pub(crate) fn passing(remark: &str) -> bool {
+    onward(remark) || (!remark.contains('?') && NOD.contains(&words(remark).join(" ").as_str()))
+}
+
+/// Whether a remark asks for the next piece: at most three words, no question, ending in a word
+/// such as "next". A nod such as "yes" does not count, since it may answer the agent.
+pub(crate) fn onward(remark: &str) -> bool {
+    let words = words(remark);
+    let held = |first: &String| ["hold", "not", "wait"].contains(&first.as_str());
+    !remark.contains('?')
+        && words.len() <= 3
+        && !words.first().is_some_and(held)
+        && words
+            .last()
+            .is_some_and(|last| ONWARD.contains(&last.as_str()))
+}
+
+fn words(remark: &str) -> Vec<String> {
     let said = remark.trim().trim_end_matches(['.', '!']).to_lowercase();
-    let words: Vec<&str> = said
-        .split(|c: char| c.is_whitespace() || c == ',')
+    said.split(|c: char| c.is_whitespace() || c == ',')
         .filter(|word| !word.is_empty())
-        .collect();
-    let onward = words.last().is_some_and(|last| ONWARD.contains(last));
-    !said.contains('?') && words.len() <= 3 && (onward || NOD.contains(&words.join(" ").as_str()))
+        .map(String::from)
+        .collect()
 }
 
 #[cfg(test)]

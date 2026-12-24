@@ -8,7 +8,7 @@
 │  40      }                                                                                                                                   ││ • F3 name the cast in fraction                       │
 │  41                                                                                                                                          ││ – F4 rename Kind to Weight                           │
 │  42      /// The next cursor, or none at the end of the plan.                                                                                │╰──────────────────────────────────────────────────────╯
-│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            │╭─ [l] plan ────────────────────────────────── folded ─╮
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            │╭─ [l] plan ────────────────────────────────── folded ─╮
 │  44▌         if cursor.piece + 1 < pieces {                                                                                                  │╰──────────────────────────────────────────────────────╯
 │  45▌             return Some(Cursor {                                                                                                        │
 │  46▌                 piece: cursor.piece + 1,                                                                                                │

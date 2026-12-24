@@ -661,10 +661,9 @@ fn pane(
                 ) => Some(code.range(*from)),
                 _ => screen.draft.about.clone(),
             };
-            let cursor = focused.then_some(code.cursor);
             let colours = style::code(screen.look);
             let pointed = screen.pointed().filter(|_| focused);
-            let owner = (marked.as_ref(), cursor, pointed.as_ref());
+            let owner = (marked.as_ref(), focused, pointed.as_ref());
             code_body(
                 buf,
                 body,
@@ -744,14 +743,14 @@ fn map(buf: &mut Buffer, area: Rect, code: &Code, sheet: &Sheet, lines: usize) -
 }
 
 /// The code with a gutter of line numbers: the span's numbers strong beside the accent's bar and
-/// on its background, marked lines on theirs, the cursor's number as a chip, and after the bar the
+/// on its background, marked lines and the cursor's line on theirs, the cursor's number as a chip, and after the bar the
 /// mark of what the change did to the line. A removed line has no number.
 fn code_body(
     buf: &mut Buffer,
     area: Rect,
     code: &Code,
     (source, sheet): (Option<&Source>, &Sheet),
-    (marked, cursor, pointed): (Option<&host::Span>, Option<usize>, Option<&Name>),
+    (marked, focused, pointed): (Option<&host::Span>, bool, Option<&Name>),
     old: Old,
     colours: &style::Code,
 ) {
@@ -805,6 +804,7 @@ fn code_body(
             continue;
         };
         let in_span = within(span, r);
+        let at_cursor = code.cursor == r;
         let in_mark = marked.is_some_and(|m| m.path == span.path && within(m, r));
         let mark = sheet::mark(&code.excerpt, old, line(r), lines);
         // A file that is new or deleted as a whole has no lines to tell from the others.
@@ -816,14 +816,15 @@ fn code_body(
         };
         buf.set_style(
             rect,
-            match (in_mark, in_span) {
-                (true, _) => colours.marked,
-                (false, true) => colours.span,
-                (false, false) => wash,
+            match (in_mark, focused && at_cursor, in_span) {
+                (true, _, _) => colours.marked,
+                (false, true, _) => colours.cursor,
+                (false, false, true) => colours.span,
+                (false, false, false) => wash,
             },
         );
         let flagged = u32::try_from(r + 1).is_ok_and(|n| code.excerpt.bookmarks.contains(&n));
-        let (lead, number) = match (cursor == Some(r), in_mark, in_span) {
+        let (lead, number) = match (focused && at_cursor, in_mark, in_span) {
             (true, _, _) => (style::SELECTED, Role::Chip),
             (false, true, _) => (style::MARKING, Role::Strong),
             (false, false, true) => (" ", Role::Strong),
@@ -832,6 +833,8 @@ fn code_body(
         // A bookmark shows in the lead unless the cursor or a mark is drawn there.
         let (lead, lead_role) = match (flagged, lead) {
             (true, " ") => (style::BOOKMARK, Role::Warning),
+            // Without focus the cursor is faint, to say where the pane is taken up again.
+            (false, " ") if at_cursor => (style::SELECTED, Role::Quiet),
             _ => (lead, Role::Accent),
         };
         let (stripe, role) = match mark {
@@ -853,7 +856,7 @@ fn code_body(
         }
         Line::from(spans).render(rect, buf);
         // The name pointed at, as far as it is inside the text shown.
-        if let (Some(name), true) = (pointed, cursor == Some(r)) {
+        if let (Some(name), true) = (pointed, focused && at_cursor) {
             let from = name.column.max(code.left);
             let to = (name.column + name.text.chars().count()).min(code.left + text_width);
             let x = gutter(lines) + from - code.left;

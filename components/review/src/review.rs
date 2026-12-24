@@ -1,3 +1,4 @@
+use crate::ahead::{self, Ahead, unshown};
 use crate::bindings::exports::quack::skill::session::{
     Action, Aide, Effect, Gauge, Manifest, Remark, Share, View,
 };
@@ -50,11 +51,14 @@ async fn define(inner: &impl Inner, name: &str) -> Found {
 }
 
 /// What an action shows that has to be waited for, before the review's own state is taken up:
-/// the definition a dig finds by itself, or the bookmark gone to, laid over the screen in place
+/// the next stop, the definition a dig finds by itself, or the bookmark gone to, laid over the screen in place
 /// of a bookmark already there.
 pub(crate) async fn go(inner: &impl Inner, action: &Action) -> Result<Found, Refusal> {
     if let Some(name) = dug(action) {
         return Ok(define(inner, &name).await);
+    }
+    if let Some(ahead) = ahead::open(inner, action).await {
+        return Ok(Found::Ahead(ahead));
     }
     let to = match action {
         Action::Hopped(way) => Some(bookmarks::toward(inner, *way)?),
@@ -125,6 +129,8 @@ pub(crate) enum News {
     Dug(Reference),
     /// The aide put lines on screen on an errand of the owner's.
     Laid(Reference),
+    /// The owner moved on, and a stop of the plan is on screen until the agent shows a piece.
+    Previewed(Ahead),
 }
 
 /// A file left of the walk, as a depth the owner chose leaves it.
@@ -257,6 +263,7 @@ impl News {
                     depth.writing()
                 )
             }
+            Self::Previewed(ahead) => ahead.news(),
             Self::Back(Seen::Piece(piece)) => format!(
                 "[tool] The owner went back from what was dug into: the code pane shows the \
                  walk's piece, \"{}\", again.",
@@ -330,7 +337,7 @@ pub(crate) struct Review {
     room: Option<Room>,
     pace: Pace,
     synopsis: Synopsis,
-    /// What the search for the definition being dug into found, until the dig takes it.
+    /// What was found for the action under way, until the action takes it.
     found: Found,
 }
 
@@ -361,6 +368,7 @@ impl Review {
                 }
             }
             Some(Made::Piece) => {
+                inner.stops(|stops| stops.ahead = None);
                 self.pace.shown();
                 reply.text.extend(astray(inner));
                 reply.text.extend(self.roomy(inner));
@@ -488,10 +496,13 @@ impl Review {
                     places: room.of(left.section).unwrap_or(0),
                     picked,
                 });
-                let rest = Rest::Walk {
-                    files: files.collect(),
-                    planned,
-                };
+                let files: Vec<File> = files.collect();
+                let kept = files
+                    .iter()
+                    .map(|file| (file.path.clone(), file.picked.clone()));
+                let kept = (depth != self.planned).then(|| kept.collect());
+                inner.stops(|stops| stops.keep(kept));
+                let rest = Rest::Walk { files, planned };
                 let said = format!(
                     "This is now {}: the {} left have room for {}, where the plan counted \
                      {planned}.",
@@ -556,9 +567,11 @@ impl Review {
                     view::listed(&places.iter().map(String::as_str).collect::<Vec<_>>())
                 )
             }
-            Found::Nothing => " A search of the repository for its definition found none; find \
+            Found::Nothing | Found::Ahead(_) => {
+                " A search of the repository for its definition found none; find \
                                where it is defined and put that on their screen."
-                .to_owned(),
+                    .to_owned()
+            }
         };
         Ok(vec![Effect::Ask(format!(
             "The owner digs into `{name}`{at}.{sees}{places} Then say in a line or two what it \
@@ -709,6 +722,17 @@ impl Review {
         action: Action,
     ) -> Result<Vec<Effect>, String> {
         let walking = matches!(inner.position().stage, Stage::Walking);
+        let previewed = match std::mem::take(&mut self.found) {
+            Found::Ahead(ahead) => {
+                let notice = Effect::Notice(ahead.notice());
+                self.news.push(News::Previewed(ahead));
+                Some(notice)
+            }
+            found => {
+                self.found = found;
+                None
+            }
+        };
         let mut leaning = None;
         let acted = match action {
             Action::Said(remark) => {
@@ -742,7 +766,7 @@ impl Review {
         };
         let offer = leaning.and_then(|leaning| self.offer(leaning));
         acted
-            .map(|effects| offer.into_iter().chain(effects).collect())
+            .map(|effects| offer.into_iter().chain(effects).chain(previewed).collect())
             .map_err(|refusal| refusal.explain(Reader::Owner))
     }
 
@@ -905,18 +929,6 @@ impl Review {
         lines.push(text);
         Effect::Tell(lines.join("\n"))
     }
-}
-
-/// The stops picked in the file at `path` that no piece shown has met.
-fn unshown(inner: &impl Inner, path: &str) -> Vec<Stop> {
-    let shown: Vec<_> = inner.accounts().into_iter().map(|a| a.piece.span).collect();
-    let met = |stop: &Stop| {
-        shown
-            .iter()
-            .any(|span| span.path == path && stop.meets(span))
-    };
-    let stops = inner.stops(|stops| stops.of(path).to_vec());
-    stops.into_iter().filter(|stop| !met(stop)).collect()
 }
 
 /// What the agent hears when the piece just shown is none of the places it picked in the file,

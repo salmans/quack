@@ -742,3 +742,29 @@ async fn a_new_review_opens_at_the_depth_set_when_the_skill_has_a_command_for_it
     bench.call("propose_plan", &named).await.unwrap();
     assert!(bench.text().contains("Plan · skim"), "{}", bench.text());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn next_previews_the_next_stop_until_the_agent_shows_a_piece() {
+    let plan = r#"{
+        "synopsis": "A temperature is a Celsius newtype.",
+        "parts": [{"title": "the newtype", "about": "How a temperature is kept valid.",
+            "sections": [{"path": "lib.rs", "places": [
+                {"first": 1, "last": 8, "what": "Celsius", "why": "It holds the rule.", "weight": "key"},
+                {"first": 10, "last": 14, "what": "the check", "why": "It decides.", "weight": "key"}
+            ]}]}]
+    }"#;
+    let mut bench = Bench::new(script(), Editor::Unset).await;
+    bench.line("Review lib.rs.").await;
+    bench.call("propose_plan", plan).await.unwrap();
+    bench.settle().await;
+    bench.line("/begin").await;
+    bench.call("show", SHOW).await.unwrap();
+    bench.settle().await;
+    bench.line("next").await;
+    assert!(bench.text().contains("Next: the check"), "{}", bench.text());
+    let other = r#"{"path": "lib.rs", "first": 3, "last": 6, "title": "another way in"}"#;
+    bench.call("show", other).await.unwrap();
+    let text = bench.text();
+    assert!(text.contains("another way in"), "{text}");
+    assert!(!text.contains("[d] Next:"), "{text}");
+}

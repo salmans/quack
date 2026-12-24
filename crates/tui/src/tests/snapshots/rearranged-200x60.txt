@@ -1,7 +1,7 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                                                                                                                                         ready
 ╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────── 42-61 of 90 ─╮╭─ [b] batch ────────────────────────────────────────────────────────────── 4 ─╮
 │  42      /// The next cursor, or none at the end of the plan.                                                        ││▸? F1 advance skips empty sections                                            │
-│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                    ││    advance moves to the next section even when it has no pieces.             │
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                    ││    advance moves to the next section even when it has no pieces.             │
 │  44▌         if cursor.piece + 1 < pieces {                                                                         ◆││     adopt   reject                                                           │
 │  45▌             return Some(Cursor {                                                                               ◆││ ✓ F2 Coverage::record overflows                                              │
 │  46▌                 piece: cursor.piece + 1,                                                                       ◆││ • F3 name the cast in fraction                                               │

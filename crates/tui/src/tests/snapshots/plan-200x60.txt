@@ -8,7 +8,7 @@
 │  40      }                                                                                                                                  ◆││      120 lines, 3 places planned                     │
 │  41                                                                                                                                         ◆││      40 lines shown, 12 skipped                      │
 │  42      /// The next cursor, or none at the end of the plan.                                                                               ◆││       delegate                                       │
-│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                           ◆││   • review.rs                                        │
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                           ◆││   • review.rs                                        │
 │  44▌         if cursor.piece + 1 < pieces {                                                                                                 ◆││   • command.rs                                       │
 │  45▌             return Some(Cursor {                                                                                                        ││ • 3. the interface                           ─── 0/3 │
 │  46▌                 piece: cursor.piece + 1,                                                                                                ││ – Left out                                           │

@@ -217,12 +217,21 @@ open list have none. When the review has a command by the same name, that one ru
 the keys that do what your words say, and `/shortcut C-x 1` says what a key does. `Tab` completes the
 command after `/shortcut` and the pane after `/pane`.
 
+### Moving on
+
+When you say "next" (or `/next`), the next stop of the plan opens at once, titled `Next:`, with the plan's reason
+for it, so you can read while the agent prepares its walk-through and its read. It is only a preview: the agent
+still decides what comes next, and whatever it shows takes the preview's place. `M-,` goes back to the piece you
+left. No preview opens when the plan only counted its places, or while an earlier one still waits for the agent.
+
 ### Digging deeper, and bookmarks
 
 At any stop you can dig into what the code on screen leads to, as deep as you like, and come back the
 way you went. What you dig into is laid over the piece; the walk does not move, and nothing dug into
 counts as walked.
 
+- The code pane has a line cursor: its whole line is shaded while the pane has focus, and a faint `▸` stays by its
+  number when it does not. `C-SPC` marks from it.
 - `M-.` in the code pane points at the first name on the cursor's line. `C-f` and `C-b` (or `→`, `←`,
   `Tab`) move along the line's names, `C-n` and `C-p` to another line, and `RET` or `M-.` again digs into
   the name pointed at. A name defined in one place of the repository is shown at once, by a
@@ -364,7 +373,7 @@ pane shows the code as before.
 
 The input line is home. Whatever pane has focus, a letter you type goes to the input line and focus
 goes with it, and `C-g` in a pane with nothing open there brings you back. The focused pane's title
-bar is a reversed strip in the accent colour, the cursor shows only in the input line, and the bottom
+bar is a reversed strip in the accent colour, the terminal's cursor shows only in the input line, and the bottom
 line starts with the focused pane's name and lists the keys that work there.
 
 | key | does |

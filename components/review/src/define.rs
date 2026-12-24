@@ -1,6 +1,7 @@
 //! Where a name is defined, found by searching the repository's text with no agent: a dig the
 //! search settles is on screen at once, and the agent is asked only for the rest.
 
+use crate::ahead::Ahead;
 use crate::bindings::quack::walk::walker::Reference;
 use crate::bindings::quack::workspace::files::Span;
 use crate::inner::History;
@@ -23,7 +24,7 @@ pub(crate) struct Hit {
     pub(crate) line: u32,
 }
 
-/// What the search came to.
+/// What was found for an action before the review's own state is taken up.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) enum Found {
     /// Nothing: no line defines the name, or what was asked for is not a name.
@@ -33,6 +34,8 @@ pub(crate) enum Found {
     One(Reference),
     /// More definitions than one, for whoever knows the code to choose among.
     Several(Vec<Hit>),
+    /// The next planned stop, opened because the owner moved on.
+    Ahead(Ahead),
 }
 
 /// The name a search can look for: an identifier, or the last one of a path such as

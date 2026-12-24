@@ -317,10 +317,9 @@ pub(crate) const PIP: &str = "◆";
 pub(crate) const NO_PIP: &str = "◇";
 /// Beside the code: a place the review stops at, the part of the file in the pane, and the rest.
 pub(crate) const PLACE: &str = "◆";
-/// Beside a line the owner bookmarked, and at its place on the file's map.
 /// What a line of the aide's opens with.
 pub(crate) const AIDE: &str = "✧ ";
-
+/// Beside a line the owner bookmarked, and at its place on the file's map.
 pub(crate) const BOOKMARK: &str = "⚑";
 pub(crate) const WINDOW: &str = "▐";
 pub(crate) const TRACK: &str = " ";
@@ -341,6 +340,8 @@ pub(crate) struct Code {
     pub(crate) span: Style,
     /// Lines being marked or attached to the next remark.
     pub(crate) marked: Style,
+    /// The line the cursor is on, while its pane has focus.
+    pub(crate) cursor: Style,
     /// Lines outside the span that the change added, and that it modified.
     pub(crate) added: Style,
     pub(crate) modified: Style,
@@ -376,6 +377,7 @@ pub(crate) fn scheme(theme: Theme, depth: Depth) -> Code {
             Code {
                 span: on(Color::Indexed(236)),
                 marked: on(Color::Indexed(24)),
+                cursor: on(Color::Indexed(238)),
                 added,
                 modified,
                 removed,
@@ -397,6 +399,7 @@ pub(crate) fn scheme(theme: Theme, depth: Depth) -> Code {
             Code {
                 span: on(Color::Indexed(254)),
                 marked: on(Color::Indexed(153)),
+                cursor: on(Color::Indexed(252)),
                 added,
                 modified,
                 removed,

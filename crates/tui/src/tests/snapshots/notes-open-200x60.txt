@@ -8,7 +8,7 @@
 │  40      }                                                                                                                                   ││ • F3 name the cast in fraction                       │
 │  41                                                                                                                                          ││ – F4 rename Kind to Weight                           │
 │  42      /// The next cursor, or none at the end of the plan.                                                                                │╰──────────────────────────────────────────────────────╯
-│  43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            │╭─ [n] notes ──────────────────────────────────────────╮
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            │╭─ [n] notes ──────────────────────────────────────────╮
 │  44▌         if cursor.piece + 1 < pieces {                                                                                                  ││ The change moves the walk's state into the walker    │
 │  45▌             return Some(Cursor {                                                                                                        ││ component and leaves the skill a thin map from tools │
 │  46▌                 piece: cursor.piece + 1,                                                                                                ││ and verbs onto it. Read the walker first, then how   │

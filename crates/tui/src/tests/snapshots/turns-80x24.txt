@@ -1,6 +1,6 @@
  walk · piece 3 of 9 · Plan::advance          claude-haiku-5-5  ⠋ replying · 0s
  [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [b] batch ────────────── 4
-  43▌     pub fn advance(&self, cursor: Cursor, p  │▸? F1 advance skips empty
+▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │▸? F1 advance skips empty
   44▌         if cursor.piece + 1 < pieces {       │   sections
   45▌             return Some(Cursor {             │    advance moves to the
   46▌                 piece: cursor.piece + 1,     │    next section even when

@@ -1,6 +1,6 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
  [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
-  43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
+▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
   44▌   ╭─ panes ──────────────────────────────────────────────────────╮ll  2/5
   45▌   │ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open…   │
   46▌   │ [e] piece         main  shown                                │
@@ -25,19 +25,19 @@
 
 .AAAAAAqqqqqq........AAq............g..w.............................qqqqqqqqqqq
 .qqqqSSSSSqqqqqqqqqqqqqqqqqqqq.qqqqqqqqqqqqqqqqqqqqq.qqqqSSSS.qqqqqqqqqqqqqqqqqq
-011102333333333333333333333333333333333333333333324qAggSSSSSSSSSSSSSSS......qqq
-01110233AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAASS..qqq
-01110233A.SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS...A
-01110233A.qqqq..............qqqqqqqqqqq................................A
-01110233A.qqqq..............qqqqqqqqqqq................................A
-01110233A.CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.Aqqqqq
-01110233A.qqqq..............qqqqqqqqqqqq...............................A
-01110233A.qqqq..............qqqqqqqqqqq................................Aqqqq
-01110233A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.A
-01110233A.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq..SSSqqqqq.A
-01110233A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A
-01110233A.Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq.....A.......A
-01110233A.wqqqqqqqq..Aqqqqq............................................Aqqqqqqqq
+011123444444444444444444444444444444444444444444430qAggSSSSSSSSSSSSSSS......qqq
+21112344AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAASS..qqq
+21112344A.SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS...A
+21112344A.qqqq..............qqqqqqqqqqq................................A
+21112344A.qqqq..............qqqqqqqqqqq................................A
+21112344A.CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.Aqqqqq
+21112344A.qqqq..............qqqqqqqqqqqq...............................A
+21112344A.qqqq..............qqqqqqqqqqq................................Aqqqq
+21112344A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.A
+21112344A.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq..SSSqqqqq.A
+21112344A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A
+21112344A.Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq.....A.......A
+21112344A.wqqqqqqqq..Aqqqqq............................................Aqqqqqqqq
 .qqqqSSSA.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.Aqqqqqqqq
 ........A.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..............A
 ........A.SSSqqqqqqqqqq..SSSqqqqqqq..SSSqqqqq..SSSSSqqqqq..SSSqqqqq....A
@@ -49,11 +49,11 @@ qqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 FFFFFFF.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq...........SSSqqqqq..SSSqqqqq
 
 .  Text: 
-0  fg=Sky bg=256:236 BOLD
+0  bg=256:236 DIM
 1  bg=256:236 BOLD
-2  bg=256:236
-3  fg=syntax bg=256:236
-4  bg=256:236 DIM
+2  fg=Sky bg=256:236 BOLD
+3  bg=256:236
+4  fg=syntax bg=256:236
 A  Accent: fg=Sky BOLD
 C  Chip: REVERSED
 F  Focus: fg=Sky BOLD | REVERSED

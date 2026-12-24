@@ -1,3 +1,4 @@
+use crate::ahead;
 use crate::bindings::exports::quack::skill::session::{
     Body, Count, Document, Excerpt, Gauge, Pane, Place, Share, Tone, View,
 };
@@ -300,16 +301,23 @@ pub(crate) fn render(inner: &impl Inner, kind: Choice) -> View {
             panes: vec![waiting],
         };
     };
+    let ahead = ahead::shown(inner);
     let code = spot.on_screen().map(|span| Pane {
         id: "code".into(),
         title: match (spot.reference(), &spot.position.piece) {
-            (Some(reference), _) => format!("Reference: {}", reference.title),
+            (Some(reference), _) => match &ahead {
+                Some(ahead) => format!("Next: {}", ahead.what),
+                None => format!("Reference: {}", reference.title),
+            },
             (None, Some(piece)) => piece.title.clone(),
             (None, None) => String::new(),
         },
         body: Body::Code(Excerpt {
             places: places(inner, &spot, span),
-            trail: spot.trail(),
+            trail: match ahead {
+                Some(_) => Vec::new(),
+                None => spot.trail(),
+            },
             bookmarks: inner.bookmarks(|bookmarks| bookmarks.of(&span.path)),
             ..inner.comparison(|comparison| comparison.excerpt(span))
         }),
