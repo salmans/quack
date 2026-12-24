@@ -19,6 +19,8 @@ pub(crate) enum Cue {
     Do,
     Good,
     Nit,
+    /// A comment in the code to delete or to rewrite.
+    Comment,
     /// A premise the code bears out.
     Holds,
     /// A premise the code contradicts.
@@ -28,7 +30,7 @@ pub(crate) enum Cue {
 }
 
 /// The cues the owner is told of, in the order the legend gives them.
-const LEGEND: [Cue; 7] = [
+const LEGEND: [Cue; 8] = [
     Cue::Point,
     Cue::Why,
     Cue::Watch,
@@ -36,10 +38,11 @@ const LEGEND: [Cue; 7] = [
     Cue::Do,
     Cue::Good,
     Cue::Nit,
+    Cue::Comment,
 ];
 
 impl Cue {
-    const MARKED: [Cue; 9] = [
+    const MARKED: [Cue; 10] = [
         Cue::Point,
         Cue::Why,
         Cue::Watch,
@@ -47,6 +50,7 @@ impl Cue {
         Cue::Do,
         Cue::Good,
         Cue::Nit,
+        Cue::Comment,
         Cue::Holds,
         Cue::Fails,
     ];
@@ -60,6 +64,7 @@ impl Cue {
             Cue::Do => "→",
             Cue::Good => "+",
             Cue::Nit => "~",
+            Cue::Comment => "✎",
             Cue::Holds => "✓",
             Cue::Fails => "✗",
             Cue::Step => "",
@@ -70,7 +75,7 @@ impl Cue {
         match self {
             Cue::Point | Cue::Do => Role::Accent,
             Cue::Why => Role::Literal,
-            Cue::Watch | Cue::Question => Role::Warning,
+            Cue::Watch | Cue::Question | Cue::Comment => Role::Warning,
             Cue::Good | Cue::Holds => Role::Good,
             Cue::Nit | Cue::Step => Role::Quiet,
             Cue::Fails => Role::Bad,
@@ -86,6 +91,7 @@ impl Cue {
             Cue::Do => "do",
             Cue::Good => "good",
             Cue::Nit => "nit",
+            Cue::Comment => "comment",
             Cue::Holds => "holds",
             Cue::Fails => "fails",
             Cue::Step => "step",
@@ -152,7 +158,7 @@ mod tests {
             |width| -> Vec<String> { legend(width).iter().map(ToString::to_string).collect() };
         assert_eq!(
             rows(80),
-            ["◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit  ▸ more"]
+            ["◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit  ✎ comment  ▸ more"]
         );
         assert_eq!(rows(24)[0], "◆ point  ∵ why  ▲ watch");
     }

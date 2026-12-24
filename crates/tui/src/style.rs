@@ -14,20 +14,20 @@
 //! | `Hushed`    | default | dim, italic    | what is pending or a placeholder: queued remarks, the empty input, folded counts |
 //! | `Accent`    | sky     | bold           | the prompt, the bar down the owner's remark, the spinner, the selected item's marker, signs of more, the span's bar, a hidden pane's mark of change, the pane list's box and name |
 //! | `Literal`   | sky     | none           | inline code in the agent's text                                |
-//! | `Key`       | black on amber | bold    | the few words of a message the owner must not miss             |
+//! | `Key`       | default | bold, underlined | the few words of a message the owner must not miss            |
 //! | `Good`      | green   | bold           | the settled marker, the marks of what is good or holds         |
 //! | `Warning`   | yellow  | bold           | the pending marker, the notice marker, the marks of a concern and a question |
 //! | `Bad`       | red     | none           | an error, its marker and its text                              |
-//! | `Chip`      | default | reversed       | the selected item of a focused pane, a verb, the attached lines, the pane list's selected row |
-//! | `Focus`     | sky     | reversed, bold | the focused pane's title bar, its name on the hint line, the chosen verb |
+//! | `Chip`      | default | reversed       | the selected item of a focused pane, a verb, the attached lines, the pane list's selected row, the name pointed at, a match of a search |
+//! | `Focus`     | sky     | reversed, bold | the focused pane's title bar, its name on the hint line, the chosen verb, the current match of a search |
 //!
 //! Legibility. Sky, a fixed deep sky blue, reads on dark and on light backgrounds alike, and red
 //! does in the common themes, so they alone colour running text. Green and yellow fade on light backgrounds, so they colour only a
 //! single marker glyph, which also differs from the others by its shape. Blue (dark on black), cyan
 //! (pale on white), black, white and the greys are never used, and no role sets the default
 //! colours explicitly, so text is never drawn in the background's colour. Reversed roles swap the
-//! terminal's own pair, which always contrast; `Focus` puts the theme's background on sky. `Key`
-//! is the one role that sets both colours, as a highlighter's ink does, so it reads on any theme.
+//! terminal's own pair, which always contrast; `Focus` puts the theme's background on sky. No
+//! role sets any other background.
 //! With `NO_COLOR` every colour is dropped after drawing and the attributes stay, so focus,
 //! selection and chips still read as reversed strips and every marker keeps its shape.
 //!
@@ -66,9 +66,6 @@ use ratatui::style::{Color, Modifier, Style};
 
 /// The accent colour: deep sky blue, #00afff, the one fixed colour outside the code pane.
 pub(crate) const SKY: Color = Color::Indexed(39);
-
-/// The highlighter's ink, a light amber that black reads on.
-const AMBER: Color = Color::Indexed(222);
 
 /// What a piece of the screen is, which decides how it is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,10 +110,7 @@ impl Role {
             Role::Hushed => Style::new().add_modifier(Modifier::DIM | Modifier::ITALIC),
             Role::Accent => Style::new().fg(SKY).add_modifier(bold),
             Role::Literal => Style::new().fg(SKY),
-            Role::Key => Style::new()
-                .fg(Color::Indexed(16))
-                .bg(AMBER)
-                .add_modifier(bold),
+            Role::Key => Style::new().add_modifier(bold | Modifier::UNDERLINED),
             Role::Good => Style::new().fg(Color::Green).add_modifier(bold),
             Role::Warning => Style::new().fg(Color::Yellow).add_modifier(bold),
             Role::Bad => Style::new().fg(Color::Red),

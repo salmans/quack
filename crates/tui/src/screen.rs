@@ -6,12 +6,14 @@ use ratatui::layout::Rect;
 
 use crate::arrangement::{Arrangement, Zoom};
 use crate::board::{Board, Items, PaneId, Shown};
+use crate::call;
 use crate::conversation::{Agent, Conversation, Entry, Opener, Rows, Transcript};
 use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
 use crate::help;
 use crate::keymap::{self, Context, Hint, Pending};
 use crate::layout::{self, Placement, Stop};
+use crate::search::Search;
 use crate::select::Selection;
 use crate::sheet::{self, Old};
 use crate::source::Source;
@@ -27,7 +29,13 @@ pub struct Screen {
     pub(crate) sources: HashMap<String, Source>,
     pub(crate) conversation: Conversation,
     pub(crate) draft: Draft,
+    /// Every command the owner can type: the skill's and the interface's.
     pub(crate) commands: Vec<Command>,
+    /// The names of the commands that belong to the skill.
+    pub(crate) skilled: Vec<String>,
+    /// The pane that last had focus before the input line, with its cursor and mark. It is the
+    /// input line itself if no pane has had focus since the owner's last remark.
+    pub(crate) visited: Focus,
     pub(crate) focus: Focus,
     pub(crate) pending: Pending,
     /// The digits typed in a row in an items pane, which name the item selected.
@@ -48,6 +56,9 @@ pub struct Screen {
     pub(crate) spin: usize,
     /// The last thing the agent did in its turn that it has not written about since.
     pub(crate) doing: Option<String>,
+    pub(crate) search: Option<Search>,
+    /// The text of the last search, which `C-s C-s` searches for again.
+    pub(crate) last_query: String,
     /// The text chosen with the mouse, until the next key or press.
     pub(crate) selection: Option<Selection>,
 }
@@ -77,12 +88,9 @@ impl Screen {
             sources: HashMap::new(),
             conversation: Conversation::new(),
             draft: Draft::new(),
-            commands: manifest
-                .commands
-                .iter()
-                .cloned()
-                .chain([help::command()])
-                .collect(),
+            commands: call::offered(&manifest.commands),
+            skilled: manifest.commands.iter().map(|c| c.name.clone()).collect(),
+            visited: Focus::Input,
             focus: Focus::Input,
             pending: Pending::Nothing,
             number: String::new(),
@@ -95,6 +103,8 @@ impl Screen {
             model: None,
             spin: 0,
             doing: None,
+            search: None,
+            last_query: String::new(),
             selection: None,
         }
     }
@@ -114,6 +124,11 @@ impl Screen {
     pub fn zooming(&mut self, panes: &[String]) {
         self.zooming = panes.iter().cloned().map(PaneId).collect();
         self.settle();
+    }
+
+    /// Whether a pane is zoomed whenever it has focus. The help is, and so are the panes in `zooming`.
+    pub(crate) fn zooms(&self, id: &PaneId) -> bool {
+        id.0 == help::PANE || self.zooming.contains(id)
     }
 
     /// The model the agent runs, as the agent names it.
@@ -168,6 +183,11 @@ impl Screen {
                 }
             }
         }
+        // A search needs a focused pane, so it ends when focus returns to the input line.
+        match self.focus.resting() {
+            Focus::Input => self.stay(),
+            place => self.visited = place.clone(),
+        }
         if let Zoom::Declined(id) = &self.zoom
             && self.focus.resting().pane() != Some(id)
         {
@@ -189,7 +209,12 @@ impl Screen {
     }
 
     /// Pasted text, which goes into the input line as it is, newlines and all.
+    /// During a search, pasted text is added to the query.
     pub fn paste(&mut self, text: &str) {
+        if self.search.is_some() {
+            self.narrow(text);
+            return;
+        }
         self.home();
         self.draft.paste(text);
         self.reveal();
@@ -198,6 +223,7 @@ impl Screen {
     /// A command the skill drafted, in the input line with the cursor at its end for the owner to
     /// finish; text the owner had typed goes to the input's history, where Up brings it back.
     pub fn draft(&mut self, command: &str) {
+        self.stay();
         if !self.draft.text.is_empty() {
             let (typed, about) = self.draft.take();
             self.draft.about = about;
@@ -333,13 +359,13 @@ impl Screen {
         self.conversation.agent = Agent::Idle;
     }
 
-    /// Whether the screen is at its opening: the view has no code or items pane and the
-    /// conversation has had no turn.
+    /// Whether to draw the opening screen: there is no code or items pane, the help is closed and
+    /// nothing has been said yet.
     pub(crate) fn opening(&self) -> bool {
         let shows = self
             .panes
             .iter()
-            .any(|p| matches!(p.board, Board::Code(_) | Board::Items(_)));
+            .any(|p| p.id.0 == help::PANE || matches!(p.board, Board::Code(_) | Board::Items(_)));
         !shows && !self.conversation.begun()
     }
 
@@ -381,6 +407,9 @@ impl Screen {
 
     /// The keymap contexts in force, most specific first.
     pub(crate) fn contexts(&self) -> Vec<Context> {
+        if self.search.is_some() {
+            return vec![Context::Searching];
+        }
         self.contexts_at(&self.focus)
     }
 
@@ -451,7 +480,7 @@ impl Screen {
     }
 
     /// Whether the code shown is from a file the change removed lines of.
-    fn changed(&self) -> bool {
+    pub(crate) fn changed(&self) -> bool {
         self.panes.iter().any(|pane| match &pane.board {
             Board::Code(code) => sheet::hunks(&code.excerpt.delta)
                 .iter()

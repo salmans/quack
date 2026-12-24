@@ -1,6 +1,8 @@
 mod arranging;
+mod calling;
 mod capping;
 mod changing;
+mod cycling;
 mod digging;
 mod drawing;
 mod fixture;
@@ -10,3 +12,4 @@ mod keys;
 mod looks;
 mod pointing;
 mod scrolling;
+mod searching;

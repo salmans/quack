@@ -544,7 +544,7 @@ pub(crate) enum Line {
 /// What the owner may do to an observation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Treatment {
-    /// Confirms a recommendation for the batch.
+    /// Confirms a recommendation or a comment fix for the batch.
     Batch,
     /// Dismisses it, with the reason when the command gave one.
     Dismiss(Option<Text>),
@@ -693,7 +693,7 @@ impl Listing for Opinions {
         }
     }
 
-    // A standing recommendation waits for the owner and a confirmed one for the agent.
+    // Pending means someone has to act: the owner on a standing proposal, the agent on a confirmed one.
     fn tone(line: &Line) -> Tone {
         let Line::Observation(noted) = line else {
             return Tone::Plain;
@@ -704,7 +704,9 @@ impl Listing for Opinions {
             return Tone::Plain;
         }
         match (&observation.kind, &observation.state) {
-            (Kind::Recommendation, State::Standing) | (_, State::Confirmed) => Tone::Pending,
+            (Kind::Recommendation | Kind::CommentFix, State::Standing) | (_, State::Confirmed) => {
+                Tone::Pending
+            }
             (_, State::Standing) => Tone::Plain,
             (_, State::Recorded(_)) => Tone::Settled,
             (_, State::Dismissed(_)) => Tone::Muted,
@@ -724,7 +726,7 @@ impl Listing for Opinions {
         };
         let observation = noted.observation();
         let treatments = match (&observation.kind, &observation.state) {
-            (Kind::Recommendation, State::Standing) => {
+            (Kind::Recommendation | Kind::CommentFix, State::Standing) => {
                 vec![Treatment::Batch, Treatment::Dismiss(None), Treatment::Open]
             }
             (_, State::Standing | State::Confirmed) => {
@@ -1562,6 +1564,30 @@ mod tests {
             )])
         );
         assert_eq!(fake.observation(2).state, State::Confirmed);
+    }
+
+    #[test]
+    fn a_comment_fix_has_its_own_mark_and_goes_to_the_batch_whole() {
+        let fake = Fake::walking().shown(1, 9).read(
+            "Fine.",
+            &[(
+                2,
+                2,
+                Kind::CommentFix,
+                "`it` has no clear meaning.\nRewrite: Closes the link.",
+            )],
+        );
+        let rendered = items(pane::<Opinions>(&fake));
+        assert_eq!(rendered[1].label, "1 ✎ `it` has no clear meaning.");
+        assert_eq!(rendered[1].detail, ["Rewrite: Closes the link.", "a.rs:2"]);
+        assert_eq!(rendered[1].tone, Tone::Pending);
+        assert_eq!(rendered[1].verbs, verbs(&["batch", "dismiss", "open"]));
+        let told = pick(&mut Review::default(), &fake, "feedback", "1", "batch").unwrap();
+        let [Effect::Tell(told)] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        assert!(told.contains("confirmed your comment fix 1"), "{told}");
+        assert!(told.contains("Rewrite: Closes the link."), "{told}");
     }
 
     #[test]

@@ -149,6 +149,66 @@ async fn the_agent_plans_a_branch_from_git_and_shows_what_changed() {
     );
 }
 
+/// Line 6 restates its code, lines 10 and 11 are worth keeping but hard to read, and line 16
+/// is worth keeping as it is.
+const GATE: &str = "\
+pub struct Gate {
+    waiting: Vec<u32>,
+}
+impl Gate {
+    pub fn enter(&mut self, ticket: u32) {
+        // Push the ticket onto the waiting vector.
+        self.waiting.push(ticket);
+    }
+
+    /// None gone in while it, else the one that before the rest is what was
+    /// had of it, taken.
+    pub fn next(&mut self) -> Option<u32> {
+        (!self.waiting.is_empty()).then(|| self.waiting.remove(0))
+    }
+
+    /// Returns `None` when no ticket is waiting, and otherwise the highest ticket number.
+    pub fn highest(&self) -> Option<u32> {
+        self.waiting.iter().copied().max()
+    }
+}
+";
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
+async fn the_agent_judges_each_comment() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("gate.rs"), GATE).unwrap();
+    let calls = Calls::default();
+    let mut bench = haiku(repo.path(), &calls).await;
+    turn(&mut bench, &calls, "Review gate.rs.").await;
+    turn(&mut bench, &calls, "/begin").await;
+    turn(&mut bench, &calls, "next").await;
+    turn(&mut bench, &calls, "next").await;
+    eprintln!("\n=== screen ===\n{}", bench.text());
+    bench.core.close().await;
+    let said: Vec<serde_json::Value> = {
+        let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let given = calls
+            .iter()
+            .filter(|(name, _, result)| name == "feedback" && result.is_ok());
+        given
+            .filter_map(|(_, args, _)| serde_json::from_str::<serde_json::Value>(args).ok())
+            .flat_map(|read| read["observations"].as_array().cloned().unwrap_or_default())
+            .collect()
+    };
+    let judged = |kind: &str, line: u64| {
+        said.iter().any(|said| {
+            said["kind"] == kind
+                && said["first"].as_u64() <= Some(line)
+                && said["last"].as_u64() >= Some(line)
+        })
+    };
+    assert!(judged("delete", 6), "{said:?}");
+    assert!(judged("rewrite", 10), "{said:?}");
+    assert!(!judged("delete", 16) && !judged("rewrite", 16), "{said:?}");
+}
+
 const KELVIN: &str = "\
 use crate::Celsius;
 

@@ -5,14 +5,14 @@
 
  Everywhere
  Tab C-x o  goes to the next pane, the conversation or the input line
- S-Tab      goes to the one before
+ /next-pane
+ S-Tab      goes to the one before  /previous-pane
  C-x        begins a chord; the hint line then shows the keys that end it
  M-.        points at a name on the cursor's line of the code, to dig into;
- with the code in your editor, digs into the symbol at its point
- C-x C-e    has Emacs follow the code
+ with the code in your editor, digs into the symbol at its point  /dig
+ C-x C-e    has Emacs follow the code  /emacs
  C-x key    goes to the pane whose title bar shows that letter, and shows it if
- hidden
- C-x ?      shows this help, or puts it away                                   ↓
+ hidden  /pane                                                                 ↓
  [c] conversation ──────────────────────────────────────────────────────────────
 
 

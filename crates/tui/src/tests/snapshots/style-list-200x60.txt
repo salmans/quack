@@ -30,7 +30,7 @@
 │  62  pub struct Coverage {                                        │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │          ▐│
 │  63      shown: BTreeMap<String, u32>,                            │ C-b main  C-f side  C-g close                                │          ▐│
 │  64      skipped: BTreeMap<String, u32>,                          │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │          ▐│
-│  65  }                                                            │ ▸ more                                                       │          ▐│
+│  65  }                                                            │ ✎ comment  ▸ more                                            │          ▐│
 │  66                                                               │ ──────────────────────────────────────────────────────────── │          ▐│
 │  67  impl Coverage {                                              │ RET send  M-RET newline  M-p history  PgDn code              │          ▐│
 │  68      pub fn record(&mut self, piece: &Piece) {                │ M-{ last turn  C-g detach  C-y yank  C-SPC mark  M-w copy    │           │
@@ -91,7 +91,7 @@ qAqqqA.111111111111111111...........................................A.qqqqqqqqqq
 qAqqqA.111111111111111111111........................................A.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq..SSSqqqqq.A..........qq
 qAqqqA.111111111111111111111111111111111............................A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A..........qq
 qAqqqA.11111111111111111111111111111111111..........................A.Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq.....A..........qq
-qAqqqA.1............................................................A.Aqqqqq.......................................................A..........qq
+qAqqqA.1............................................................A.wqqqqqqqq..Aqqqqq............................................A..........qq
 qAqqqA..............................................................A.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.A..........qq
 qAqqqA.111111111111111..............................................A.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..............A..........qq
 qAqqqA.111111111111111111111111111111111111111111111................A.SSSqqqqqqqqqq..SSSqqqqqqq..SSSqqqqq..SSSSSqqqqq..SSSqqqqq....A..........qq

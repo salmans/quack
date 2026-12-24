@@ -1,0 +1,24 @@
+ s                                                                        ready
+ [e] piece · src/walk.rs:4-9                                        73-86 of 90
+  73          };
+  74          *tally.entry(piece.path.clone()).or_default() += lines;
+  75      }
+  76
+  77      pub fn shown(&self, path: &str) -> u32 {
+  78          self.shown.get(path).copied().unwrap_or(0)
+  79      }
+  80
+  81      pub fn skipped(&self, path: &str) -> u32 {
+  82          self.skipped.get(path).copied().unwrap_or(0)
+  83      }
+  84                                                                           ▐
+  85      /// The share of a file's lines the owner has seen or skipped on pur ▐
+▸ 86      pub fn fraction(&self, path: &str, total: u32) -> f32 {              ▐
+ [c] conversation ──────────────────────────────────────────────────────────────
+
+
+
+
+
+› Ask about the code, or type / for a command.
+ piece  search: fn ▏ 7 of 7  C-s next  C-r previous  RET stay  C-g back

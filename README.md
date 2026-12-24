@@ -197,6 +197,26 @@ sets it apart from what the agent writes.
 `just eval` runs the real agent over a seeded change at each depth and prints how often it planned within
 the depth and kept the seeded bug as a key place. It uses subscription quota and is not part of the gate.
 
+### Searching
+
+`C-s` searches the pane that has focus: the file in the code pane, the items of a list with their
+details, a pane of text such as the help, or the conversation, whose folds it opens. From the input line
+it searches the pane you were last in, or the conversation once you have sent a remark. The hint line
+shows what is sought and which match of how many you are at. A phrase is found where it wraps from one
+row to the next, and capitals matter only when you type one. `C-s` twice seeks the last text again. The
+lines a change removed are not searched.
+
+### Commands for the keys
+
+What a key does, a command does too: `/zoom`, `/hide`, `/search Plan`, `/pane batch`, `/next-bookmark`,
+`/quit`, and so on; the help lists each beside its key. A command acts on the pane you were last in, since
+typing it takes you to the input line. Only the keys that move by a step, edit what you type or answer an
+open list have none. When the review has a command by the same name, that one runs.
+
+`/shortcut` goes the other way: `/shortcut zoom` says the key of a command, `/shortcut next bookmark` finds
+the keys that do what your words say, and `/shortcut C-x 1` says what a key does. `Tab` completes the
+command after `/shortcut` and the pane after `/pane`.
+
 ### Digging deeper, and bookmarks
 
 At any stop you can dig into what the code on screen leads to, as deep as you like, and come back the
@@ -351,7 +371,9 @@ line starts with the focused pane's name and lists the keys that work there.
 |---|---|
 | type, `RET` | says the text to the agent; while it is busy the text waits for its turn |
 | `M-RET`, `C-j` | starts a new line in the input; pasted text keeps its lines and is not sent |
-| `/help` `RET`, or `C-x ?` | shows every key, by where it works, and every command, in a pane zoomed on; again puts it away; `/help` and a question has the aide answer it |
+| `C-s`, `C-r` | searches the focused pane, forward or back, as Emacs does: type, `C-s` and `C-r` go on to the next match and the one before, `RET` stays there, `C-g` goes back (see Searching) |
+| `/shortcut zoom` `RET` | says the key of a command (see Commands for the keys) |
+| `/help` `RET`, or `C-x ?` | shows every key, by where it works, and every command, in a pane zoomed on while it has focus; again puts it away; `/help` and a question has the aide answer it |
 | `/next` `RET` | moves the walk on to its next piece, as saying "next" does |
 | `/begin` `RET` | accepts the proposed plan; `/` then `Tab` completes the commands (`/batch` writes the batch) |
 | `Tab`, `S-Tab`, `C-x o` | moves between the panes, the conversation and the input line |
@@ -393,7 +415,8 @@ All the keys, by where the focus is (`crates/tui/src/keymap.rs` is the one table
 | conversation | `M-{` `M-}` the start of the previous and the next turn (also `M-↑` `M-↓` and `C-↑` `C-↓`; past the last turn it follows the latest) · `C-n` `C-p` `↓` `↑` a line · `C-v` `M-v` a page · `M-<` `M->` top and bottom (`M->` follows the latest) |
 | any pane | `C-g` `Esc` back to the input line; a letter goes there too · `C-x ↑` `C-x ↓` move the pane up or down its column · `C-x ←` `C-x →` move it to the main or the side column · `C-x ^` `C-x -` give it more or less of its column's height |
 | pane list | `C-n` `C-p` `↓` `↑` select · `RET` go there, showing it · `C-t` show or hide · `M-p` `M-n` (also `M-↑` `M-↓`, `C-x ↑` `C-x ↓`) move up or down its column · `C-b` `C-f` `←` `→` move to the main or the side column · `C-g` `Esc` close |
-| everywhere | `C-o` open the next fold, or close them all · `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x C-e` follows in Emacs, or stops following · `C-x a`, `C-x p` while your editor follows · `M-.` dig · `M-,` back from what was dug into · `C-x ?` the help · `C-x '` bookmark · `C-x ]` `C-x [` the next and the previous bookmark |
+| a search | `C-s` `C-r` the next match, the one before · `DEL` `C-h` erase · `C-y` seek the clipboard's text · `RET` stay · `C-g` `Esc` back to where it began · any other key ends it and does what it does |
+| everywhere | `C-s` `C-r` search · `C-o` open the next fold, or close them all · `Tab` `S-Tab` `C-x o` move on · `C-x` and a key jump, showing a hidden pane · `C-x C-b` the pane list · `C-x 0` hide the focused pane or end a zoom · `C-x 1` zoom on it, again to end · `C-x }` `C-x {` widen or narrow the side column · `C-x +` reset the arrangement · `C-c` interrupts the agent · `C-x C-c` quits · `C-x C-e` follows in Emacs, or stops following · `C-x a`, `C-x p` while your editor follows · `M-.` dig · `M-,` back from what was dug into · `C-x ?` the help · `C-x '` bookmark · `C-x ]` `C-x [` the next and the previous bookmark |
 
 Meta keys reach quack as `ESC` and the key, so `M-b`, `M-f`, `M-d` and `M-RET` need Option to act as
 Meta: "Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2, `macos_option_as_alt` in kitty;
@@ -415,10 +438,11 @@ in the conversation, the synopsis, the feedback and the batch:
 | `?` | a question, or a premise nobody has checked |
 | `→` | something to do, a recommendation; inside a line, "becomes", "leads to" or "calls" |
 | `+` `~` | a strength, a nit |
+| `✎` | a comment in the code to delete, or to rewrite with the wording given; it can go to the batch |
 | `✓` `✗` | a premise that holds, one that fails |
 
 Inside a line `≠` is "differs from", `×3` "three of them", `∅` "none" and `Δ` what the change altered. Words on
-the highlighter's amber are the ones not to miss. The opening screen and the pane list (`C-x C-b`) show
+underlined in bold are the ones not to miss. The opening screen and the pane list (`C-x C-b`) show
 the marks too. During a walk the top line is gauges, not a sentence: `▰▰▰▰▰▰▱▱▱▱▱▱ 6/12` is the files done of all,
 `◆◆◇ standard` the depth, and `✓5 ?2 –1` the batch as adopted, open, set aside. While you leave pieces the
 same way one after another, a fourth gauge counts them towards the offer of another depth, as

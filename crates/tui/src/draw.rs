@@ -5,7 +5,7 @@ use host::{Delta, Gauge, Item, Place, Share, Tone};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 use unicode_width::UnicodeWidthStr;
@@ -23,6 +23,7 @@ use crate::layout::{
 use crate::message;
 use crate::name::Name;
 use crate::screen::{Reading, Screen, TICK};
+use crate::search;
 use crate::select::Selection;
 use crate::sheet::{self, Old, Row, Sheet, Touch};
 use crate::source::{self, Source};
@@ -64,6 +65,54 @@ pub(crate) fn picture(screen: &Screen) -> Buffer {
         whole(&mut buf, &areas, screen);
     }
     buf
+}
+
+/// Returns the area of the text being searched. The flag is true for code, where a match cannot
+/// continue on the next row.
+fn searched(areas: &Areas, screen: &Screen) -> Option<(Rect, bool)> {
+    let stop = screen.focus.stop(&screen.panes);
+    let area = text_area(areas, stop, screen)?;
+    let Stop::Pane(n) = stop else {
+        return Some((area, false));
+    };
+    Some(match screen.panes.get(n)?.board {
+        Board::Code(_) => (area, true),
+        // Leave out the last column: it shows whether there are more rows to scroll to.
+        Board::Items(_) | Board::Prose(_) => {
+            let width = area.width.saturating_sub(1);
+            (Rect { width, ..area }, false)
+        }
+    })
+}
+
+/// Highlights every match on screen, and uses the focus style for those in the current hit.
+fn light(buf: &mut Buffer, areas: &Areas, screen: &Screen) {
+    let (Some(search), Some((area, alone))) = (&screen.search, searched(areas, screen)) else {
+        return;
+    };
+    for cells in search::lit(buf, area, &search.query, alone) {
+        let hit = cells.first().is_some_and(|(_, y)| screen.on_hit(area, *y));
+        let role = if hit { Role::Focus } else { Role::Chip };
+        let style = role
+            .style()
+            .remove_modifier(Modifier::DIM | Modifier::ITALIC);
+        for at in cells {
+            buf[at].set_style(style);
+        }
+    }
+}
+
+pub(crate) fn matched(screen: &Screen, query: &str) -> bool {
+    let Placement::Fits(areas) = layout::place(screen.area, screen) else {
+        return true;
+    };
+    let Some((area, alone)) = searched(&areas, screen) else {
+        return true;
+    };
+    search::lit(&picture(screen), area, query, alone)
+        .iter()
+        .filter_map(|cells| cells.first())
+        .any(|(_, y)| screen.on_hit(area, *y))
 }
 
 /// Marks the selected cells the way a chosen chip is marked.
@@ -136,6 +185,7 @@ fn whole(buf: &mut Buffer, areas: &Areas, screen: &Screen) -> Option<Position> {
     if let (Focus::List { row, .. }, Some(area)) = (&screen.focus, areas.list) {
         list(buf, area, *row, screen);
     }
+    light(buf, areas, screen);
     hint(buf, areas.hint, screen);
     input(buf, areas.input, screen)
 }
@@ -811,7 +861,7 @@ fn code_body(
                 (from < to, u16::try_from(x), u16::try_from(to - from))
             {
                 let chip = Rect::new(rect.x.saturating_add(x), rect.y, width, 1);
-                buf.set_style(chip.intersection(rect), Role::Key.style());
+                buf.set_style(chip.intersection(rect), Role::Chip.style());
             }
         }
     }
@@ -1290,11 +1340,12 @@ fn input(buf: &mut Buffer, area: Rect, screen: &Screen) -> Option<Position> {
 /// The commands a `/` line could still become, after the text.
 fn completions(screen: &Screen) -> Option<Span<'static>> {
     let typed = screen.draft.command()?;
-    let matching: Vec<&str> = screen
-        .commands
+    let lines = screen.completing();
+    let matching: Vec<&str> = lines
         .iter()
-        .map(|c| c.name.as_str())
-        .filter(|name| name.starts_with(typed) && *name != typed)
+        .filter(|line| line.starts_with(typed) && *line != typed)
+        // Show only the last word of each completion, since the words before it are already typed.
+        .map(|line| line.rsplit(' ').next().unwrap_or(line))
         .collect();
     (!matching.is_empty())
         .then(|| Span::styled(format!("   {}", matching.join(" · ")), Role::Quiet.style()))
@@ -1348,6 +1399,21 @@ fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
     ];
     if screen.pending == Pending::CtrlX {
         left.push(Span::styled("C-x- ", Role::Strong.style()));
+    }
+    if let Some(search) = &screen.search {
+        let hits = screen.hits();
+        let at = hits.iter().position(|hit| Some(*hit) == search.at);
+        let count = match (search.query.is_empty(), at) {
+            (true, _) => String::new(),
+            (false, Some(n)) => format!("{} of {}  ", n + 1, hits.len()),
+            (false, None) => "no match  ".to_string(),
+        };
+        left.extend([
+            Span::styled("search: ", Role::Quiet.style()),
+            Span::styled(search.query.clone(), Role::Strong.style()),
+            Span::styled("▏ ", Role::Accent.style()),
+            Span::raw(count),
+        ]);
     }
     let room = usize::from(area.width.saturating_sub(right_width + 2));
     let mut used = left.iter().map(Span::width).sum::<usize>();

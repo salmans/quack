@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use host::{Delta, Enter, Pick, Pointer, Remark, Span};
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
@@ -15,6 +17,7 @@ use crate::message;
 use crate::name::{self, Name};
 use crate::rearrange::Toward;
 use crate::screen::{Reading, Screen};
+use crate::search::Toward as Seek;
 use crate::select::Selection;
 use crate::sheet::Sheet;
 
@@ -75,7 +78,16 @@ impl Screen {
         let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
         let number = std::mem::take(&mut self.number);
         let before = self.arrangement.clone();
-        let intent = match keymap::find(&self.contexts(), pending, key) {
+        let mut found = keymap::find(&self.contexts(), pending, key);
+        if let (Found::Unbound, true) = (&found, self.search.is_some()) {
+            if let Some(c) = keymap::typed(key) {
+                self.narrow(c.encode_utf8(&mut [0; 4]));
+                return None;
+            }
+            self.stay();
+            found = keymap::find(&self.contexts(), pending, key);
+        }
+        let intent = match found {
             Found::Op(Op::Jump) => {
                 self.jump(keymap::typed(key));
                 None
@@ -124,6 +136,7 @@ impl Screen {
             _ => return None,
         };
         self.selection = None;
+        self.stay();
         let Placement::Fits(areas) = layout::place(self.area, self) else {
             return None;
         };
@@ -183,7 +196,10 @@ impl Screen {
         }
     }
 
-    fn apply(&mut self, op: Op) -> Option<Intent> {
+    pub(crate) fn apply(&mut self, op: Op) -> Option<Intent> {
+        if self.search.is_some() {
+            return self.hunt(op);
+        }
         match op {
             Op::Quit => return Some(Intent::Quit),
             Op::Interrupt => return Some(Intent::Interrupt),
@@ -197,6 +213,8 @@ impl Screen {
             Op::PrevPane => self.cycle(-1),
             Op::Panes => self.list(),
             Op::Help => self.help(),
+            Op::Search => self.seek(Seek::Next),
+            Op::SearchBack => self.seek(Seek::Previous),
             Op::Visit => self.visit(),
             Op::Flip => self.toggle(),
             Op::Hide => self.hide(),
@@ -216,8 +234,8 @@ impl Screen {
             Op::Choose => return self.choose(),
             Op::Piece => self.with_code(self.focused(), |code, _| code.recenter()),
             Op::Complete => {
-                let names = self.commands.iter().map(|c| c.name.as_str());
-                self.draft.complete(names);
+                let lines = self.completable();
+                self.draft.complete(lines.iter().map(String::as_str));
             }
             Op::Newline => self.draft.insert('\n'),
             Op::Erase => self.draft.erase(),
@@ -272,7 +290,7 @@ impl Screen {
                 self.reveal_old();
                 return Some(Intent::Old);
             }
-            Op::Jump | Op::Number | Op::Prefix => {}
+            Op::Jump | Op::Number | Op::Prefix | Op::Stay => {}
         }
         None
     }
@@ -395,6 +413,9 @@ impl Screen {
             && let Some(span) = self.code().map(|code| code.range(from))
         {
             self.attach(span);
+            if let Focus::Code { mark, .. } = &mut self.visited {
+                *mark = Mark::Off;
+            }
         }
     }
 
@@ -440,20 +461,24 @@ impl Screen {
 
     /// Scrolls the focused code pane sideways as far as it takes to show the name pointed at.
     fn show_name(&mut self) {
-        let (Some(name), Some(n)) = (self.pointed(), self.focused()) else {
-            return;
-        };
+        if let Some(name) = self.pointed() {
+            self.show_columns(name.column..name.column + name.text.chars().count());
+        }
+    }
+
+    /// Scrolls the focused code pane sideways just enough to show these columns.
+    pub(crate) fn show_columns(&mut self, columns: Range<usize>) {
+        let Some(n) = self.focused() else { return };
         let lines = self.code().map_or(0, |code| {
             self.lines(&code.excerpt.span.path, row(code.excerpt.span.last) + 1)
         });
         let width = usize::from(self.body(Stop::Pane(n)).width);
         let room = width.saturating_sub(draw::gutter(lines) + 2).max(1);
-        let end = name.column + name.text.chars().count();
         self.with_code(Some(n), |code, _| {
-            if name.column < code.left {
-                code.left = name.column;
-            } else if end > code.left + room {
-                code.left = end - room;
+            if columns.start < code.left {
+                code.left = columns.start;
+            } else if columns.end > code.left + room {
+                code.left = columns.end - room;
             }
         });
     }
@@ -602,17 +627,15 @@ impl Screen {
                 self.conversation.open(Opener::Command(line.clone()));
                 return Some(Intent::Wonder(question.to_owned()));
             }
-            if !self.commands.iter().any(|c| c.name == name) {
-                let known: Vec<String> = self
-                    .commands
-                    .iter()
-                    .map(|c| format!("/{}", c.name))
-                    .collect();
+            if let Some(done) = self.call(name, line[name.len()..].trim()) {
+                return done;
+            }
+            if !self.skilled.iter().any(|skilled| skilled == name) {
                 let unknown = match name {
-                    "" => "Type a command after the slash.".to_string(),
-                    name => format!("There is no command /{name}."),
+                    "" => "Type a command after the slash".to_string(),
+                    name => format!("There is no command /{name}"),
                 };
-                self.error(&format!("{unknown} The commands are {}.", known.join(", ")));
+                self.error(&format!("{unknown}; /help shows them all."));
                 return None;
             }
             self.draft.take();
@@ -623,10 +646,11 @@ impl Screen {
             return None;
         }
         let (text, about) = self.draft.take();
+        self.visited = Focus::Input;
         Some(Intent::Say(Remark { text, about }))
     }
 
-    fn scroll(&mut self, op: Op) {
+    pub(crate) fn scroll(&mut self, op: Op) {
         let area = self.body(self.focus.stop(&self.panes));
         let height = usize::from(area.height).max(1);
         let delta = distance(op, height);
@@ -757,7 +781,7 @@ impl Screen {
     }
 
     /// Runs `change` on code pane `n` with what it is drawn from.
-    fn with_code(&mut self, n: Option<usize>, change: impl FnOnce(&mut Code, &Drawn)) {
+    pub(crate) fn with_code(&mut self, n: Option<usize>, change: impl FnOnce(&mut Code, &Drawn)) {
         let Some(n) = n else { return };
         let height = usize::from(self.body(Stop::Pane(n)).height).max(1);
         let Some(Board::Code(code)) = self.panes.get(n).map(|p| &p.board) else {
@@ -790,10 +814,10 @@ impl Screen {
 }
 
 /// What a code pane is drawn from: its file's line count, its rows and its height.
-struct Drawn {
-    lines: usize,
-    sheet: Sheet,
-    height: usize,
+pub(crate) struct Drawn {
+    pub(crate) lines: usize,
+    pub(crate) sheet: Sheet,
+    pub(crate) height: usize,
 }
 
 /// The rows one notch of the wheel scrolls.

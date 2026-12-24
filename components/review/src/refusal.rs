@@ -45,6 +45,10 @@ pub(crate) enum Refusal {
     },
     Usage(&'static Spec),
     EmptyRemark,
+    /// This observation rewrites a comment but does not give the new comment.
+    Unworded(Ordinal),
+    /// This observation gives a new comment but is not a rewrite.
+    Misworded(Ordinal),
     /// The owner asked for a bookmark and has none.
     NoBookmarks,
     /// The owner bookmarked what is on screen, and no code is.
@@ -189,6 +193,14 @@ impl Refusal {
             ),
             Self::Usage(spec) => format!("Usage: {}. {}", spec.synopsis(), spec.about),
             Self::EmptyRemark => "There is nothing to send: the remark is empty.".into(),
+            Self::Unworded(ordinal) => format!(
+                "Observation {ordinal} of your read is a rewrite without the new comment. Write \
+                 the comment as it should read in \"reword\", and call feedback again."
+            ),
+            Self::Misworded(ordinal) => format!(
+                "Observation {ordinal} of your read gives \"reword\", which only a rewrite has. \
+                 Make its kind rewrite or leave \"reword\" out, and call feedback again."
+            ),
             Self::NothingOnScreen => {
                 "No code is on screen to bookmark: name the lines, as /bookmark src/a.rs:12.".into()
             }
@@ -604,13 +616,14 @@ fn feedback(refusal: reads::Refusal, reader: Reader) -> String {
             stray.lines
         ),
         R::Unconfirmable(observation) => match (&observation.kind, &observation.state) {
-            (Kind::Recommendation, State::Dismissed(_)) => format!(
+            (Kind::Recommendation | Kind::CommentFix, State::Dismissed(_)) => format!(
                 "{} Restore it first, and then confirm it.",
                 stands(&observation)
             ),
-            (Kind::Recommendation, _) => format!(
-                "{} Only a standing recommendation can be confirmed.",
-                stands(&observation)
+            (Kind::Recommendation | Kind::CommentFix, _) => format!(
+                "{} Only a standing {} can be confirmed.",
+                stands(&observation),
+                view::kind(observation.kind)
             ),
             (kind, _) => format!(
                 "Observation {} is {}, not a recommendation, so it cannot go to the batch.",
@@ -631,23 +644,24 @@ fn feedback(refusal: reads::Refusal, reader: Reader) -> String {
             stands(&observation)
         ),
         R::Unconfirmed(observation) => match (&observation.kind, &observation.state) {
-            (Kind::Recommendation, State::Standing) => format!(
-                "Observation {} is a recommendation the owner has not confirmed, so no finding \
+            (Kind::Recommendation | Kind::CommentFix, State::Standing) => format!(
+                "Observation {} is {} the owner has not confirmed, so no finding \
                  comes from it yet. Leave it in your read; you will be told if the owner \
                  confirms it.",
-                observation.number
+                observation.number,
+                view::a(observation.kind)
             ),
-            (Kind::Recommendation, State::Recorded(finding)) => format!(
+            (Kind::Recommendation | Kind::CommentFix, State::Recorded(finding)) => format!(
                 "Observation {} is already recorded as finding {finding}. To change that \
                  finding, call amend_finding.",
                 observation.number
             ),
-            (Kind::Recommendation, State::Dismissed(_)) => format!(
+            (Kind::Recommendation | Kind::CommentFix, State::Dismissed(_)) => format!(
                 "The owner dismissed observation {}, so no finding comes from it. Take the \
                  dismissal as guidance and go on.",
                 observation.number
             ),
-            (Kind::Recommendation, State::Confirmed) => stands(&observation),
+            (Kind::Recommendation | Kind::CommentFix, State::Confirmed) => stands(&observation),
             (kind, _) => format!(
                 "Observation {} is {}, not a recommendation, so no finding comes from it. A \
                  suggestion of the owner's is recorded without naming an observation.",
@@ -801,6 +815,8 @@ mod tests {
                 tool: "show",
                 problem: "title: it is blank.".into(),
             },
+            Refusal::Unworded(Ordinal::of(1)),
+            Refusal::Misworded(Ordinal::of(1)),
             Refusal::NoFinding(Reference::Name("fold".into())),
             Refusal::NoFinding(Reference::Number(4)),
             Refusal::NoCurrentSection,
@@ -853,10 +869,11 @@ mod tests {
             State::Dismissed(None),
             State::Dismissed(Some("we log them".into())),
         ];
-        let observations: Vec<Observation> = [Kind::Concern, Kind::Recommendation]
-            .into_iter()
-            .flat_map(|kind| every_state.clone().map(|state| observation(kind, state)))
-            .collect();
+        let observations: Vec<Observation> =
+            [Kind::Concern, Kind::Recommendation, Kind::CommentFix]
+                .into_iter()
+                .flat_map(|kind| every_state.clone().map(|state| observation(kind, state)))
+                .collect();
         let feedback = [
             reads::Refusal::Unknown(9),
             reads::Refusal::BlankOverall,

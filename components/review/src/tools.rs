@@ -724,20 +724,22 @@ impl Tool for NextSection {
 /// Gives your own read of the piece on screen, which the owner sees in the feedback box, apart
 /// from the walk-through: the narration describes the piece, and the read says what you think of
 /// it. Call it in every turn that shows a piece, after show and before you end the turn; every
-/// piece gets one, even when the read is "Sound; nothing to flag." The read has one overall
-/// line and your observations, each a headline on the lines it is about and of one kind:
-/// a concern, a question, a strength, a nit or a recommendation. Say only what you would stand
-/// behind and have checked in the code; three good observations are worth more than eight. A
-/// recommendation is how a change you thought of yourself reaches the batch: you do not record a
-/// finding for it, the owner confirms or dismisses it in the feedback box, and when the tool
-/// tells you the owner confirmed it you design it in full and call record_finding naming the
-/// observation. When the tool tells you the owner dismissed an observation, take it as guidance
-/// for the rest of the review. Calling feedback again for the same piece replaces the overall
-/// sentence and the observations the owner has not acted on; those the owner confirmed or
-/// dismissed, and those that became findings, are kept as they are. It reads the walk's piece,
-/// never a reference, and is refused when no piece of the walk is on screen. It explains
-/// nothing to the owner: the walk-through of the piece is still yours to write as your message
-/// once it returns.
+/// piece gets one, even when the read is "Sound; nothing to flag." The read has one overall line
+/// and your observations, each a headline on the lines it is about and of one kind: a concern, a
+/// question, a strength, a nit, a recommendation, or a comment to delete or to rewrite. Say only
+/// what you would stand behind and have checked in the code; three good observations are worth
+/// more than eight, not counting the comments to fix. Judge every comment in the piece: each one
+/// to delete or to rewrite is an observation, and one to keep is not mentioned. A recommendation
+/// is how a change you thought of yourself reaches the batch: you do not record a finding for it,
+/// the owner confirms or dismisses it in the feedback box, and when the tool tells you the owner
+/// confirmed it you design it in full and call record_finding naming the observation. A comment to
+/// delete or to rewrite goes to the batch the same way. When the tool tells you the owner
+/// dismissed an observation, take it as guidance for the rest of the review. Calling feedback
+/// again for the same piece replaces the overall sentence and the observations the owner has not
+/// acted on; those the owner confirmed or dismissed, and those that became findings, are kept as
+/// they are. It reads the walk's piece, never a reference, and is refused when no piece of the
+/// walk is on screen. It explains nothing to the owner: the walk-through of the piece is still
+/// yours to write as your message once it returns.
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Feedback {
     /// What you make of the piece as a whole, in at most twelve words, such as "Sound; nothing to
@@ -763,6 +765,11 @@ struct Said {
     /// reported as success". After a line break, the rest in one or two plain sentences: the case
     /// that shows it and what you would do. Leave the rest out when the headline says it all.
     text: String,
+    /// Required for a rewrite and left out of every other kind: the whole comment as you would
+    /// write it, without its comment marks. It carries every fact of the original and is clear to
+    /// a reader who sees only this item and its signature.
+    #[serde(default)]
+    reword: Option<String>,
 }
 
 /// What kind of observation it is.
@@ -780,6 +787,12 @@ enum Kind {
     /// A change you would make; the owner decides whether it goes to the
     /// batch.
     Recommendation,
+    /// A comment in the code that is not worth keeping, on the lines of that comment. The text
+    /// says why, and names the rename or clearer expression that should carry its meaning, if any.
+    Delete,
+    /// A comment in the code that is worth keeping but that a reader new to the file would not
+    /// understand, on the lines of that comment. The text says what stops the reader.
+    Rewrite,
 }
 
 impl From<Kind> for reads::Kind {
@@ -790,25 +803,46 @@ impl From<Kind> for reads::Kind {
             Kind::Strength => Self::Strength,
             Kind::Nit => Self::Nit,
             Kind::Recommendation => Self::Recommendation,
+            Kind::Delete | Kind::Rewrite => Self::CommentFix,
         }
     }
 }
 
-impl From<Feedback> for reads::Draft {
-    fn from(feedback: Feedback) -> Self {
-        reads::Draft {
+impl Said {
+    /// Turns it into the observation the feedback box shows. For a comment, the last line of the
+    /// text says what to do with it.
+    fn point(self, ordinal: Ordinal) -> Result<reads::Point, Refusal> {
+        let reword = self.reword.filter(|reword| !reword.trim().is_empty());
+        let text = match (self.kind, reword) {
+            (Kind::Rewrite, Some(reword)) => {
+                format!("{}\nRewrite: {}", self.text.trim_end(), reword.trim())
+            }
+            (Kind::Rewrite, None) => return Err(Refusal::Unworded(ordinal)),
+            (_, Some(_)) => return Err(Refusal::Misworded(ordinal)),
+            (Kind::Delete, None) if !self.text.trim().is_empty() => {
+                format!("{}\nDelete the comment.", self.text.trim_end())
+            }
+            (_, None) => self.text,
+        };
+        Ok(reads::Point {
+            first: self.first.0,
+            last: self.last.0,
+            kind: self.kind.into(),
+            text,
+        })
+    }
+}
+
+impl TryFrom<Feedback> for reads::Draft {
+    type Error = Refusal;
+
+    fn try_from(feedback: Feedback) -> Result<Self, Refusal> {
+        let points = (0u32..).zip(feedback.observations);
+        let points = points.map(|(index, said)| said.point(Ordinal::of(index)));
+        Ok(reads::Draft {
             overall: feedback.overall,
-            points: feedback
-                .observations
-                .into_iter()
-                .map(|said| reads::Point {
-                    first: said.first.0,
-                    last: said.last.0,
-                    kind: said.kind.into(),
-                    text: said.text,
-                })
-                .collect(),
-        }
+            points: points.collect::<Result<_, _>>()?,
+        })
     }
 }
 
@@ -828,7 +862,7 @@ impl Tool for Feedback {
                 title: piece.title,
             },
             lines,
-            self.into(),
+            self.try_into()?,
         )?;
         let (kept, given): (Vec<_>, Vec<_>) = read
             .observations
@@ -857,14 +891,25 @@ impl Tool for Feedback {
                 view::state(&observation.state)
             ));
         }
-        let asks = read.observations.iter().any(|observation| {
-            observation.kind == reads::Kind::Recommendation && observation.state == State::Standing
-        });
-        if asks {
-            text.push_str(
-                " The owner confirms or dismisses each recommendation there, and you will be told \
-                 when they confirm one.",
-            );
+        let asks = |kind| {
+            read.observations
+                .iter()
+                .any(|observation| observation.kind == kind && observation.state == State::Standing)
+        };
+        let asked = match (
+            asks(reads::Kind::Recommendation),
+            asks(reads::Kind::CommentFix),
+        ) {
+            (true, true) => Some("recommendation and comment fix"),
+            (true, false) => Some("recommendation"),
+            (false, true) => Some("comment fix"),
+            (false, false) => None,
+        };
+        if let Some(asked) = asked {
+            text.push_str(&format!(
+                " The owner confirms or dismisses each {asked} there, and you will be told when \
+                 they confirm one."
+            ));
         }
         text.push_str(
             " Now write the walk-through of the piece to the owner as your message, which they \
@@ -2415,7 +2460,15 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            ["concern", "question", "strength", "nit", "recommendation"]
+            [
+                "concern",
+                "question",
+                "strength",
+                "nit",
+                "recommendation",
+                "delete",
+                "rewrite"
+            ]
         );
     }
 
@@ -2428,7 +2481,8 @@ mod tests {
         for teaching in [
             "Call it in every turn that shows a piece, after show",
             "every piece gets one",
-            "a concern, a question, a strength, a nit or a recommendation",
+            "a concern, a question, a strength, a nit, a recommendation, or a comment to delete or to rewrite",
+            "Judge every comment in the piece",
             "you do not record a finding for it",
             "call record_finding naming the observation",
             "take it as guidance",
@@ -2593,7 +2647,53 @@ mod tests {
     }
 
     #[test]
-    fn feedback_of_another_kind_names_the_five() {
+    fn a_comment_to_fix_says_how_and_can_go_to_the_batch() {
+        let fake = Fake::walking().shown(1, 9);
+        let mut reword = said(2, 3, "rewrite", "It says what, not why.");
+        reword["reword"] = json!(" Retries once, because the first call opens the link. ");
+        let reply = agent(
+            &fake,
+            "feedback",
+            feedback(vec![reword, said(5, 5, "delete", "It restates the call.")]),
+        )
+        .unwrap();
+        assert!(reply.contains("observation 1 (a comment fix)"), "{reply}");
+        assert!(
+            reply.contains("confirms or dismisses each comment fix there"),
+            "{reply}"
+        );
+        let read = fake.accounts()[0].read.clone().unwrap();
+        assert_eq!(
+            read.observations[0].text,
+            "It says what, not why.\nRewrite: Retries once, because the first call opens the link."
+        );
+        assert_eq!(
+            read.observations[1].text,
+            "It restates the call.\nDelete the comment."
+        );
+        assert_eq!(fake.confirm(1), Ok(()));
+        assert_eq!(fake.confirm(2), Ok(()));
+    }
+
+    #[test]
+    fn a_rewrite_needs_the_new_comment_and_no_other_kind_takes_one() {
+        let fake = Fake::walking().shown(1, 9);
+        for blank in [json!(null), json!("  ")] {
+            let mut bare = said(2, 3, "rewrite", "It cannot be read.");
+            bare["reword"] = blank;
+            let sound = said(1, 1, "nit", "A long line.");
+            let refused = agent(&fake, "feedback", feedback(vec![sound, bare])).unwrap_err();
+            assert!(refused.starts_with("Observation 2 of your read is a rewrite without"));
+        }
+        let mut nit = said(2, 3, "nit", "A long line.");
+        nit["reword"] = json!("Better.");
+        let refused = agent(&fake, "feedback", feedback(vec![nit])).unwrap_err();
+        assert!(refused.contains("which only a rewrite has"), "{refused}");
+        assert_eq!(fake.accounts()[0].read, None);
+    }
+
+    #[test]
+    fn feedback_of_another_kind_names_the_kinds() {
         let refused = agent(
             &Fake::walking().shown(1, 9),
             "feedback",
@@ -2603,7 +2703,7 @@ mod tests {
         assert!(
             refused.contains(
                 "unknown variant `praise`, expected one of `concern`, `question`, `strength`, \
-                 `nit`, `recommendation`"
+                 `nit`, `recommendation`, `delete`, `rewrite`"
             ),
             "{refused}"
         );

@@ -1,10 +1,11 @@
 //! The help pane: every key, by where it works, from the keymap table, then the mouse and the
-//! commands. `/help` and `C-x ?` show it zoomed on, and put it away again.
+//! commands. `/help` and `C-x ?` show and hide it, and it is zoomed while it has focus.
 
 use host::{Body, Command, Manifest, Pane};
 
 use crate::arrangement::Zoom;
 use crate::board::Shown;
+use crate::call;
 use crate::focus::Focus;
 use crate::keymap;
 use crate::layout::Stop;
@@ -15,8 +16,8 @@ pub(crate) const PANE: &str = "help";
 /// The name of the command that shows the pane, which the screen runs itself.
 pub(crate) const NAME: &str = "help";
 
-const WRITTEN: &str = "Keys are written as Emacs writes them: ==C-n== is Control and n, ==M-v== is \
-                       Alt and v (or Esc, then v), and ==C-x o== is Control and x, then o.";
+const WRITTEN: &str = "Keys are written as Emacs writes them: `C-n` is Control and n, `M-v` is \
+                       Alt and v (or Esc, then v), and `C-x o` is Control and x, then o.";
 
 /// The most columns a section's keys are padded to, so that what they do lines up.
 const COLUMN: usize = 22;
@@ -30,48 +31,51 @@ const MOUSE: [&str; 5] = [
     "A drag selects text and copies it when you let go.",
 ];
 
+const SEARCHING: [&str; 3] = [
+    "`C-s` searches the pane that has focus, whichever it is, and from the input line the pane \
+     you were last in, or the conversation; `C-r` searches back. Type, and it goes to the first match; `C-s` and `C-r` \
+     go on from there, around the ends.",
+    "`RET` ends the search where it is, and so does any other key, which then does what it \
+     always does; `C-g` goes back to where the search began. `C-s` twice seeks the last text again.",
+    "Capitals matter only when you type one. A search of the conversation opens its folds.",
+];
+
 /// How the keys and commands of digging and of bookmarks go together.
 const DIGGING: [&str; 9] = [
-    "==M-.== in the code pane points at the first name on the cursor's line; ==C-f== and \
-     ==C-b== move along the line's names, and ==RET== digs into the one pointed at.",
+    "`M-.` in the code pane points at the first name on the cursor's line; `C-f` and \
+     `C-b` move along the line's names, and `RET` digs into the one pointed at.",
     "A name defined in one place of the repository is shown at once, with no agent. When it is \
      defined in several places or in none that a search finds, the aide finds it: a second, \
      cheaper agent, whose lines open with ✧ and which the review agent is told of.",
-    "==/dig== and a name does the same for a name you type, and ==/dig== and a question, as \
-     ==/dig what calls apply==, has the aide answer by showing code. What you type without a \
+    "`/dig` and a name does the same for a name you type, and `/dig` and a question, as \
+     `/dig what calls apply`, has the aide answer by showing code. What you type without a \
      command goes to the review agent alone.",
     "What is dug into is laid over the code: the row over the code and the Stack pane \
-     (==C-x t==) show how deep you are. ==M-,== goes back a step, ==RET== or a click on a row of \
-     the Stack goes straight back to it, and ==/back all== returns to the walk's piece.",
+     (`C-x t`) show how deep you are. `M-,` goes back a step, `RET` or a click on a row of \
+     the Stack goes straight back to it, and `/back all` returns to the walk's piece.",
     "The stack is dropped when the walk moves on to its next piece.",
-    "==C-x '== sets a bookmark on the cursor's line or the marked lines, and takes it off a \
-     line that has one; ==/bookmark== does so for the lines the code pane shows or the lines \
+    "`C-x '` sets a bookmark on the cursor's line or the marked lines, and takes it off a \
+     line that has one; `/bookmark` does so for the lines the code pane shows or the lines \
      you name.",
-    "==C-x ]== and ==C-x [== go to the next bookmark and the one before, and the Bookmarks \
-     pane (==C-x m==) lists them all. ==M-,== comes back from a bookmark.",
-    "==/help== and a question, as ==/help how do I go back==, has the aide answer from this \
+    "`C-x ]` and `C-x [` go to the next bookmark and the one before, and the Bookmarks \
+     pane (`C-x m`) lists them all. `M-,` comes back from a bookmark.",
+    "`/help` and a question, as `/help how do I go back`, has the aide answer from this \
      help.",
-    "With the code in your editor, ==M-.== digs into the symbol at its point and ==C-x '== \
+    "With the code in your editor, `M-.` digs into the symbol at its point and `C-x '` \
      bookmarks its region or its line.",
 ];
 
-pub(crate) fn command() -> Command {
-    Command {
-        name: NAME.into(),
-        description: "Shows every key and command, or puts the help away again, as C-x ? does. \
-                      With a question, as /help how do I go back, the aide answers it."
-            .into(),
-    }
-}
+pub(crate) const ABOUT: &str = "Shows every key and command, or puts the help away again, as \
+                                C-x ? does. With a question, as /help how do I go back, the \
+                                aide answers it.";
+
+/// The help's introduction to commands that do the same as a key.
+const CALLED: &str = "A command written after a key above, as `/zoom`, does what the key does, in \
+                      the pane you were last in. `/shortcut` and a command says its key.";
 
 /// Every key and command as text, for whoever answers the owner's questions about them.
 pub fn help(manifest: &Manifest) -> String {
-    let commands: Vec<Command> = manifest
-        .commands
-        .iter()
-        .cloned()
-        .chain([command()])
-        .collect();
+    let commands = call::offered(&manifest.commands);
     match pane(&commands).body {
         Body::Prose(text) => text,
         Body::Code(_) | Body::Items(_) => String::new(),
@@ -88,13 +92,17 @@ fn pane(commands: &[Command]) -> Pane {
                 .map(|key| key.chars().count() + 1)
                 .sum::<usize>()
         };
-        let widest = section.keys.iter().map(|(keys, _)| wide(keys)).max();
+        let widest = section.keys.iter().map(|told| wide(&told.keys)).max();
         let column = widest.unwrap_or(0).min(COLUMN);
-        lines.extend(section.keys.iter().map(|(keys, does)| {
-            let pad = " ".repeat(column.saturating_sub(wide(keys)));
-            format!("{}{pad}  {does}", chips(keys))
+        lines.extend(section.keys.iter().map(|told| {
+            let pad = " ".repeat(column.saturating_sub(wide(&told.keys)));
+            let command = told.command.map(|name| format!("  `/{name}`"));
+            let command = command.unwrap_or_default();
+            format!("{}{pad}  {}{command}", keyed(&told.keys), told.does)
         }));
     }
+    lines.extend([String::new(), "**Searching**".to_owned()]);
+    lines.extend(SEARCHING.map(str::to_owned));
     lines.extend([
         String::new(),
         "**Digging into code, and bookmarks**".to_owned(),
@@ -106,8 +114,17 @@ fn pane(commands: &[Command]) -> Pane {
         String::new(),
         "**Commands, typed in the input line**".to_owned(),
     ]);
-    let commands = commands.iter();
-    lines.extend(commands.map(|c| format!("==/{}==  {}", c.name, c.description)));
+    lines.push(CALLED.to_owned());
+    let commands = commands.iter().filter(|c| !call::beside_key(&c.name));
+    lines.extend(commands.map(|c| {
+        let key = call::key(&c.name).map(|key| format!(" Its key is {key}."));
+        format!(
+            "`/{}`  {}{}",
+            c.name,
+            c.description,
+            key.unwrap_or_default()
+        )
+    }));
     Pane {
         id: PANE.into(),
         title: "Help".into(),
@@ -115,10 +132,9 @@ fn pane(commands: &[Command]) -> Pane {
     }
 }
 
-/// Keys drawn as the hint line draws them, one chip a key.
-fn chips(keys: &[String]) -> String {
-    let chips: Vec<String> = keys.iter().map(|key| format!("=={key}==")).collect();
-    chips.join(" ")
+fn keyed(keys: &[String]) -> String {
+    let keys: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
+    keys.join(" ")
 }
 
 impl Screen {
@@ -138,9 +154,8 @@ impl Screen {
                     self.panes.push(Shown::carry(pane(&self.commands), None));
                 }
                 self.close();
+                self.zoom = Zoom::Off;
                 self.reach(Stop::Pane(n));
-                self.zoom = Zoom::Pane(self.panes[n].id.clone());
-                self.settle();
             }
         }
     }

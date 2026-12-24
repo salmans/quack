@@ -52,7 +52,7 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   in-process MCP server. The agent's built-in tools are limited to Read, Grep, Glob; the flag set and what each
   flag does are in `docs/transport.md`.
 - `crates/tui` is a screen model, a pure `draw`, and key handling that returns intents. One keymap table
-  serves the handler, the hint line and the help pane (`help.rs`, the screen's own pane and command). `cue.rs` is the one table of the marks a line opens with, and
+  serves the handler, the hint line and the help pane (`help.rs`, the screen's own pane and command). `search.rs` is the search of whichever place has focus. `call.rs` is the one table of which command does what a key's `Op` does, or that none can; a new `Op` needs its row. `cue.rs` is the one table of the marks a line opens with, and
   `message.rs` draws the agent's text with them and its folds; `skill/review.md` tells the agent of the same
   marks, so change them together. `diagram.rs` is the only place that knows the crate that draws Mermaid.
   `sheet.rs` lays a file's lines and the lines a change removed out as rows: the pane scrolls by row, the
@@ -98,7 +98,8 @@ Design the type before the code. Every change and review is held to these:
 - Generated binding types are the vocabulary; no mirror copies of contract types.
 - Names carry the concept: short verb or noun, no `get_`/`lookup_` prefixes, no `_for_`/`_by_` chains.
 - A crate's surface is a small named set in `lib.rs`; no dependency's types in it.
-- Comments are one line where the code cannot say it, about what the code does now.
+- Comments are held to "Comments in the code" in `skill/review.md`: delete what restates the code or a signature,
+  and keep only what a reader who sees nothing but the item would understand. Say what the code does now.
 - No `unwrap`/`expect` outside tests; no `unsafe`.
 - Everything the owner or the agent reads is a plain complete sentence.
 - Commit subjects are imperative, subject only, and never mention AI or assistants.

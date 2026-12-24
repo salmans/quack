@@ -152,7 +152,7 @@ static SPECS: [Spec; 20] = [
         name: Treatment::Batch.word(),
         args: "[<observation>]",
         about: "Without an observation, keeps the batch with the session as a document; with \
-                the number of a recommendation in the feedback box, confirms it for the batch, \
+                the number of a recommendation or a comment fix in the feedback box, confirms it for the batch, \
                 and the agent records it as a finding.",
         parse: |words| match words.word() {
             None => Some(Command::Batch),
@@ -839,7 +839,7 @@ mod tests {
             usage("batch"),
             Err(
                 "Usage: batch [<observation>]. Without an observation, keeps the batch with the \
-                 session as a document; with the number of a recommendation in the feedback box, \
+                 session as a document; with the number of a recommendation or a comment fix in the feedback box, \
                  confirms it for the batch, and the agent records it as a finding."
                     .into()
             )

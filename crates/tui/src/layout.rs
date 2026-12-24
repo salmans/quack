@@ -534,11 +534,7 @@ pub(crate) fn zoomed(screen: &Screen) -> Option<Stop> {
             .filter(|n| !follows(screen, *n))
             .map(Stop::Pane)
     };
-    let focused = screen
-        .focus
-        .resting()
-        .pane()
-        .filter(|id| screen.zooming.contains(id));
+    let focused = screen.focus.resting().pane().filter(|id| screen.zooms(id));
     match &screen.zoom {
         Zoom::Off => focused.and_then(pane),
         Zoom::Declined(declined) => focused.filter(|id| *id != declined).and_then(pane),

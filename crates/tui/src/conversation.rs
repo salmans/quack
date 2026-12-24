@@ -212,6 +212,33 @@ impl Conversation {
         }
     }
 
+    pub(crate) fn unfolded(&self) -> BTreeSet<Fold> {
+        self.open.clone()
+    }
+
+    /// Opens every fold in `rows` and keeps the same row at the top of the pane.
+    pub(crate) fn open_all(&mut self, rows: &Rows, width: usize, height: usize) {
+        let closed: Vec<(usize, Fold)> = rows
+            .folds
+            .iter()
+            .filter(|(_, fold)| !self.open.contains(fold))
+            .copied()
+            .collect();
+        if closed.is_empty() {
+            return;
+        }
+        let top = self.shown(rows, width, height).top;
+        let above = closed.iter().filter(|(row, _)| *row < top);
+        self.open.extend(above.map(|(_, fold)| *fold));
+        let grown = self.rows(width, layout::spacing(height)).lines.len();
+        self.scroll = Scroll::At(top + grown.saturating_sub(rows.lines.len()));
+        self.open.extend(closed.iter().map(|(_, fold)| *fold));
+    }
+
+    pub(crate) fn refold(&mut self, scroll: Scroll, open: BTreeSet<Fold>) {
+        (self.scroll, self.open) = (scroll, open);
+    }
+
     /// The conversation as rows `width` columns wide, its turns set apart as `spacing` allows.
     pub(crate) fn rows(&self, width: usize, spacing: Spacing) -> Rows {
         let mut rows = Rows {
@@ -301,7 +328,7 @@ impl Conversation {
                     let said = message::whole(text, width.saturating_sub(2));
                     for (at, line) in said.into_iter().enumerate() {
                         let lead = match at {
-                            0 => Span::styled(AIDE, Role::Key.style()),
+                            0 => Span::styled(AIDE, Role::Accent.style()),
                             _ => Span::raw("  "),
                         };
                         let spans: Vec<Span<'static>> =

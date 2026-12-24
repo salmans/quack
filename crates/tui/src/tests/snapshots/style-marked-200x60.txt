@@ -130,7 +130,7 @@ FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq.........................
 6  bg=256:236 DIM
 A  Accent: fg=Sky BOLD
 F  Focus: fg=Sky BOLD | REVERSED
-K  Key: fg=syntax bg=256:222 BOLD
+K  Key: BOLD | UNDERLINED
 S  Strong: BOLD
 g  Good: fg=Green BOLD
 h  Hushed: DIM | ITALIC

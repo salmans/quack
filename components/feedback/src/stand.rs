@@ -1,14 +1,14 @@
 use crate::bindings::exports::quack::feedback::reads::{Kind, State};
 use crate::valid::Text;
 
-/// What an observation is and where it stands; only a recommendation can go to the batch.
+/// What an observation is and where it stands; only a proposal can go to the batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Stand {
     Remark(Remark, Heard),
-    Recommendation(Course),
+    Proposal(Proposal, Course),
 }
 
-/// Every kind of observation but a recommendation.
+/// The kinds of observation that propose no change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Remark {
     Concern,
@@ -24,7 +24,23 @@ pub(crate) enum Heard {
     Dismissed(Option<Text>),
 }
 
-/// Where a recommendation stands on its way to the batch.
+/// The kinds of observation that propose a change to the code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Proposal {
+    Recommendation,
+    CommentFix,
+}
+
+impl From<Proposal> for Kind {
+    fn from(proposal: Proposal) -> Self {
+        match proposal {
+            Proposal::Recommendation => Self::Recommendation,
+            Proposal::CommentFix => Self::CommentFix,
+        }
+    }
+}
+
+/// Where a proposal stands on its way to the batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Course {
     Standing,
@@ -46,7 +62,8 @@ impl Stand {
             Kind::Question => remark(Remark::Question),
             Kind::Strength => remark(Remark::Strength),
             Kind::Nit => remark(Remark::Nit),
-            Kind::Recommendation => Self::Recommendation(Course::Standing),
+            Kind::Recommendation => Self::Proposal(Proposal::Recommendation, Course::Standing),
+            Kind::CommentFix => Self::Proposal(Proposal::CommentFix, Course::Standing),
         }
     }
 
@@ -56,7 +73,7 @@ impl Stand {
             Self::Remark(Remark::Question, _) => Kind::Question,
             Self::Remark(Remark::Strength, _) => Kind::Strength,
             Self::Remark(Remark::Nit, _) => Kind::Nit,
-            Self::Recommendation(_) => Kind::Recommendation,
+            Self::Proposal(proposal, _) => (*proposal).into(),
         }
     }
 
@@ -65,13 +82,13 @@ impl Stand {
             State::Dismissed(reason.as_ref().map(|reason| reason.as_str().to_owned()))
         };
         match self {
-            Self::Remark(_, Heard::Standing) | Self::Recommendation(Course::Standing) => {
+            Self::Remark(_, Heard::Standing) | Self::Proposal(_, Course::Standing) => {
                 State::Standing
             }
-            Self::Recommendation(Course::Confirmed) => State::Confirmed,
-            Self::Recommendation(Course::Recorded(finding)) => State::Recorded(*finding),
+            Self::Proposal(_, Course::Confirmed) => State::Confirmed,
+            Self::Proposal(_, Course::Recorded(finding)) => State::Recorded(*finding),
             Self::Remark(_, Heard::Dismissed(reason))
-            | Self::Recommendation(Course::Dismissed(reason)) => dismissed(reason),
+            | Self::Proposal(_, Course::Dismissed(reason)) => dismissed(reason),
         }
     }
 
@@ -79,13 +96,13 @@ impl Stand {
     pub(crate) fn standing(&self) -> bool {
         matches!(
             self,
-            Self::Remark(_, Heard::Standing) | Self::Recommendation(Course::Standing)
+            Self::Remark(_, Heard::Standing) | Self::Proposal(_, Course::Standing)
         )
     }
 
     pub(crate) fn confirm(&mut self) -> Result<(), Unsuited> {
         match self {
-            Self::Recommendation(course @ Course::Standing) => {
+            Self::Proposal(_, course @ Course::Standing) => {
                 *course = Course::Confirmed;
                 Ok(())
             }
@@ -99,7 +116,7 @@ impl Stand {
                 *heard = Heard::Dismissed(reason);
                 Ok(())
             }
-            Self::Recommendation(course @ (Course::Standing | Course::Confirmed)) => {
+            Self::Proposal(_, course @ (Course::Standing | Course::Confirmed)) => {
                 *course = Course::Dismissed(reason);
                 Ok(())
             }
@@ -113,7 +130,7 @@ impl Stand {
                 *heard = Heard::Standing;
                 Ok(())
             }
-            Self::Recommendation(course @ Course::Dismissed(_)) => {
+            Self::Proposal(_, course @ Course::Dismissed(_)) => {
                 *course = Course::Standing;
                 Ok(())
             }
@@ -121,17 +138,17 @@ impl Stand {
         }
     }
 
-    /// Whether it is a confirmed recommendation not yet recorded.
+    /// Whether the owner has confirmed it and it is not yet recorded as a finding.
     pub(crate) fn awaiting(&self) -> Result<(), Unsuited> {
         match self {
-            Self::Recommendation(Course::Confirmed) => Ok(()),
+            Self::Proposal(_, Course::Confirmed) => Ok(()),
             _ => Err(Unsuited),
         }
     }
 
     pub(crate) fn fulfil(&mut self, finding: u32) -> Result<(), Unsuited> {
         match self {
-            Self::Recommendation(course @ Course::Confirmed) => {
+            Self::Proposal(_, course @ Course::Confirmed) => {
                 *course = Course::Recorded(finding);
                 Ok(())
             }
@@ -144,12 +161,13 @@ impl Stand {
 mod tests {
     use super::*;
 
-    const KINDS: [Kind; 5] = [
+    const KINDS: [Kind; 6] = [
         Kind::Concern,
         Kind::Question,
         Kind::Strength,
         Kind::Nit,
         Kind::Recommendation,
+        Kind::CommentFix,
     ];
 
     fn reason() -> Option<Text> {
@@ -185,7 +203,7 @@ mod tests {
     #[test]
     fn only_a_standing_recommendation_can_be_confirmed() {
         for mut stand in every() {
-            let open = stand == Stand::Recommendation(Course::Standing);
+            let open = matches!(stand, Stand::Proposal(_, Course::Standing));
             let before = stand.clone();
             assert_eq!(stand.confirm().is_ok(), open, "{before:?}");
             match open {
@@ -198,7 +216,7 @@ mod tests {
     #[test]
     fn only_a_standing_or_confirmed_observation_can_be_dismissed() {
         for mut stand in every() {
-            let open = stand.standing() || stand == Stand::Recommendation(Course::Confirmed);
+            let open = stand.standing() || matches!(stand, Stand::Proposal(_, Course::Confirmed));
             let before = stand.clone();
             assert_eq!(stand.dismiss(reason()).is_ok(), open, "{before:?}");
             match open {
@@ -234,13 +252,16 @@ mod tests {
         stand.confirm().unwrap();
         stand.dismiss(None).unwrap();
         stand.restore().unwrap();
-        assert_eq!(stand, Stand::Recommendation(Course::Standing));
+        assert_eq!(
+            stand,
+            Stand::Proposal(Proposal::Recommendation, Course::Standing)
+        );
     }
 
     #[test]
     fn only_a_confirmed_recommendation_awaits_and_can_be_fulfilled() {
         for mut stand in every() {
-            let open = stand == Stand::Recommendation(Course::Confirmed);
+            let open = matches!(stand, Stand::Proposal(_, Course::Confirmed));
             assert_eq!(stand.awaiting().is_ok(), open, "{stand:?}");
             let before = stand.clone();
             assert_eq!(stand.fulfil(7).is_ok(), open, "{before:?}");

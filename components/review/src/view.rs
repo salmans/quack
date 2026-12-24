@@ -704,6 +704,7 @@ pub(crate) fn kind(kind: Kind) -> &'static str {
         Kind::Strength => "strength",
         Kind::Nit => "nit",
         Kind::Recommendation => "recommendation",
+        Kind::CommentFix => "comment fix",
     }
 }
 
@@ -715,6 +716,7 @@ pub(crate) fn cue(kind: Kind) -> &'static str {
         Kind::Strength => "+",
         Kind::Nit => "~",
         Kind::Recommendation => "→",
+        Kind::CommentFix => "✎",
     }
 }
 

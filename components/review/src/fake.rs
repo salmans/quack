@@ -674,7 +674,8 @@ impl Reads for Fake {
         self.turn(
             number,
             |kind, state| {
-                (*kind == Kind::Recommendation && *state == State::Standing)
+                (matches!(kind, Kind::Recommendation | Kind::CommentFix)
+                    && *state == State::Standing)
                     .then_some(State::Confirmed)
             },
             reads::Refusal::Unconfirmable,

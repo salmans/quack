@@ -1,6 +1,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::arrangement::Column;
+use crate::call::Call;
 
 /// A set of bindings that applies in some state of the screen; the screen names the ones in force.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,9 @@ pub(crate) enum Context {
     CommandLine,
     /// The pane list is open.
     List,
+    /// A search is under way. Typed characters go into the query, and a key not bound here ends the
+    /// search and then does its usual work.
+    Searching,
     /// The keys that arrange the screen, wherever the focus is.
     Arrange,
 }
@@ -143,6 +147,11 @@ pub(crate) enum Op {
     Reset,
     /// Show the help, or put it away.
     Help,
+    /// Start a search of the focused pane, or go to the next hit if one is under way. `SearchBack`
+    /// does the same backwards.
+    Search,
+    SearchBack,
+    Stay,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,6 +306,14 @@ const KEYMAP: &[Binding] = &[
     also(C::List, key(K::Right), Op::Move(Column::Side)),
     bind(C::List, ctrl('g'), Op::Cancel, "close"),
     also(C::List, key(K::Esc), Op::Cancel),
+    bind(C::Searching, ctrl('s'), Op::Search, "next"),
+    bind(C::Searching, ctrl('r'), Op::SearchBack, "previous"),
+    bind(C::Searching, key(K::Enter), Op::Stay, "stay"),
+    bind(C::Searching, ctrl('g'), Op::Cancel, "back"),
+    also(C::Searching, key(K::Esc), Op::Cancel),
+    also(C::Searching, key(K::Backspace), Op::Erase),
+    also(C::Searching, ctrl('h'), Op::Erase),
+    also(C::Searching, ctrl('y'), Op::Yank),
     bind(C::Marking, key(K::Enter), Op::Attach, "attach"),
     also(C::Marking, ctrl(' '), Op::Attach),
     bind(C::Marking, meta('w'), Op::Copy, "copy"),
@@ -495,6 +512,8 @@ const KEYMAP: &[Binding] = &[
     after_ctrl_x(C::Global, ctrl('c'), Op::Quit, "quit"),
     // The hint line has no room for these everywhere: the code pane names the first, and the
     // notice of a bookmark set names the two that go through them.
+    also(C::Global, ctrl('s'), Op::Search),
+    also(C::Global, ctrl('r'), Op::SearchBack),
     also_after_ctrl_x(C::Global, char('\''), Op::Bookmark),
     also_after_ctrl_x(C::Global, char(']'), Op::NextMark),
     also_after_ctrl_x(C::Global, char('['), Op::PrevMark),
@@ -504,11 +523,18 @@ const KEYMAP: &[Binding] = &[
 /// key that does it.
 pub(crate) struct Section {
     pub(crate) title: &'static str,
-    pub(crate) keys: Vec<(Vec<String>, &'static str)>,
+    pub(crate) keys: Vec<Told>,
+}
+
+/// A row of the help: the keys, what they do, and the command that does the same, if any.
+pub(crate) struct Told {
+    pub(crate) keys: Vec<String>,
+    pub(crate) does: &'static str,
+    pub(crate) command: Option<&'static str>,
 }
 
 /// The states the help tells of, in its order, each with the contexts whose keys it lists.
-const GUIDE: [(&str, &[Context]); 12] = [
+const GUIDE: [(&str, &[Context]); 13] = [
     (
         "Everywhere",
         &[
@@ -521,6 +547,7 @@ const GUIDE: [(&str, &[Context]); 12] = [
         ],
     ),
     ("While your editor follows the code", &[C::Following]),
+    ("A search", &[C::Searching]),
     ("The input line", &[C::Input]),
     ("A command in the input line", &[C::CommandLine]),
     ("The code pane", &[C::Code]),
@@ -536,15 +563,19 @@ const GUIDE: [(&str, &[Context]); 12] = [
 /// Every binding of the table as the help lists it.
 pub(crate) fn guide() -> Vec<Section> {
     let section = |(title, contexts): &(&'static str, &'static [Context])| {
-        let mut keys: Vec<(Vec<String>, &'static str)> = Vec::new();
+        let mut keys: Vec<Told> = Vec::new();
         let of = |context: &'static Context| KEYMAP.iter().filter(move |b| b.context == *context);
         for binding in contexts.iter().flat_map(of) {
             let does = about(binding.context, binding.op);
             let key = label(binding.chord);
-            match keys.iter_mut().find(|(_, told)| *told == does) {
-                Some((same, _)) if !same.contains(&key) => same.push(key),
+            match keys.iter_mut().find(|told| told.does == does) {
+                Some(same) if !same.keys.contains(&key) => same.keys.push(key),
                 Some(_) => {}
-                None => keys.push((vec![key], does)),
+                None => keys.push(Told {
+                    keys: vec![key],
+                    does,
+                    command: command(binding.context, binding.op),
+                }),
             }
         }
         Section { title, keys }
@@ -552,8 +583,43 @@ pub(crate) fn guide() -> Vec<Section> {
     GUIDE.iter().map(section).collect()
 }
 
+/// Returns the command that does the same as `op` in `context`. There is none in a search, the
+/// pane list or the input line, because typing a command would leave them.
+fn command(context: Context, op: Op) -> Option<&'static str> {
+    if matches!(context, C::Searching | C::List | C::Input) {
+        return None;
+    }
+    match op.call() {
+        Call::Own(name, _) | Call::Skill(name) => Some(name),
+        Call::Keys => None,
+    }
+}
+
+pub(crate) fn ops() -> Vec<Op> {
+    let mut ops: Vec<Op> = Vec::new();
+    for binding in KEYMAP {
+        if !ops.contains(&binding.op) {
+            ops.push(binding.op);
+        }
+    }
+    ops
+}
+
+/// The keys bound to an op, leaving out those that work only in the pane list.
+pub(crate) fn keys(op: Op) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let bound = KEYMAP.iter();
+    for binding in bound.filter(|b| b.op == op && b.context != C::List) {
+        let key = label(binding.chord);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
 /// What an op does in a context, as the help says it.
-fn about(context: Context, op: Op) -> &'static str {
+pub(crate) fn about(context: Context, op: Op) -> &'static str {
     match (op, context) {
         (Op::NextPane, _) => "goes to the next pane, the conversation or the input line",
         (Op::PrevPane, _) => "goes to the one before",
@@ -562,6 +628,14 @@ fn about(context: Context, op: Op) -> &'static str {
             "goes to the pane whose title bar shows that letter, and shows it if hidden"
         }
         (Op::Number, _) => "selects the item of that number",
+        (Op::Search, C::Searching) => "goes to the next match",
+        (Op::Search, _) => "searches the focused pane",
+        (Op::SearchBack, C::Searching) => "goes to the match before",
+        (Op::SearchBack, _) => "searches the focused pane backwards",
+        (Op::Stay, _) => "ends the search where it is",
+        (Op::Cancel, C::Searching) => "goes back to where the search began",
+        (Op::Yank, C::Searching) => "seeks the clipboard's text",
+        (Op::Erase, C::Searching) => "takes a character off what is sought",
         (Op::Cancel, C::List) => "closes the pane list",
         (Op::Cancel, C::Marking) => "drops the mark",
         (Op::Cancel, C::Pointing) => "stops pointing",
@@ -862,7 +936,7 @@ mod tests {
                 .position(|(_, contexts)| contexts.contains(&binding.context));
             let section = at.map(|at| &guide[at]);
             let key = label(binding.chord);
-            let told = section.is_some_and(|s| s.keys.iter().any(|(keys, _)| keys.contains(&key)));
+            let told = section.is_some_and(|s| s.keys.iter().any(|told| told.keys.contains(&key)));
             assert!(told, "{:?} {key}", binding.context);
         }
     }

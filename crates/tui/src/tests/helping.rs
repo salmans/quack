@@ -2,10 +2,10 @@ use host::{Enter, Item, Pick, Tone};
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
-use super::fixture::{batch, ctrl, key, press, render, screen, snapshot, typed, walk};
+use super::fixture::{batch, ctrl, key, press, render, screen, snapshot, typed, view, walk};
 use crate::arrangement::Zoom;
 use crate::focus::{Focus, Verbs};
-use crate::layout::Stop;
+use crate::layout::{self, Stop};
 use crate::screen::Screen;
 use crate::{Intent, keymap};
 
@@ -128,7 +128,7 @@ fn help_is_a_pane_the_screen_shows_zoomed_and_puts_away_itself() {
     let help = screen.panes.len() - 1;
     assert_eq!(screen.panes[help].id.0, "help");
     assert_eq!(screen.focus.stop(&screen.panes), Stop::Pane(help));
-    assert!(matches!(screen.zoom, Zoom::Pane(_)));
+    assert_eq!(layout::zoomed(&screen), Some(Stop::Pane(help)));
     snapshot("help-80x24", &render(&screen));
     // A new view keeps it, and the command or the key puts it away.
     screen.show(walk().build());
@@ -138,6 +138,25 @@ fn help_is_a_pane_the_screen_shows_zoomed_and_puts_away_itself() {
     assert_eq!(screen.zoom, Zoom::Off);
     press(&mut screen, &[ctrl('x'), key(KeyCode::Char('?'))]);
     assert!(screen.panes.iter().any(|pane| pane.id.0 == "help"));
+}
+
+#[test]
+fn the_help_shows_on_the_opening_screen_too_and_gives_it_back() {
+    for by_key in [true, false] {
+        let mut screen = screen(80, 24, view("s").build());
+        let before = render(&screen);
+        let help = |screen: &mut Screen| match by_key {
+            true => press(screen, &[ctrl('x'), key(KeyCode::Char('?'))]),
+            false => {
+                typed(screen, "/help");
+                press(screen, &[key(KeyCode::Enter)])
+            }
+        };
+        assert_eq!(help(&mut screen), []);
+        assert!(render(&screen).contains("[h] Help"), "{}", render(&screen));
+        assert_eq!(help(&mut screen), []);
+        assert_eq!(render(&screen), before);
+    }
 }
 
 #[test]

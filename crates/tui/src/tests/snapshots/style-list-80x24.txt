@@ -12,7 +12,7 @@
   52▌   │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │
   53▌   │ C-b main  C-f side  C-g close                                │
   54▌   │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │       ↓
-  55▌   │ ▸ more                                                       │ folded
+  55▌   │ ✎ comment  ▸ more                                            │ folded
  [c] con│ ──────────────────────────────────────────────────────────── │────────
         │ RET send  M-RET newline  M-p history  PgDn code              │
         │ M-{ last turn  C-g detach  C-y yank  C-SPC mark  M-w copy    │
@@ -37,7 +37,7 @@
 01110233A.SSSqqq..SSSqqqqqqq..SSSqqqqq..SSSqqqqqqqqq..SSSqqq..SSSqqqqq.A
 01110233A.SSSqqqqq..SSSqqqqq..SSSqqqqqq................................A
 01110233A.Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq.....A.......A
-01110233A.Aqqqqq.......................................................Aqqqqqqqq
+01110233A.wqqqqqqqq..Aqqqqq............................................Aqqqqqqqq
 .qqqqSSSA.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.Aqqqqqqqq
 ........A.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..............A
 ........A.SSSqqqqqqqqqq..SSSqqqqqqq..SSSqqqqq..SSSSSqqqqq..SSSqqqqq....A

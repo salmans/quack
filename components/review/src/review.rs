@@ -851,7 +851,7 @@ impl Review {
         Ok(Vec::new())
     }
 
-    /// Confirms a recommendation for the batch and sets the agent to record it at once.
+    /// Confirms a recommendation or a comment fix for the batch and tells the agent to record it.
     pub(crate) fn confirm(
         &mut self,
         inner: &impl Inner,
@@ -862,9 +862,9 @@ impl Review {
         let text = view::flat(&noted.observation().text);
         Ok(vec![self.tell(match noted.reviewer() {
             None => format!(
-                "[tool] The owner confirmed your recommendation {number}, \"{text}\", for the \
-                 batch. Design it in full and record it with record_finding, naming observation \
-                 {number}."
+                "[tool] The owner confirmed your {} {number}, \"{text}\", for the batch. Design it in \
+                 full and record it with record_finding, naming observation {number}.",
+                view::kind(noted.observation().kind)
             ),
             Some(name) => format!(
                 "[tool] The owner confirmed comment {number} by the reviewer {name}, \"{}\", \

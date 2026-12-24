@@ -29,6 +29,7 @@ pub(crate) enum News {
     Changed,
 }
 
+#[derive(Clone)]
 pub(crate) enum Board {
     Code(Code),
     Items(Items),
@@ -36,6 +37,7 @@ pub(crate) enum Board {
 }
 
 /// A file shown whole, with the view's span and what changed in the file marked.
+#[derive(Clone)]
 pub(crate) struct Code {
     pub(crate) excerpt: Excerpt,
     top: Top,
@@ -52,6 +54,7 @@ enum Top {
     Row(usize),
 }
 
+#[derive(Clone)]
 pub(crate) struct Items {
     /// What the title bar counts, as the skill says it.
     pub(crate) tally: String,
@@ -70,19 +73,16 @@ enum Anchor {
     Owner,
 }
 
+#[derive(Clone)]
 pub(crate) struct Prose {
     pub(crate) text: String,
     pub(crate) top: usize,
 }
 
-impl Shown {
-    /// The pane as the skill now sends it, keeping what the owner did in `before` where it still applies.
-    pub(crate) fn carry(pane: Pane, before: Option<Shown>) -> Self {
-        let (board, seen) = match before {
-            Some(before) => (Some(before.board), before.seen),
-            None => (None, pane.body.clone()),
-        };
-        let board = match (pane.body, board) {
+impl Board {
+    /// Builds the board for `body`, keeping the owner's place from `before` if it still fits.
+    fn carry(body: Body, before: Option<Board>) -> Self {
+        match (body, before) {
             (Body::Code(excerpt), Some(Board::Code(code))) if code.excerpt == excerpt => {
                 Board::Code(code)
             }
@@ -93,7 +93,22 @@ impl Shown {
                 Board::Prose(Prose { text, top: old.top })
             }
             (Body::Prose(text), _) => Board::Prose(Prose { text, top: 0 }),
+        }
+    }
+}
+
+impl Shown {
+    pub(crate) fn restore(&mut self, before: Board) {
+        self.board = Board::carry(self.body(), Some(before));
+    }
+
+    /// Builds the pane from what the skill now sends, keeping the owner's place from `before`.
+    pub(crate) fn carry(pane: Pane, before: Option<Shown>) -> Self {
+        let (board, seen) = match before {
+            Some(before) => (Some(before.board), before.seen),
+            None => (None, pane.body.clone()),
         };
+        let board = Board::carry(pane.body, board);
         Self {
             id: PaneId(pane.id),
             title: pane.title,

@@ -106,7 +106,7 @@ impl Screen {
     /// be zoomed on again at once.
     fn ended(&self) -> Zoom {
         match self.focus.resting().pane() {
-            Some(id) if self.zooming.contains(id) => Zoom::Declined(id.clone()),
+            Some(id) if self.zooms(id) => Zoom::Declined(id.clone()),
             _ => Zoom::Off,
         }
     }

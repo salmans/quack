@@ -285,10 +285,8 @@ fn legible(name: &str, screen: &Screen) {
             let fixed = |c: Color| {
                 c != crate::style::SKY && matches!(c, Color::Indexed(_) | Color::Rgb(..))
             };
-            // The highlighter sets both colours, so it reads the same on every background.
-            let inked = look(cell) == role_look(Role::Key);
             assert!(
-                in_code || inked || !(fixed(cell.fg) || fixed(cell.bg)),
+                in_code || !(fixed(cell.fg) || fixed(cell.bg)),
                 "{at}: a colour outside the terminal's palette"
             );
             if GLYPH_ONLY.contains(&cell.fg) && cell.symbol() != " " {

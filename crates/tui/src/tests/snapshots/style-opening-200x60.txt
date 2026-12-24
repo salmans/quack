@@ -25,7 +25,7 @@
 
                                                                            RET send   M-RET newline   Tab pane   C-x C-c quit
 
-                                                                    ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit  ▸ more
+                                                              ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit  ✎ comment  ▸ more
 
 
 
@@ -86,7 +86,7 @@
 
 ...........................................................................SSSqqqqq...SSSSSqqqqqqqq...SSSqqqqq...SSSSSSSqqqqq
 
-....................................................................Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq..Aqqqqq
+..............................................................Aqqqqqq..lqqqq..wqqqqqq..wqqqqqqqqq..Aqqq..gqqqqq..qqqqq..wqqqqqqqq..Aqqqqq
 
 
 

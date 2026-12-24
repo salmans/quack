@@ -17,8 +17,10 @@ interface reads {
     strength,
     /// Something small that would not hold the change up.
     nit,
-    /// A change the agent would make; only this kind can go to the batch.
+    /// A change the agent would make; it can go to the batch.
     recommendation,
+    /// A comment in the code to delete or to rewrite; it can go to the batch.
+    comment-fix,
   }
 
   /// A piece of the walk as it was shown: its lines and its title. A piece is known by its lines.
@@ -105,7 +107,7 @@ interface reads {
     /// The point at this index of the draft, counting from 0, has a blank text.
     blank-point(u32),
     stray(stray),
-    /// Only a standing recommendation can be confirmed; carries the observation as it stands.
+    /// Only a standing recommendation or comment fix can be confirmed; carries the observation as it stands.
     unconfirmable(observation),
     /// Only a standing or confirmed observation can be dismissed; carries it as it stands.
     undismissable(observation),
@@ -123,7 +125,7 @@ interface reads {
   /// its number and state; an earlier one the owner confirmed or dismissed, or that became a
   /// finding, is kept as it is; any other earlier one is dropped. New points take new numbers.
   give: func(piece: piece, lines: u32, draft: draft) -> result<read, refusal>;
-  /// The owner confirms a standing recommendation for the batch.
+  /// The owner confirms a standing recommendation or comment fix for the batch.
   confirm: func(number: number) -> result<_, refusal>;
   /// The owner dismisses a standing or confirmed observation; a blank reason counts as none.
   dismiss: func(number: number, reason: option<string>) -> result<_, refusal>;

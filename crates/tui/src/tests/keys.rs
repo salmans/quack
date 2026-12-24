@@ -191,7 +191,7 @@ fn an_unknown_command_is_an_error_not_an_intent() {
     assert!(matches!(
         screen.conversation.entries().last(),
         Some(crate::conversation::Entry::Error(e))
-            if e == "There is no command /nope. The commands are /next, /plan, /place, /help."
+            if e == "There is no command /nope; /help shows them all."
     ));
 }
 
@@ -203,7 +203,7 @@ fn a_bare_slash_asks_for_a_command() {
     assert!(matches!(
         screen.conversation.entries().last(),
         Some(crate::conversation::Entry::Error(e))
-            if e == "Type a command after the slash. The commands are /next, /plan, /place, /help."
+            if e == "Type a command after the slash; /help shows them all."
     ));
 }
 

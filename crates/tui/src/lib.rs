@@ -3,6 +3,7 @@
 
 mod arrangement;
 mod board;
+mod call;
 mod conversation;
 mod cue;
 mod diagram;
@@ -18,6 +19,7 @@ mod message;
 mod name;
 mod rearrange;
 mod screen;
+mod search;
 mod select;
 mod sheet;
 mod source;
