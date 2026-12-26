@@ -2,6 +2,7 @@ use host::{Body, Excerpt, Item, Outline, Pane, Span, Tone};
 
 use crate::layout;
 use crate::sheet::{Old, Sheet};
+use crate::style::{self, Duck};
 use crate::wrap::wrap_styled;
 use crate::{cue, markup, message};
 use ratatui::text::{Line, Span as Run};
@@ -63,7 +64,12 @@ pub(crate) struct Items {
     anchor: Anchor,
     /// How many rows into the selected item's block the owner has paged.
     pub(crate) paged: usize,
+    /// The duck that says the items' scores.
+    pub(crate) duck: Duck,
 }
+
+/// The fewest columns of a row that shows its item's score.
+const QUACKS: usize = 24;
 
 /// What the selection follows: the first item in the pending tone until the owner moves it,
 /// then the item the owner chose.
@@ -261,6 +267,7 @@ impl Items {
             items,
             anchor: Anchor::Pending,
             paged: 0,
+            duck: Duck::default(),
         }
     }
 
@@ -286,6 +293,7 @@ impl Items {
             items,
             anchor: self.anchor,
             paged,
+            duck: self.duck,
         }
     }
 
@@ -301,6 +309,11 @@ impl Items {
             .selected
             .saturating_add_signed(delta)
             .min(self.items.len().saturating_sub(1));
+    }
+
+    /// Keeps the selection on its item, wherever the skill moves it.
+    pub(crate) fn hold(&mut self) {
+        self.anchor = Anchor::Owner;
     }
 
     /// Selects the item at `n`, which the owner pointed at.
@@ -323,6 +336,19 @@ impl Items {
         found.is_some()
     }
 
+    /// The score of the item at `n` as its row shows it at the end, when it has one and the row
+    /// has room.
+    pub(crate) fn quack(&self, n: usize, width: usize) -> Option<Run<'static>> {
+        let score = self.items.get(n)?.score?;
+        (width >= QUACKS).then(|| style::quack(self.duck, score))
+    }
+
+    /// The columns of a row `width` wide that the score of the item at `n` leaves.
+    pub(crate) fn beside(&self, n: usize, width: usize) -> usize {
+        let quack = self.quack(n, width).map_or(0, |quack| quack.width() + 1);
+        width.saturating_sub(quack)
+    }
+
     /// The rows the label of the item at `n` takes in rows `width` wide: wrapped, each row after
     /// the columns of the item's markers.
     /// The selected item's label is whole; another's is its first row, with a sign of the rest;
@@ -331,7 +357,7 @@ impl Items {
         let Some(item) = self.items.get(n).filter(|_| self.shown(n)) else {
             return Vec::new();
         };
-        let room = width.saturating_sub(margin(item.depth));
+        let room = self.beside(n, width).saturating_sub(margin(item.depth));
         let label = message::label(&item.label);
         let whole = wrap_styled(&label, room);
         if n == self.selected || whole.len() < 2 {

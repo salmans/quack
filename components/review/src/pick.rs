@@ -1,7 +1,10 @@
+use std::cmp::Reverse;
+
 use crate::ahead;
 use crate::bindings::exports::quack::skill::session::{Effect, Pick};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{self, Kind, State};
+use crate::bindings::quack::skill::score::Score;
 use crate::bindings::quack::skill::view::{Body, Enter, Item, Outline, Pane, Tone};
 use crate::bindings::quack::walk::walker::{Omission, Part, Progress, Section, Skim};
 use crate::bookmarks::Marks;
@@ -10,6 +13,7 @@ use crate::inner::Inner;
 use crate::look::Looks;
 use crate::refusal::Refusal;
 use crate::review::{Review, Target};
+use crate::score;
 use crate::stops::Stop;
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
 use crate::trail::Stack;
@@ -48,6 +52,10 @@ pub(crate) trait Listing {
     fn enter(_: &Self::Subject) -> Enter {
         Enter::Choose
     }
+    /// How much the subject matters; most panes score nothing.
+    fn score(_: &Self::Subject) -> Option<Score> {
+        None
+    }
     fn apply(
         verb: Self::Verb,
         subject: Self::Subject,
@@ -67,6 +75,7 @@ pub(crate) fn pane<L: Listing>(inner: &impl Inner) -> Pane {
             tone: L::tone(subject),
             depth: L::depth(subject),
             enter: L::enter(subject),
+            score: L::score(subject),
             verbs: L::offers(subject)
                 .into_iter()
                 .map(|verb| verb.name().to_owned())
@@ -387,6 +396,10 @@ pub(crate) enum FindingVerb {
     Open,
     /// Takes the finding out of the batch for good.
     Remove,
+    /// Raises the finding's score to this one.
+    Louder(Score),
+    /// Lowers it to this one.
+    Softer(Score),
 }
 
 impl FindingVerb {
@@ -397,6 +410,8 @@ impl FindingVerb {
             Self::Reopen => "reopen",
             Self::Open => "open",
             Self::Remove => "remove",
+            Self::Louder(_) => "louder",
+            Self::Softer(_) => "softer",
         }
     }
 }
@@ -424,8 +439,11 @@ impl Listing for Findings {
     type Subject = Entry;
     type Verb = BatchVerb;
 
+    /// The findings, loudest first, each over its questions.
     fn subjects(inner: &impl Inner) -> Vec<Entry> {
-        Known::every(inner)
+        let mut every = Known::every(inner);
+        every.sort_by_key(|known| score::order(known.finding()));
+        every
             .into_iter()
             .flat_map(|known| {
                 let questions = known.asked().into_iter().map(Entry::Question);
@@ -494,6 +512,13 @@ impl Listing for Findings {
         }
     }
 
+    fn score(entry: &Entry) -> Option<Score> {
+        match entry {
+            Entry::Finding(known) => score::standing(known.finding()),
+            Entry::Question(_) => None,
+        }
+    }
+
     fn offers(entry: &Entry) -> Vec<BatchVerb> {
         match entry {
             Entry::Finding(known) => {
@@ -503,8 +528,11 @@ impl Listing for Findings {
                         [FindingVerb::Reopen, FindingVerb::Open, FindingVerb::Remove]
                     }
                 };
+                let score = score::standing(known.finding());
                 verbs
                     .into_iter()
+                    .chain(score::louder(score).map(FindingVerb::Louder))
+                    .chain(score::softer(score).map(FindingVerb::Softer))
                     .map(|verb| BatchVerb::Finding(verb, known.clone()))
                     .collect()
             }
@@ -522,6 +550,9 @@ impl Listing for Findings {
             BatchVerb::Finding(FindingVerb::Adopt, known) => review.adopt(inner, known),
             BatchVerb::Finding(FindingVerb::Reopen, known) => review.reopen(inner, known),
             BatchVerb::Finding(FindingVerb::Remove, known) => review.remove(inner, known),
+            BatchVerb::Finding(FindingVerb::Louder(score) | FindingVerb::Softer(score), known) => {
+                review.rate(inner, known, score)
+            }
             BatchVerb::Finding(FindingVerb::Open, known) => {
                 Ok(vec![Effect::Edit(known.finding().site.clone())])
             }
@@ -691,11 +722,14 @@ impl Listing for Opinions {
                     }
                     State::Standing | State::Recorded(_) | State::Dismissed(None) => None,
                 };
+                let why = observation.judged.as_ref().and_then(|j| j.why.as_ref());
+                let why = why.map(|why| format!("∵ {why}"));
                 // The label is the first line; the detail is what lies behind it.
                 let behind = observation.text.lines().skip(1);
                 behind
                     .filter(|line| !line.trim().is_empty())
                     .map(String::from)
+                    .chain(why)
                     .chain([view::place(&observation.site)])
                     .chain(state)
                     .collect()
@@ -727,6 +761,13 @@ impl Listing for Opinions {
         match line {
             Line::Read(..) | Line::Reviewers => 0,
             Line::Observation(_) => 1,
+        }
+    }
+
+    fn score(line: &Line) -> Option<Score> {
+        match line {
+            Line::Observation(noted) => noted.observation().judged.as_ref().map(|j| j.score),
+            Line::Read(..) | Line::Reviewers => None,
         }
     }
 
@@ -776,11 +817,22 @@ impl Listing for Opinions {
     }
 }
 
-/// Observations with the dismissed ones after the others, each group in number order.
+/// Observations with the dismissed ones after the others, each by kind, the loudest of a kind
+/// first.
 fn settled_last(mut noted: Vec<Noted>) -> Vec<Noted> {
     noted.sort_by_key(|n| {
-        let dismissed = matches!(n.observation().state, State::Dismissed(_));
-        (dismissed, n.number())
+        let observation = n.observation();
+        let dismissed = matches!(observation.state, State::Dismissed(_));
+        let score = observation.judged.as_ref().map(|judged| judged.score);
+        let kind = match observation.kind {
+            Kind::Concern => 0,
+            Kind::Recommendation => 1,
+            Kind::CommentFix => 2,
+            Kind::Question => 3,
+            Kind::Nit => 4,
+            Kind::Strength => 5,
+        };
+        (dismissed, kind, Reverse(score), n.number())
     });
     noted
 }
@@ -804,6 +856,7 @@ mod tests {
     use super::*;
     use crate::bindings::exports::quack::skill::session::{Action, Remark};
     use crate::bindings::quack::batch::findings::{self, Check};
+    use crate::bindings::quack::skill::score::Judgement;
     use crate::fake::{Fake, sketch, span};
     use crate::inner::{Reads, Walk};
 
@@ -1035,6 +1088,7 @@ mod tests {
                 depth: 1,
                 enter: Enter::Choose,
                 verbs: vec!["delegate".into()],
+                score: None,
             }
         );
     }
@@ -1052,19 +1106,19 @@ mod tests {
                     "1. open one".into(),
                     Tone::Pending,
                     0,
-                    verbs(&["adopt", "open", "remove"])
+                    verbs(&["adopt", "open", "remove", "louder"])
                 ),
                 (
                     "2. adopted one".into(),
                     Tone::Settled,
                     0,
-                    verbs(&["reopen", "open", "remove"])
+                    verbs(&["reopen", "open", "remove", "louder"])
                 ),
                 (
                     "3. set one".into(),
                     Tone::Muted,
                     0,
-                    verbs(&["reopen", "open", "remove"])
+                    verbs(&["reopen", "open", "remove", "louder"])
                 ),
             ]
         );
@@ -1090,6 +1144,7 @@ mod tests {
             depth,
             enter: Enter::Choose,
             verbs: verbs(offered),
+            score: None,
         };
         let grounds = ["∵ one authority per rule", "→ a newtype", "a.rs:1-2"];
         assert_eq!(
@@ -1101,7 +1156,7 @@ mod tests {
                     0,
                     Tone::Pending,
                     &grounds,
-                    &["adopt", "open", "remove"]
+                    &["adopt", "open", "remove", "louder"]
                 ),
                 row(
                     "2",
@@ -1109,7 +1164,7 @@ mod tests {
                     0,
                     Tone::Pending,
                     &grounds,
-                    &["adopt", "open", "remove"]
+                    &["adopt", "open", "remove", "louder"]
                 ),
                 row(
                     "2 question 1",
@@ -1138,6 +1193,65 @@ mod tests {
         assert_eq!(items(pane::<Findings>(&fake))[0].label, "1. a · 2?");
         let fake = Fake::walking().with(sketch(1, "a").question("one?", Some("yes")));
         assert_eq!(items(pane::<Findings>(&fake))[0].label, "1. a");
+    }
+
+    #[test]
+    fn the_batch_lists_the_loudest_first_and_a_step_moves_a_finding_with_its_questions() {
+        let fake = Fake::walking()
+            .with(sketch(1, "old"))
+            .with(
+                sketch(2, "quiet")
+                    .judged(Score::Optional)
+                    .question("why?", None),
+            )
+            .with(sketch(3, "loud").judged(Score::MustFix))
+            .with(sketch(4, "small").judged(Score::Minor));
+        let mut review = Review::default();
+        let listed = || {
+            let rows = items(pane::<Findings>(&fake)).into_iter();
+            rows.map(|item| (item.id, item.score)).collect::<Vec<_>>()
+        };
+        let row = |id: &str, score| (id.to_owned(), score);
+        assert_eq!(
+            listed(),
+            [
+                row("3", Some(Score::MustFix)),
+                row("4", Some(Score::Minor)),
+                row("2", Some(Score::Optional)),
+                row("2 question 1", None),
+                row("1", None),
+            ]
+        );
+        for _ in 0..2 {
+            pick(&mut review, &fake, "batch", "2", "louder").unwrap();
+        }
+        pick(&mut review, &fake, "batch", "1", "louder").unwrap();
+        pick(&mut review, &fake, "batch", "4", "softer").unwrap();
+        assert_eq!(
+            listed(),
+            [
+                row("3", Some(Score::MustFix)),
+                row("2", Some(Score::ShouldFix)),
+                row("2 question 1", None),
+                row("1", Some(Score::Optional)),
+                row("4", Some(Score::Optional)),
+            ]
+        );
+        let rows = items(pane::<Findings>(&fake));
+        assert_eq!(rows[0].verbs, ["adopt", "open", "remove", "softer"]);
+        assert_eq!(
+            rows[1].verbs,
+            ["adopt", "open", "remove", "louder", "softer"]
+        );
+        assert!(
+            rows[1].detail.contains(
+                &"Score: you said 3, should fix; the agent said 1, optional: a write is lost"
+                    .to_owned()
+            ),
+            "{:?}",
+            rows[1].detail
+        );
+        assert!(pick(&mut review, &fake, "batch", "3", "louder").is_err());
     }
 
     #[test]
@@ -1384,7 +1498,10 @@ mod tests {
     fn verb_the_item_does_not_offer_is_refused_with_what_it_offers() {
         assert_eq!(
             pick(&mut Review::default(), &mixed(), "batch", "2", "adopt"),
-            Err("That item does not offer \"adopt\" now; it offers reopen, open, remove.".into())
+            Err(
+                "That item does not offer \"adopt\" now; it offers reopen, open, remove, louder."
+                    .into()
+            )
         );
         assert_eq!(
             pick(&mut Review::default(), &mixed(), "plan", "1", "delegate"),
@@ -1451,21 +1568,56 @@ mod tests {
             [
                 row("read a.rs:10-12", "◆ Fine.", 0, Tone::Plain, &[]),
                 row(
-                    "4",
-                    "4 + Clear names.",
-                    1,
-                    Tone::Plain,
-                    &["dismiss", "open", "challenge"]
-                ),
-                row(
                     "5",
                     "5 → Name the error. → finding 1",
                     1,
                     Tone::Settled,
                     &["open"]
                 ),
+                row(
+                    "4",
+                    "4 + Clear names.",
+                    1,
+                    Tone::Plain,
+                    &["dismiss", "open", "challenge"]
+                ),
             ]
         );
+    }
+
+    #[test]
+    fn observations_go_by_kind_and_the_loudest_of_a_kind_first_with_why() {
+        let fake = Fake::walking().shown(1, 9);
+        let point = |kind, text: &str, score: Option<Score>| reads::Point {
+            first: 2,
+            last: 3,
+            kind,
+            text: text.into(),
+            judged: score.map(|score| Judgement {
+                score,
+                why: Some(format!("{text} hurts.")),
+            }),
+        };
+        let draft = reads::Draft {
+            overall: "Doubts.".into(),
+            points: vec![
+                point(Kind::Strength, "Names.", None),
+                point(Kind::Recommendation, "Bound it.", Some(Score::MustFix)),
+                point(Kind::Concern, "Slow.", Some(Score::Minor)),
+                point(Kind::Question, "Who calls it?", None),
+                point(Kind::Concern, "Races.", Some(Score::Important)),
+                point(Kind::Concern, "Old.", Some(Score::MustFix)),
+            ],
+        };
+        let piece = fake.accounts()[0].piece.clone();
+        fake.give(piece, 100, draft).unwrap();
+        fake.dismiss(6, None).unwrap();
+        let rows = items(pane::<Opinions>(&fake));
+        let ids: Vec<_> = rows.iter().skip(1).map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["5", "3", "2", "4", "1", "6"]);
+        assert_eq!(rows[1].score, Some(Score::Important));
+        assert_eq!(rows[1].detail, ["∵ Races. hurts.", "a.rs:2-3"]);
+        assert_eq!((rows[0].score, rows[4].score), (None, None));
     }
 
     #[test]

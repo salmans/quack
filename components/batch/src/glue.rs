@@ -4,6 +4,7 @@ use crate::batch::Batch;
 use crate::bindings::exports::quack::batch::findings::{
     Check, Draft, Finding, Guest, Number, Refusal,
 };
+use crate::bindings::quack::skill::score::Score;
 use crate::text::{Field, Text, Valid};
 
 thread_local! {
@@ -32,6 +33,10 @@ impl Guest for Component {
     fn decide(number: Number, question: u32, answer: String) -> Result<(), Refusal> {
         let answer = Text::new(answer, Field::Answer)?;
         STATE.with_borrow_mut(|b| b.decide(number, question, answer))
+    }
+
+    fn rate(number: Number, score: Score) -> Result<(), Refusal> {
+        STATE.with_borrow_mut(|b| b.rate(number, score))
     }
 
     fn adopt(number: Number) -> Result<(), Refusal> {

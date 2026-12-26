@@ -1,6 +1,7 @@
 use crate::bindings::exports::quack::skill::session::{self, Effect};
 use crate::bindings::quack::batch::findings;
 use crate::bindings::quack::feedback::reads;
+use crate::bindings::quack::skill::score::Score;
 use crate::blind::Switch;
 use crate::depth::Depth;
 use crate::inner::Inner;
@@ -8,6 +9,7 @@ use crate::kind::Kind;
 use crate::pick::{self, Entry, FindingVerb, Findings, Handling, Line, Opinions, Treatment};
 use crate::refusal::{Among, Refusal, Unplaced};
 use crate::review::{Review, Target};
+use crate::score;
 use crate::text::{Asked, Known, Noted, Ordinal, Reference, Text};
 use crate::view::Spot;
 use kit::types::Span;
@@ -23,6 +25,8 @@ pub(crate) enum Command {
     /// A verb of the batch box, done to a finding named in the command.
     Verb(FindingVerb, Reference),
     Aside(Reference, Text),
+    /// Gives a finding the owner's score.
+    Score(Reference, Score),
     /// An answer, when one was typed, to the question the owner named or the only one that fits.
     Answer(Scope, Option<Text>),
     Batch,
@@ -98,7 +102,7 @@ pub(crate) struct Spec {
     parse: fn(&mut Words<'_>) -> Option<Command>,
 }
 
-static SPECS: [Spec; 24] = [
+static SPECS: [Spec; 25] = [
     Spec {
         name: "begin",
         args: "",
@@ -147,6 +151,18 @@ static SPECS: [Spec; 24] = [
         about: "Sets a finding aside with the reason; a finding is its number or its name in \
                 double quotes.",
         parse: |words| Some(Command::Aside(words.finding()?, words.rest()?)),
+    },
+    Spec {
+        name: "score",
+        args: "<finding> <1-5>",
+        about: "Gives a finding your score, which stands over the agent's: 1 is a matter of \
+                taste, 2 is small, 3 is worth fixing, 4 will cause trouble and 5 must be fixed \
+                before the change goes out; a finding is its number or its name in double \
+                quotes. In the batch box + and - do it one step at a time.",
+        parse: |words| {
+            let finding = words.finding()?;
+            Some(Command::Score(finding, score::parse(words.word()?)?))
+        },
     },
     Spec {
         name: ANSWER,
@@ -389,6 +405,7 @@ impl Command {
             Self::Aside(finding, reason) => {
                 review.set_aside(inner, finding.resolve(inner)?, reason)
             }
+            Self::Score(finding, score) => review.rate(inner, finding.resolve(inner)?, score),
             Self::Answer(scope, answer) => {
                 let (asked, answer) = place(inner, scope, answer)?;
                 review.answer(inner, asked, answer)
@@ -736,7 +753,7 @@ mod tests {
             )
         );
         assert!(
-            specs()[6]
+            specs()[7]
                 .description
                 .ends_with("Usage: answer [<finding> [<question>]] <answer...>.")
         );
@@ -747,7 +764,7 @@ mod tests {
         assert_eq!(
             parse("  "),
             Err(
-                "Type a command. The commands are begin, delegate, adopt, reopen, remove, aside, answer, \
+                "Type a command. The commands are begin, delegate, adopt, reopen, remove, aside, score, answer, \
                  batch, dismiss, restore, kind, skim, standard, thorough, dig, back, \
                  bookmark, next, synopsis, blind, reveal, challenge, second-look, end."
                     .into()
@@ -771,6 +788,30 @@ mod tests {
         assert_eq!(parse("adopt"), usage("adopt"));
         assert_eq!(parse("adopt 1 now"), usage("adopt"));
         assert_eq!(parse("reopen fold"), usage("reopen"));
+    }
+
+    #[test]
+    fn score_takes_a_finding_and_a_digit_from_one_to_five() {
+        assert_eq!(
+            parse("score 2 5"),
+            Ok(Command::Score(Reference::Number(2), Score::MustFix))
+        );
+        assert_eq!(
+            parse("score \"the fold\" 1"),
+            Ok(Command::Score(
+                Reference::Name("the fold".into()),
+                Score::Optional
+            ))
+        );
+        for wrong in [
+            "score",
+            "score 2",
+            "score 2 0",
+            "score 2 6",
+            "score 2 5 now",
+        ] {
+            assert_eq!(parse(wrong), usage("score"), "{wrong}");
+        }
     }
 
     #[test]
@@ -798,6 +839,7 @@ mod tests {
                 "reopen",
                 "remove",
                 "aside",
+                "score",
                 "answer",
                 "batch",
                 "dismiss",

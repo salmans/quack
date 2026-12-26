@@ -4,6 +4,7 @@ package quack:feedback@0.1.0;
 /// reviewers wrote of the change on the forge, and what the owner made of each observation.
 interface reads {
   use quack:workspace/types@0.1.0.{span};
+  use quack:skill/score@0.1.0.{judgement};
 
   /// Starts at 1 with each review, runs across every read, and is never reused.
   type number = u32;
@@ -35,6 +36,8 @@ interface reads {
     last: u32,
     kind: kind,
     text: string,
+    /// How much it matters, when it has a score.
+    judged: option<judgement>,
   }
 
   /// A read as the agent gives it: one overall sentence and its observations.
@@ -77,6 +80,7 @@ interface reads {
     text: string,
     state: state,
     author: author,
+    judged: option<judgement>,
   }
 
   record read {
@@ -122,7 +126,7 @@ interface reads {
   shown: func(piece: piece);
   /// Gives the read of a piece whose file has `lines` lines, replacing an earlier read of it: the
   /// overall sentence is replaced; an earlier observation with the same kind, lines and text keeps
-  /// its number and state; an earlier one the owner confirmed or dismissed, or that became a
+  /// its number and state, and takes the new score if there is one; an earlier one the owner confirmed or dismissed, or that became a
   /// finding, is kept as it is; any other earlier one is dropped. New points take new numbers.
   give: func(piece: piece, lines: u32, draft: draft) -> result<read, refusal>;
   /// The owner confirms a standing recommendation or comment fix for the batch.

@@ -1,9 +1,18 @@
 use crate::bindings::exports::quack::batch::findings::Draft;
+use crate::bindings::quack::skill::score::{Judgement, Score};
 use crate::bindings::quack::workspace::types::Span;
 use crate::text::Valid;
 
 /// A draft with every text filled, to be changed one field at a time.
 pub(crate) struct Sketch(Draft);
+
+/// This score with a reason.
+pub(crate) fn judgement(score: Score) -> Judgement {
+    Judgement {
+        score,
+        why: Some("a write is lost".into()),
+    }
+}
 
 pub(crate) fn draft(name: &str) -> Sketch {
     Sketch(Draft {
@@ -18,6 +27,7 @@ pub(crate) fn draft(name: &str) -> Sketch {
         comment: None,
         premises: Vec::new(),
         questions: Vec::new(),
+        judged: None,
     })
 }
 
@@ -49,6 +59,11 @@ impl Sketch {
 
     pub(crate) fn question(mut self, ask: &str) -> Self {
         self.0.questions.push(ask.into());
+        self
+    }
+
+    pub(crate) fn judged(mut self, score: Score) -> Self {
+        self.0.judged = Some(judgement(score));
         self
     }
 

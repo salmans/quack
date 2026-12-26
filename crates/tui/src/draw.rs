@@ -706,6 +706,7 @@ fn pane(
                 sparks(buf, area, chrome, landing);
                 let laid = laid(body, items, verbs, focused);
                 sweep(buf, body, items, &laid, landing);
+                ripple(buf, body, items, &laid, landing);
             }
         }
         Board::Prose(prose) => {
@@ -1023,6 +1024,27 @@ fn sweep(buf: &mut Buffer, area: Rect, items: &Items, laid: &Laid, landing: &Lan
     }
 }
 
+/// Has the items that landed quack: the waves leave the beak one by one, over and over.
+fn ripple(buf: &mut Buffer, area: Rect, items: &Items, laid: &Laid, landing: &Landing) {
+    for (y, (_, n)) in (area.top()..area.bottom()).zip(&laid.rows) {
+        let Some(item) = items.items.get(*n) else {
+            continue;
+        };
+        let Some(score) = item.score.filter(|_| landing.items.contains(&item.id)) else {
+            continue;
+        };
+        let wave = items.duck.wave();
+        let waves: Vec<u16> = (area.left()..area.right())
+            .rev()
+            .skip_while(|x| buf[(*x, y)].symbol() != wave)
+            .take_while(|x| buf[(*x, y)].symbol() == wave)
+            .collect();
+        for x in waves.into_iter().skip(landing.waves(score)) {
+            buf[(x, y)].set_symbol(" ");
+        }
+    }
+}
+
 /// Draws the sparks on the pane's frame: both ways round a box from its top left corner, or in from
 /// both ends of a title bar. They pass behind the title.
 fn sparks(buf: &mut Buffer, area: Rect, chrome: Chrome, landing: &Landing) {
@@ -1047,7 +1069,7 @@ fn sparks(buf: &mut Buffer, area: Rect, chrome: Chrome, landing: &Landing) {
         };
         for at in [path[n], path[path.len() - 1 - n]] {
             if style::FRAME.contains(&buf[at].symbol()) {
-                buf[at].set_symbol(symbol).set_style(loud(Role::Accent));
+                buf[at].set_symbol(symbol).set_style(loud(landing.role()));
             }
         }
     }
@@ -1114,7 +1136,18 @@ fn laid(area: Rect, items: &Items, verbs: Verbs, focused: bool) -> Laid {
             .filter(|_| leads)
             .map(|count| (items.under(n), count));
         let label = items.label(n, width);
-        rows.extend(item_rows(item, label, pick, leads, progress, width));
+        let beside = items.beside(n, width);
+        let mut own = item_rows(item, label, pick, leads, progress, beside);
+        if let (Some(quack), Some(row)) = (items.quack(n, width), own.first_mut()) {
+            let quack = match (pick, item.tone) {
+                (Pick::Lit, _) => quack.style(Style::new()),
+                (_, Tone::Muted) => quack.style(Role::Quiet.style()),
+                _ => quack,
+            };
+            let pad = width.saturating_sub(row.width() + quack.width());
+            row.spans.extend([Span::raw(" ".repeat(pad)), quack]);
+        }
+        rows.extend(own);
         if headed {
             reach = rows.len();
         }

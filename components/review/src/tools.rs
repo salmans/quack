@@ -16,6 +16,7 @@ use crate::kind;
 use crate::look::{self, Done, Verdict};
 use crate::refusal::Refusal;
 use crate::review::News;
+use crate::score::{self, Judged};
 use crate::stops::{Stop, Weight};
 use crate::text::{Closing, Comment, Ordinal, Reference, Text};
 use kit::types::{Failure, Span};
@@ -719,6 +720,8 @@ struct Said {
     /// a reader who sees only this item and its signature.
     #[serde(default)]
     reword: Option<String>,
+    #[serde(flatten)]
+    judged: Judged,
 }
 
 /// What kind of observation it is.
@@ -773,11 +776,14 @@ impl Said {
             }
             (_, None) => self.text,
         };
+        let kind = self.kind.into();
+        let judged = self.judged.observed(kind);
         Ok(reads::Point {
             first: self.first.0,
             last: self.last.0,
-            kind: self.kind.into(),
+            kind,
             text,
+            judged: judged.map_err(|loud| Refusal::UnexplainedPoint(ordinal, loud))?,
         })
     }
 }
@@ -914,6 +920,8 @@ struct Drafted {
     /// Choices left to the owner, one line each. The owner answers them in the interface.
     #[serde(default)]
     questions: Vec<String>,
+    #[serde(flatten)]
+    judged: Judged,
 }
 
 impl Drafted {
@@ -926,9 +934,12 @@ impl Drafted {
     }
 }
 
-impl From<Drafted> for Draft {
-    fn from(record: Drafted) -> Self {
-        Draft {
+impl TryFrom<Drafted> for Draft {
+    type Error = Refusal;
+
+    fn try_from(record: Drafted) -> Result<Self, Refusal> {
+        let judged = record.judged.judgement();
+        Ok(Draft {
             name: record.name,
             site: span(record.path, record.first, record.last),
             rule: record.rule,
@@ -936,7 +947,8 @@ impl From<Drafted> for Draft {
             comment: record.comment.map(String::from),
             premises: record.premises,
             questions: record.questions,
-        }
+            judged: judged.map_err(Refusal::UnexplainedFinding)?,
+        })
     }
 }
 
@@ -956,7 +968,13 @@ impl Tool for RecordFinding {
             None => None,
         };
         let name = self.draft.name.trim().to_owned();
-        let number = inner.add(self.draft.into())?;
+        let mut draft = Draft::try_from(self.draft)?;
+        // A finding scored nowhere else has the score of the observation it comes from.
+        let observed = from
+            .as_ref()
+            .and_then(|observation| observation.judged.clone());
+        draft.judged = draft.judged.or(observed);
+        let number = inner.add(draft)?;
         let mut text = format!("Recorded finding {number}, \"{name}\".");
         if let Some(observation) = from {
             inner.fulfil(observation.number, number)?;
@@ -1011,10 +1029,16 @@ impl Tool for AmendFinding {
     async fn run(self, inner: &impl Inner) -> Result<Reply, Refusal> {
         let known = Reference::Name(self.finding).resolve(inner)?;
         let name = self.draft.name.trim().to_owned();
-        inner.amend(known.number(), self.draft.into())?;
+        inner.amend(known.number(), self.draft.try_into()?)?;
         let mut text = format!("Amended finding {}, now named \"{name}\".", known.number());
         if known.finding().status == Status::Adopted {
             text.push_str(" It was adopted, and is open again until the owner adopts it.");
+        }
+        if let Some(ruled) = known.finding().ruled {
+            text.push_str(&format!(
+                " It keeps the score the owner gave it, {}.",
+                score::word(ruled)
+            ));
         }
         text.extend(waiting(inner, known.number()));
         Ok(text.into())
@@ -1187,6 +1211,7 @@ impl Tool for OpenPullRequest {
 
 #[cfg(test)]
 mod tests {
+    use crate::bindings::quack::skill::score::Score;
     use serde_json::{Value, json};
 
     use super::*;
@@ -1957,6 +1982,84 @@ mod tests {
         assert_eq!(
             agent(&fake, "record_finding", finding("x")),
             Err("The rule is blank. Write it out in full.".into())
+        );
+    }
+
+    #[test]
+    fn a_finding_takes_the_agents_score_and_a_loud_one_needs_its_reason() {
+        let fake = Fake::walking();
+        let mut args = finding("x");
+        args["score"] = json!("important");
+        assert_eq!(
+            agent(&fake, "record_finding", args.clone()),
+            Err(
+                "The finding is scored important without the reason. Say in \"score_reason\" \
+                 what goes wrong and when, or score it lower."
+                    .into()
+            )
+        );
+        args["score_reason"] = json!("The last write is lost when the queue is full.");
+        agent(&fake, "record_finding", args).unwrap();
+        let judged = fake.finding(1).judged.unwrap();
+        assert_eq!(judged.score, Score::Important);
+        assert!(judged.why.unwrap().starts_with("The last write"));
+    }
+
+    #[test]
+    fn amending_a_finding_the_owner_scored_leaves_their_score_and_says_so() {
+        let fake = Fake::walking().with(sketch(1, "x").ruled(Score::Optional));
+        let mut args = finding("x");
+        args["finding"] = json!("x");
+        args["questions"] = json!([]);
+        args["score"] = json!("should-fix");
+        assert_eq!(
+            agent(&fake, "amend_finding", args),
+            Ok(
+                "Amended finding 1, now named \"x\". It keeps the score the owner gave it, \
+                 optional."
+                    .into()
+            )
+        );
+        assert_eq!(fake.finding(1).ruled, Some(Score::Optional));
+        assert_eq!(
+            fake.finding(1).judged.map(|j| j.score),
+            Some(Score::ShouldFix)
+        );
+    }
+
+    #[test]
+    fn an_observation_is_scored_by_its_kind_and_its_finding_takes_its_score() {
+        let fake = Fake::walking().shown(1, 9);
+        let scored = |kind: &str, score: &str, why: &str| {
+            let mut said = said(2, 3, kind, "It drops the error.");
+            said["score"] = json!(score);
+            said["score_reason"] = json!(why);
+            said
+        };
+        let bare = feedback(vec![scored("concern", "must-fix", "")]);
+        let refused = agent(&fake, "feedback", bare).unwrap_err();
+        assert!(
+            refused.starts_with("Observation 1 of your read is scored must fix without"),
+            "{refused}"
+        );
+        let given = vec![
+            scored("recommendation", "should-fix", ""),
+            scored("nit", "should-fix", ""),
+            scored("strength", "minor", ""),
+        ];
+        agent(&fake, "feedback", feedback(given)).unwrap();
+        let read = fake.accounts()[0].read.clone().unwrap();
+        let scores: Vec<_> = read.observations.iter().map(|o| &o.judged).collect();
+        let score = |n: usize| scores[n].as_ref().map(|j| j.score);
+        assert_eq!(
+            (score(0), score(1), score(2)),
+            (Some(Score::ShouldFix), Some(Score::Optional), None)
+        );
+        fake.confirm(1).unwrap();
+        agent(&fake, "record_finding", from(1)).unwrap();
+        assert_eq!(
+            fake.finding(1).judged.map(|j| j.score),
+            Some(Score::ShouldFix)
         );
     }
 

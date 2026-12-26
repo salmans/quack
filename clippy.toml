@@ -1,3 +1,5 @@
+# A refusal of the generated contract types carries the whole observation it is about.
+large-error-threshold = 160
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

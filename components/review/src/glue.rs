@@ -9,6 +9,7 @@ use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Numbe
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
 use crate::bindings::quack::reading::toolbox as reading;
+use crate::bindings::quack::skill::score::Score;
 use crate::bindings::quack::skill::view::View;
 use crate::bindings::quack::syntax::{definitions, toolbox as syntax};
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
@@ -133,6 +134,10 @@ impl Batch for Imports {
 
     fn decide(&self, number: Number, question: u32, answer: &str) -> Result<(), findings::Refusal> {
         findings::decide(number, question, answer)
+    }
+
+    fn rate(&self, number: Number, score: Score) -> Result<(), findings::Refusal> {
+        findings::rate(number, score)
     }
 
     fn adopt(&self, number: Number) -> Result<(), findings::Refusal> {

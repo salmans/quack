@@ -60,11 +60,12 @@
 
 use std::env;
 
-use host::Tone;
+use host::{Score, Tone};
 
 use crate::motion::Motion;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 
 /// The accent colour: deep sky blue, #00afff, the one fixed colour outside the code pane.
 pub(crate) const SKY: Color = Color::Indexed(39);
@@ -169,6 +170,37 @@ impl Duck {
             Self::Ascii => ">(')",
         }
     }
+
+    /// One wave of the sound it makes, one column wide.
+    pub(crate) fn wave(self) -> &'static str {
+        match self {
+            Self::Emoji => "⁽",
+            Self::Ascii => "(",
+        }
+    }
+}
+
+/// How many waves a quack of this score has, from one to five.
+pub(crate) fn waves(score: Score) -> usize {
+    score as usize + 1
+}
+
+/// The look of a quack of this score, from dim to red.
+pub(crate) fn volume(score: Score) -> Role {
+    match score {
+        Score::Optional => Role::Quiet,
+        Score::Minor => Role::Text,
+        Score::ShouldFix => Role::Literal,
+        Score::Important => Role::Warning,
+        Score::MustFix => Role::Bad,
+    }
+}
+
+/// A score as an item shows it: a quack with a wave for each step of the scale, in front of the
+/// duck, which faces left.
+pub(crate) fn quack(duck: Duck, score: Score) -> Span<'static> {
+    let sound = duck.wave().repeat(waves(score));
+    Span::styled(format!("{sound}{}", duck.mark()), volume(score).style())
 }
 
 /// How many colours the terminal shows.

@@ -64,6 +64,7 @@ impl Valid {
                 .transpose()?,
             premises: every(draft.premises, Field::Premise)?,
             questions: every(draft.questions, Field::Question)?,
+            judged: draft.judged,
         }))
     }
 

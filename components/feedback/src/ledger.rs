@@ -1,6 +1,7 @@
 use crate::bindings::exports::quack::feedback::reads::{
     self as contract, Account, Author, Comment, Kind, Number, Piece, Refusal,
 };
+use crate::bindings::quack::skill::score::Judgement;
 use crate::bindings::quack::workspace::types::Span;
 use crate::stand::{Stand, Unsuited};
 use crate::valid::{Lines, Point, Text, Valid};
@@ -42,6 +43,7 @@ struct Observation {
     number: Number,
     lines: Lines,
     text: Text,
+    judged: Option<Judgement>,
     stand: Stand,
 }
 
@@ -60,7 +62,11 @@ impl Ledger {
         let mut observations = Vec::new();
         for point in points {
             match earlier.iter().position(|seen| seen.repeats(&point)) {
-                Some(index) => observations.push(earlier.remove(index)),
+                Some(index) => {
+                    let mut seen = earlier.remove(index);
+                    seen.judged = point.judged().or(seen.judged);
+                    observations.push(seen);
+                }
                 None => {
                     self.issued += 1;
                     observations.push(Observation::new(self.issued, point));
@@ -130,6 +136,7 @@ impl Ledger {
                         number: self.issued,
                         lines,
                         text,
+                        judged: None,
                         stand: Stand::new(Kind::Recommendation),
                     },
                 });
@@ -197,6 +204,7 @@ impl Ledger {
         };
         let (path, author, seen) = found.ok_or(Refusal::Unknown(number))?;
         let told = Told {
+            judged: seen.judged.as_ref(),
             path,
             author,
             number: seen.number,
@@ -226,6 +234,7 @@ struct Told<'a> {
     number: Number,
     lines: Lines,
     text: &'a Text,
+    judged: Option<&'a Judgement>,
 }
 
 impl Told<'_> {
@@ -241,6 +250,7 @@ impl Told<'_> {
             text: self.text.as_str().to_owned(),
             state: stand.state(),
             author: self.author.clone(),
+            judged: self.judged.cloned(),
         }
     }
 }
@@ -269,6 +279,7 @@ impl Observation {
             number,
             lines: point.lines(),
             stand: Stand::new(point.kind()),
+            judged: point.judged(),
             text: point.into_text(),
         }
     }
@@ -287,6 +298,7 @@ impl Observation {
             number: self.number,
             lines: self.lines,
             text: &self.text,
+            judged: self.judged.as_ref(),
         }
     }
 
@@ -300,6 +312,7 @@ impl Observation {
 mod tests {
     use super::*;
     use crate::bindings::exports::quack::feedback::reads::{Kind, State, Stray};
+    use crate::bindings::quack::skill::score::Score;
     use crate::valid::tests::{draft, point};
 
     fn piece(first: u32, last: u32, title: &str) -> Piece {
@@ -393,6 +406,7 @@ mod tests {
                 text: "Return a Result.".into(),
                 state: State::Standing,
                 author: Author::Agent,
+                judged: None,
             }
         );
         let next = ledger.give(
@@ -400,6 +414,24 @@ mod tests {
             valid("Fine.", &[(11, 11, Kind::Nit, "A long line.")]),
         );
         assert_eq!(next.observations[0].number, 3);
+    }
+
+    #[test]
+    fn an_observation_said_again_takes_a_new_score_and_keeps_its_own_without_one() {
+        let scored = |score: Option<Score>| {
+            let mut said = point(2, 3, Kind::Concern, "It drops the error.");
+            said.judged = score.map(|score| Judgement { score, why: None });
+            Valid::new(draft("One doubt.", vec![said]), 100).unwrap()
+        };
+        let mut ledger = Ledger::default();
+        let mut give = |score| {
+            let read = ledger.give(piece(1, 9, "the fold"), scored(score));
+            let seen = &read.observations[0];
+            (seen.number, seen.judged.as_ref().map(|j| j.score))
+        };
+        assert_eq!(give(Some(Score::Minor)), (1, Some(Score::Minor)));
+        assert_eq!(give(Some(Score::Important)), (1, Some(Score::Important)));
+        assert_eq!(give(None), (1, Some(Score::Important)));
     }
 
     #[test]
@@ -586,6 +618,7 @@ mod tests {
                 text: "Why a loop?".into(),
                 state: State::Standing,
                 author: Author::Reviewer("ada".into()),
+                judged: None,
             }]
         );
         ledger.confirm(3).unwrap();

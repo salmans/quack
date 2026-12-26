@@ -803,3 +803,73 @@ async fn next_previews_the_next_stop_until_the_agent_shows_a_piece() {
     assert!(text.contains("another way in"), "{text}");
     assert!(!text.contains("[d] Next:"), "{text}");
 }
+
+/// The ids of the batch's findings in the order it lists them.
+async fn listed(bench: &mut Bench) -> Vec<String> {
+    let view = bench.core.session_mut().render().await.unwrap();
+    let batch = view.panes.into_iter().find(|pane| pane.id == "batch");
+    match batch.unwrap().body {
+        host::Body::Items(outline) => outline.items.into_iter().map(|item| item.id).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn the_owner_makes_a_finding_louder_and_the_document_and_the_agent_say_so() {
+    let script = script();
+    let mut bench = Bench::new(script.clone(), Editor::Unset).await;
+    bench.line("Review lib.rs and scale.rs.").await;
+    assert!(bench.call("propose_plan", PLAN).await.is_ok());
+    bench.settle().await;
+    bench.line("/begin").await;
+    assert!(bench.call("show", SHOW).await.is_ok());
+    bench.settle().await;
+    let mut finding: serde_json::Value = serde_json::from_str(FINDING).unwrap();
+    finding["score"] = "minor".into();
+    assert!(
+        bench
+            .call("record_finding", &finding.to_string())
+            .await
+            .is_ok()
+    );
+    finding["name"] = "the lost write".into();
+    finding["score"] = "must-fix".into();
+    let bare = bench.call("record_finding", &finding.to_string()).await;
+    assert!(
+        bare.is_err_and(|refused| refused.contains("score_reason")),
+        "a loud score needs its reason"
+    );
+    finding["score_reason"] = "A full queue drops the write.".into();
+    assert!(
+        bench
+            .call("record_finding", &finding.to_string())
+            .await
+            .is_ok()
+    );
+    bench.focus("Batch").await;
+    assert_eq!(listed(&mut bench).await, ["2", "1"]);
+
+    // From the lost write on top to the newtype under it, up by one step and then to the top.
+    bench.keys(&[KeyCode::Char('1'), KeyCode::Char('+')]).await;
+    let screen = bench.text();
+    assert!(screen.contains("you said 3, should"), "{screen}");
+    bench.focus_input().await;
+    bench.line("/score 1 5").await;
+    assert_eq!(listed(&mut bench).await, ["1", "2"]);
+    bench.line("/batch").await;
+    let kept = bench.core.session_mut().dir().join("documents/batch.md");
+    let document = std::fs::read_to_string(&kept).unwrap();
+    for line in [
+        "- Score: the owner said 5, must fix; the agent said 2, minor\n",
+        "- Score: 5, must fix: A full queue drops the write.\n",
+    ] {
+        assert!(document.contains(line), "{document}");
+    }
+    bench.line("Should new refuse impossible values?").await;
+    bench.settle().await;
+    let heard = script.heard();
+    let told = heard.last().unwrap();
+    assert_eq!(told.matches("The owner scored").count(), 1, "{told}");
+    assert!(told.contains("must fix, where you said minor"), "{told}");
+    bench.core.close().await;
+}

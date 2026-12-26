@@ -21,6 +21,7 @@ fn stack() -> Vec<Item> {
         },
         depth,
         enter: Enter::First,
+        score: None,
         verbs: verbs.iter().map(|verb| verb.to_string()).collect(),
     };
     vec![

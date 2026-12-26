@@ -23,6 +23,10 @@ use crate::select::Selection;
 use crate::sheet::Sheet;
 use crate::tuning::Turn;
 
+/// The verbs of an item whose score can be raised or lowered, as the contract names them.
+pub(crate) const LOUDER: &str = "louder";
+pub(crate) const SOFTER: &str = "softer";
+
 /// What the owner asked for that the caller must carry out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
@@ -268,6 +272,8 @@ impl Screen {
             Op::Attach => self.take_mark(),
             Op::Ask => self.home(),
             Op::Choose => return self.choose(),
+            Op::Louder => return self.rate(LOUDER),
+            Op::Softer => return self.rate(SOFTER),
             Op::Piece => self.with_code(self.focused(), |code, _| code.recenter()),
             Op::Complete => {
                 let lines = self.completable();
@@ -647,6 +653,26 @@ impl Screen {
             *verbs = Verbs::Closed;
         }
         Some(Intent::Pick(pick))
+    }
+
+    /// Applies the verb that moves the selected item's score, which stays selected wherever the
+    /// new score puts it.
+    fn rate(&mut self, verb: &str) -> Option<Intent> {
+        let pane = self.panes.get(self.focused()?)?.id.0.clone();
+        let offers = |item: &&host::Item| item.verbs.iter().any(|offered| offered == verb);
+        let current = self.items().and_then(Items::current).filter(offers);
+        let Some(item) = current.map(|item| item.id.clone()) else {
+            self.notice(&format!("What is selected there cannot go {verb}."));
+            return None;
+        };
+        if let Some(Board::Items(items)) = self.board_mut() {
+            items.hold();
+        }
+        Some(Intent::Pick(Pick {
+            pane,
+            item,
+            verb: verb.into(),
+        }))
     }
 
     fn send(&mut self) -> Option<Intent> {

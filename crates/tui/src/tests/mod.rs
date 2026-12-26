@@ -12,6 +12,7 @@ mod homing;
 mod keys;
 mod looks;
 mod pointing;
+mod scoring;
 mod scrolling;
 mod searching;
 mod tuning;

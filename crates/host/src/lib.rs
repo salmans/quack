@@ -16,6 +16,7 @@ mod web;
 pub use bindings::exports::quack::skill::session::{
     Action, Aide, Command, Document, Effect, Manifest, Pick, Pointer, Remark, Way,
 };
+pub use bindings::quack::skill::score::Score;
 pub use bindings::quack::skill::tools::{Manner, Tool};
 pub use bindings::quack::skill::view::{
     Body, Census, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Outline, Pane, Place, Share,

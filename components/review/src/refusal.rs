@@ -9,6 +9,7 @@ use crate::change::Baseless;
 use crate::command::{self, Spec};
 use crate::depth::Depth;
 use crate::kind;
+use crate::score::{self, Unexplained};
 use crate::text::{Asked, Closing, Known, Ordinal, Reference};
 use crate::view;
 use kit::history;
@@ -45,6 +46,10 @@ pub(crate) enum Refusal {
     Unworded(Ordinal),
     /// This observation gives a new comment but is not a rewrite.
     Misworded(Ordinal),
+    /// The agent scored the observation at this place of its read loud without saying why.
+    UnexplainedPoint(Ordinal, Unexplained),
+    /// The agent scored a finding loud without saying why.
+    UnexplainedFinding(Unexplained),
     /// The owner asked for a bookmark and has none.
     NoBookmarks,
     /// The owner bookmarked what is on screen, and no code is.
@@ -195,6 +200,17 @@ impl Refusal {
             Self::Misworded(ordinal) => format!(
                 "Observation {ordinal} of your read gives \"reword\", which only a rewrite has. \
                  Make its kind rewrite or leave \"reword\" out, and call feedback again."
+            ),
+            Self::UnexplainedPoint(ordinal, Unexplained(score)) => format!(
+                "Observation {ordinal} of your read is scored {} without the reason. Say in \
+                 \"score_reason\" what goes wrong and when, or score it lower, and call feedback \
+                 again.",
+                score::word(score)
+            ),
+            Self::UnexplainedFinding(Unexplained(score)) => format!(
+                "The finding is scored {} without the reason. Say in \"score_reason\" what goes \
+                 wrong and when, or score it lower.",
+                score::word(score)
             ),
             Self::NothingOnScreen => {
                 "No code is on screen to bookmark: name the lines, as /bookmark src/a.rs:12.".into()
@@ -677,6 +693,7 @@ fn quoted(texts: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bindings::quack::skill::score::Score;
     use crate::bindings::quack::walk::walker::Obstacle;
     use crate::fake::{Fake, sketch};
 
@@ -790,6 +807,8 @@ mod tests {
             }),
             Refusal::Unworded(Ordinal::of(1)),
             Refusal::Misworded(Ordinal::of(1)),
+            Refusal::UnexplainedPoint(Ordinal::of(1), Unexplained(Score::MustFix)),
+            Refusal::UnexplainedFinding(Unexplained(Score::Important)),
             Refusal::NoFinding(Reference::Name("fold".into())),
             Refusal::NoFinding(Reference::Number(4)),
             Refusal::NoCurrentSection,
@@ -834,6 +853,7 @@ mod tests {
             text: "It ignores errors.".into(),
             state,
             author: reads::Author::Agent,
+            judged: None,
         };
         let every_state = [
             State::Standing,
@@ -887,6 +907,7 @@ mod tests {
             text: "Return a Result.".into(),
             state,
             author: reads::Author::Agent,
+            judged: None,
         }
     }
 

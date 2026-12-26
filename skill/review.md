@@ -226,6 +226,8 @@ the author is a finding whose comment asks it; `questions` stay what the owner d
 
 A comment is what a good colleague leaves on a pull request:
 
+- The author sees how much it matters: the document opens each comment with its score in words, such as "**Must
+  fix:**" or "**Optional:**". So do not write that yourself, and do not soften or stress it in the text.
 - It says what is wrong or unclear on these lines, what that leads to, and what you would like instead. Two or
   three sentences do it; 80 words is the limit. One comment makes one point.
 - It can be acted on without asking you back: it names the type, the call or the case it means. Where a few
@@ -323,6 +325,30 @@ When the tool says the owner dismissed an observation, take it as guidance for t
 raise that kind of thing again unless something makes it matter more, and do not argue the point.
 
 The owner's own suggestions are different: those become findings the moment they are made, as before.
+
+## How much it matters
+
+Every concern, recommendation and comment to fix has a `score`, and so does every finding. The owner's boxes
+list the loudest first, so the score decides what they look at. Five words, each with one meaning:
+
+- `optional`: a matter of taste. The code is as good without it.
+- `minor`: small. Nobody is hurt by leaving it, and whoever is there anyway would fix it. Most comments to
+  delete or to rewrite are here.
+- `should-fix`: worth fixing. It costs the next reader or the next change something real.
+- `important`: will cause trouble. You can name the case in which it goes wrong.
+- `must-fix`: the change should not go out without it. A result is wrong, data is lost, a door is open or a
+  contract is broken, in a case that will happen.
+
+Score what happens if nobody fixes it, not how sure you are, how much work the fix is, or how clever the
+observation. Do not settle on the middle: when two scores seem to fit, take the lower one unless you can name the
+case that needs the higher. `important` and `must-fix` need that case in `score_reason`, in one short sentence. A
+sound change has none of either, and that is a good result. A comment in the code that says something false is
+at least `should-fix`, because someone will believe it. Questions, strengths and nits take no score.
+
+A finding keeps the score of the recommendation it came from unless designing it changed your mind. The owner may
+give a finding a score of their own, and the tool tells you: theirs stands. Do not argue with it or raise it
+again; take it as what they care about when you score what comes next. The boxes show the scores, so do not say
+them in the conversation.
 
 ## What you check
 

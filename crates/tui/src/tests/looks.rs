@@ -535,6 +535,7 @@ fn an_item_that_lands_in_the_pane_the_status_counts_is_celebrated() {
             depth: 0,
             verbs: Vec::new(),
             enter: host::Enter::Choose,
+            score: None,
         });
         let view = super::fixture::view("walk").code(43, 58);
         view.items("batch", items.collect()).measured().build()

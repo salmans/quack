@@ -189,16 +189,7 @@ async fn the_agent_judges_each_comment() {
     turn(&mut bench, &calls, "next").await;
     eprintln!("\n=== screen ===\n{}", bench.text());
     bench.core.close().await;
-    let said: Vec<serde_json::Value> = {
-        let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
-        let given = calls
-            .iter()
-            .filter(|(name, _, result)| name == "feedback" && result.is_ok());
-        given
-            .filter_map(|(_, args, _)| serde_json::from_str::<serde_json::Value>(args).ok())
-            .flat_map(|read| read["observations"].as_array().cloned().unwrap_or_default())
-            .collect()
-    };
+    let said = observed(&calls);
     let judged = |kind: &str, line: u64| {
         said.iter().any(|said| {
             said["kind"] == kind
@@ -245,6 +236,82 @@ async fn the_owners_call_comes_before_the_agents_read() {
     eprintln!("\n=== shown ===\n{shown}");
     assert!(!shown.contains("Your call first"), "{shown}");
     bench.core.close().await;
+}
+
+/// `push` drops what does not fit and says it was kept, which loses a write; the field `q2` is a
+/// matter of taste, and the comment in `len` restates its line.
+const QUEUE: &str = "\
+/// Writes waiting to reach the disk. Every write pushed reaches it.
+pub struct Queue {
+    q2: Vec<Vec<u8>>,
+    room: usize,
+}
+
+impl Queue {
+    /// Keeps the write until it is flushed. Returns whether it was kept.
+    pub fn push(&mut self, write: Vec<u8>) -> bool {
+        if self.q2.len() < self.room {
+            self.q2.push(write);
+        }
+        true
+    }
+
+    /// How many writes wait.
+    pub fn len(&self) -> usize {
+        // Return the length.
+        self.q2.len()
+    }
+}
+";
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs the real claude CLI on the subscription"]
+async fn the_agent_scores_a_lost_write_loud_and_a_matter_of_taste_quiet() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("queue.rs"), QUEUE).unwrap();
+    let calls = Calls::default();
+    let mut bench = haiku(repo.path(), &calls).await;
+    turn(&mut bench, &calls, "Review queue.rs.").await;
+    turn(&mut bench, &calls, "/begin").await;
+    turn(&mut bench, &calls, "next").await;
+    eprintln!("\n=== screen ===\n{}", bench.text());
+    bench.core.close().await;
+    let said = observed(&calls);
+    for said in &said {
+        eprintln!(
+            "{} {} {}-{}: {}",
+            said["score"], said["kind"], said["first"], said["last"], said["text"]
+        );
+    }
+    let judged = |said: &&serde_json::Value| {
+        !["question", "strength", "nit"].contains(&said["kind"].as_str().unwrap_or_default())
+    };
+    let scored: Vec<_> = said.iter().filter(judged).collect();
+    assert!(scored.iter().all(|said| said["score"].is_string()));
+    let over = |said: &serde_json::Value, line: u64| {
+        said["first"].as_u64() <= Some(line) && said["last"].as_u64() >= Some(line)
+    };
+    let loud =
+        |said: &serde_json::Value| said["score"] == "must-fix" || said["score"] == "important";
+    assert!(
+        scored
+            .iter()
+            .any(|s| loud(s) && (9..15).any(|n| over(s, n)))
+    );
+    let restating = scored.iter().filter(|s| s["kind"] == "delete");
+    assert!(restating.clone().all(|s| !loud(s)));
+}
+
+/// Every observation the agent gave with its reads.
+fn observed(calls: &Calls) -> Vec<serde_json::Value> {
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    let given = calls
+        .iter()
+        .filter(|(name, _, result)| name == "feedback" && result.is_ok());
+    given
+        .filter_map(|(_, args, _)| serde_json::from_str::<serde_json::Value>(args).ok())
+        .flat_map(|read| read["observations"].as_array().cloned().unwrap_or_default())
+        .collect()
 }
 
 const FIXED: &str = "\

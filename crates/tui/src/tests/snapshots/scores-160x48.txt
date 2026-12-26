@@ -1,0 +1,48 @@
+ ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                                                                                                 ready
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────── 39-67 of 90 ─╮╭─ [b] batch ────────────────────────────── 6 ─╮
+│  38      pub fn total(&self) -> u32 {                                                                        ││▸• 1. the last write is lost          ⁽⁽⁽⁽⁽🦆  │
+│  40      }                                                                                                   ││    Score: a write is lost                    │
+│  41                                                                                                          ││     adopt   louder   softer                  │
+│  42      /// The next cursor, or none at the end of the plan.                                               ◆││ • 2. a failed fetch passes for a…     ⁽⁽⁽⁽🦆  │
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                           ◆││ • 3. the loop has no bound             ⁽⁽⁽🦆  │
+│  44▌         if cursor.piece + 1 < pieces {                                                                 ◆││ • 4. a stray blank line                 ⁽⁽🦆  │
+│  45▌             return Some(Cursor {                                                                       ◆││ • 5. rename the field                    ⁽🦆  │
+│  46▌                 piece: cursor.piece + 1,                                                                ││ • 6. unscored                                │
+│  47▌                 ..cursor                                                                                │╰──────────────────────────────────────────────╯
+│  48▌             });                                                                                         │
+│  49▌         }                                                                                               │
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                   │
+│  51▌             return Some(Cursor {                                                                       ▐│
+│  52▌                 section: cursor.section + 1,                                                           ◆│
+│  53▌                 piece: 0,                                                                              ◆│
+│  54▌             });                                                                                        ◆│
+│  55▌         }                                                                                              ◆│
+│  56▌         None                                                                                           ◆│
+│  57▌     }                                                                                                  ◆│
+│  58▌ }                                                                                                      ▐│
+│  59                                                                                                         ▐│
+│  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                         ▐│
+│  61  #[derive(Default)]                                                                                      │
+│  62  pub struct Coverage {                                                                                   │
+│  63      shown: BTreeMap<String, u32>,                                                                       │
+│  64      skipped: BTreeMap<String, u32>,                                                                    ◆│
+│  65  }                                                                                                      ◆│
+│  66                                                                                                         ◆│
+│  67  impl Coverage {                                                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+│                                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ › Ask about the code, or type / for a command.                                                                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ input  RET send  M-RET newline  M-p history  PgDn code                                                                                      Tab pane  C-x more

@@ -53,6 +53,8 @@ impl Op {
             Op::Mark => Own("mark", Code),
             Op::Attach => Own("attach", Code),
             Op::Copy => Own("copy", Place),
+            Op::Louder => Own("louder", Place),
+            Op::Softer => Own("softer", Place),
             Op::Edit => Own("edit", Code),
             Op::Selection => Own("region", Screen),
             Op::Toggle => Own("code", Screen),

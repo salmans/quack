@@ -10,6 +10,7 @@ use crate::bindings::quack::batch::findings::{
 };
 use crate::bindings::quack::change::pulls::{self, Note, Pull, Touched};
 use crate::bindings::quack::feedback::reads::{self, Account, Author, Kind, Observation, State};
+use crate::bindings::quack::skill::score::{Judgement, Score};
 use crate::bindings::quack::walk::walker::{
     self, Obstacle, Omission, Outline, Part, Piece, Place, Plan, Position, Progress, Proposal,
     ProposedPart, Reference, Section, Stage, Whereabouts,
@@ -186,6 +187,7 @@ impl Fake {
                     last,
                     kind,
                     text: text.into(),
+                    judged: None,
                 })
                 .collect(),
         };
@@ -660,7 +662,11 @@ impl Reads for Fake {
                 .iter()
                 .position(|o| o.kind == point.kind && o.site == site && o.text == text)
             {
-                Some(at) => observations.push(earlier.remove(at)),
+                Some(at) => {
+                    let mut seen = earlier.remove(at);
+                    seen.judged = point.judged.or(seen.judged);
+                    observations.push(seen);
+                }
                 None => {
                     self.issued.set(self.issued.get() + 1);
                     observations.push(Observation {
@@ -670,6 +676,7 @@ impl Reads for Fake {
                         text,
                         state: State::Standing,
                         author: Author::Agent,
+                        judged: point.judged,
                     });
                 }
             }
@@ -758,6 +765,7 @@ impl Reads for Fake {
                     text: comment.text,
                     state: State::Standing,
                     author: Author::Reviewer(comment.reviewer),
+                    judged: None,
                 });
             }
         }
@@ -909,6 +917,8 @@ impl Batch for Fake {
     fn amend(&self, number: Number, draft: Draft) -> Result<(), findings::Refusal> {
         self.change(number, |finding| {
             let before = std::mem::replace(finding, sketch(number, &draft.name).draft(draft).0);
+            finding.ruled = before.ruled;
+            finding.judged = finding.judged.take().or(before.judged);
             for question in &mut finding.questions {
                 question.answer = before
                     .questions
@@ -942,6 +952,13 @@ impl Batch for Fake {
                 .get_mut(question as usize)
                 .ok_or(findings::Refusal::NoSuchQuestion(question))?
                 .answer = Some(answer.into());
+            Ok(())
+        })
+    }
+
+    fn rate(&self, number: Number, score: Score) -> Result<(), findings::Refusal> {
+        self.change(number, |finding| {
+            finding.ruled = Some(score);
             Ok(())
         })
     }
@@ -1011,6 +1028,8 @@ pub(crate) fn sketch(number: Number, name: &str) -> Sketch {
         premises: Vec::new(),
         questions: Vec::new(),
         status: Status::Open,
+        judged: None,
+        ruled: None,
     })
 }
 
@@ -1036,6 +1055,25 @@ impl Sketch {
         self
     }
 
+    /// With this score of the agent's, for the reason that "a write is lost".
+    pub(crate) fn judged(mut self, score: Score) -> Self {
+        self.0.judged = Some(Judgement {
+            score,
+            why: Some("a write is lost".into()),
+        });
+        self
+    }
+
+    /// With this score of the owner's.
+    pub(crate) fn ruled(mut self, score: Score) -> Self {
+        self.0.ruled = Some(score);
+        self
+    }
+
+    pub(crate) fn done(self) -> Finding {
+        self.0
+    }
+
     pub(crate) fn status(mut self, status: Status) -> Self {
         self.0.status = status;
         self
@@ -1052,6 +1090,7 @@ impl Sketch {
         self.0.rule = draft.rule;
         self.0.design = draft.design;
         self.0.comment = draft.comment;
+        self.0.judged = draft.judged;
         self.0.premises = draft
             .premises
             .into_iter()

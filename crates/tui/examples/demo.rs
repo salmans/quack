@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use host::{
     Body, Census, Command, Count, Delta, Enter, Excerpt, Gauge, Hunk, Item, Manifest, Outline,
-    Pane, Share, Span, Tone, View,
+    Pane, Score, Share, Span, Tone, View,
 };
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
@@ -401,6 +401,7 @@ fn plan(current: usize) -> Vec<Item> {
         tone: Tone::Plain,
         depth: 0,
         enter: Enter::Choose,
+        score: None,
         verbs: Vec::new(),
     }];
     for (n, (name, _)) in PIECES.iter().enumerate() {
@@ -416,6 +417,7 @@ fn plan(current: usize) -> Vec<Item> {
             tone,
             depth: 1,
             enter: Enter::Choose,
+            score: None,
             verbs: Vec::new(),
         });
     }
@@ -432,6 +434,7 @@ fn found(piece: usize) -> Item {
         tone: Tone::Settled,
         depth: 0,
         enter: Enter::Choose,
+        score: None,
         verbs: vec!["adopt".to_string(), "reject".to_string()],
     }
 }
@@ -444,7 +447,12 @@ fn findings() -> Vec<Item> {
         tone,
         depth: 0,
         enter: Enter::Choose,
+        score: None,
         verbs: vec!["adopt".to_string(), "reject".to_string()],
+    };
+    let scored = |score, item: Item| Item {
+        score: Some(score),
+        ..item
     };
     let question = |id: &str, label: &str| Item {
         depth: 1,
@@ -452,35 +460,47 @@ fn findings() -> Vec<Item> {
         ..item(id, label, Tone::Pending, &[])
     };
     vec![
-        item(
-            "F1",
-            "F1 press drops C-x · 2 questions",
-            Tone::Pending,
-            &[
-                "A mistyped second key after C-x is swallowed silently; a notice would say so.",
-                "Where: crates/tui/src/input.rs, in press.",
-                "Rule: what the owner typed is never lost without a sign.",
-            ],
+        scored(
+            Score::MustFix,
+            item(
+                "F1",
+                "F1 press drops C-x · 2 questions",
+                Tone::Pending,
+                &[
+                    "A mistyped second key after C-x is swallowed silently; a notice would say so.",
+                    "Where: crates/tui/src/input.rs, in press.",
+                    "Rule: what the owner typed is never lost without a sign.",
+                ],
+            ),
         ),
         question("F1.1", "should the notice name the key?"),
         question("F1.2", "is Esc after C-x a mistake?"),
-        item(
-            "F2",
-            "F2 unknown command keeps the line",
-            Tone::Settled,
-            &["Adopted: the owner fixes the name instead of retyping it."],
+        scored(
+            Score::Important,
+            item(
+                "F2",
+                "F2 unknown command keeps the line",
+                Tone::Settled,
+                &["Adopted: the owner fixes the name instead of retyping it."],
+            ),
         ),
-        item(
-            "F3",
-            "F3 name the page size",
-            Tone::Plain,
-            &["height - 2 appears twice."],
+        scored(
+            Score::Minor,
+            item(
+                "F3",
+                "F3 name the page size",
+                Tone::Plain,
+                &["height - 2 appears twice."],
+            ),
         ),
-        item(
-            "F4",
-            "F4 split apply into two",
-            Tone::Muted,
-            &["Rejected: one match reads as the keymap's table of ops."],
+        scored(
+            Score::Optional,
+            item(
+                "F4",
+                "F4 split apply into two",
+                Tone::Muted,
+                &["Rejected: one match reads as the keymap's table of ops."],
+            ),
         ),
     ]
 }

@@ -5,6 +5,7 @@ use kit::types::Span;
 use crate::bindings::quack::batch::findings::{self, Check, Draft, Finding, Number};
 use crate::bindings::quack::change::pulls::{self, Pull};
 use crate::bindings::quack::feedback::reads::{self, Account, Observation};
+use crate::bindings::quack::skill::score::Score;
 use crate::bindings::quack::walk::walker::{self, Outline, Piece, Plan, Position, Whereabouts};
 use crate::bookmarks::Bookmarks;
 use crate::change::Comparison;
@@ -37,6 +38,7 @@ pub(crate) trait Batch {
     fn amend(&self, number: Number, draft: Draft) -> Result<(), findings::Refusal>;
     fn settle(&self, number: Number, premise: u32, check: Check) -> Result<(), findings::Refusal>;
     fn decide(&self, number: Number, question: u32, answer: &str) -> Result<(), findings::Refusal>;
+    fn rate(&self, number: Number, score: Score) -> Result<(), findings::Refusal>;
     fn adopt(&self, number: Number) -> Result<(), findings::Refusal>;
     fn set_aside(&self, number: Number, reason: &str) -> Result<(), findings::Refusal>;
     fn reopen(&self, number: Number) -> Result<(), findings::Refusal>;

@@ -1,0 +1,24 @@
+package quack:skill@0.1.0;
+
+/// How much something matters, which a skill's parts and the interface both speak of.
+interface score {
+  /// From the least that is worth a word to the most.
+  enum score {
+    /// A matter of taste.
+    optional,
+    /// Small: worth fixing by whoever is there anyway.
+    minor,
+    /// Worth fixing.
+    should-fix,
+    /// Will cause trouble.
+    important,
+    /// The change should not go out without it.
+    must-fix,
+  }
+
+  /// A score with what it rests on, when that was said.
+  record judgement {
+    score: score,
+    why: option<string>,
+  }
+}

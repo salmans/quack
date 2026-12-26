@@ -12,6 +12,7 @@ use crate::conversation::{Agent, Conversation, Entry, Opener, Rows, Transcript};
 use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
 use crate::help;
+use crate::input;
 use crate::keymap::{self, Context, Hint, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::motion::{Motion, Moving};
@@ -19,7 +20,7 @@ use crate::search::Search;
 use crate::select::Selection;
 use crate::sheet::{self, Old};
 use crate::source::Source;
-use crate::style::Look;
+use crate::style::{self, Look};
 use crate::tuning::Tuning;
 
 /// Everything on screen, as data the caller updates and keys change.
@@ -124,6 +125,16 @@ impl Screen {
     pub fn look(&mut self, look: Look) {
         self.look = look;
         self.conversation.duck = look.duck;
+        self.flock();
+    }
+
+    /// Has every pane say its scores with the duck the terminal shows.
+    fn flock(&mut self) {
+        for shown in &mut self.panes {
+            if let Board::Items(items) = &mut shown.board {
+                items.duck = self.look.duck;
+            }
+        }
     }
 
     /// Which of the lines a change removed are shown, as the owner last chose.
@@ -288,7 +299,10 @@ impl Screen {
                         && counted.as_ref() == Some(&pane.id)
                         && !new.is_empty()
                     {
-                        self.moving.landed(PaneId(pane.id.clone()), new);
+                        let landed = outline.items.iter().filter(|i| new.contains(&i.id));
+                        let scores = landed.filter_map(|item| item.score);
+                        let loudest = scores.max_by_key(|score| style::waves(*score));
+                        self.moving.landed(PaneId(pane.id.clone()), new, loudest);
                     }
                 }
                 if self.look.motion == Motion::On {
@@ -308,6 +322,7 @@ impl Screen {
         if let Some(n) = before.iter().position(|b| b.id.0 == help::PANE) {
             self.panes.push(before.swap_remove(n));
         }
+        self.flock();
         for label in finished {
             self.notice(&format!("Done: {}.", label.trim_end_matches('.')));
         }
@@ -484,6 +499,9 @@ impl Screen {
                 verbs: Verbs::Open(_),
                 ..
             } => vec![Context::Choosing, Context::Items],
+            Focus::Items { pane, .. } if self.scored(pane) => {
+                vec![Context::Items, Context::Scored]
+            }
             Focus::Items { .. } => vec![Context::Items],
             Focus::Prose { .. } => vec![Context::Prose],
             Focus::Conversation => vec![Context::Conversation],
@@ -517,6 +535,20 @@ impl Screen {
         contexts.push(Context::Arrange);
         contexts.push(Context::Global);
         contexts
+    }
+
+    /// Whether the item selected in the pane has a score to raise or lower.
+    fn scored(&self, pane: &PaneId) -> bool {
+        self.panes.iter().any(|shown| match &shown.board {
+            Board::Items(items) => {
+                let current = items.current().filter(|_| shown.id == *pane);
+                current.is_some_and(|item| {
+                    let mut verbs = item.verbs.iter();
+                    verbs.any(|verb| verb == input::LOUDER || verb == input::SOFTER)
+                })
+            }
+            Board::Code(_) | Board::Prose(_) => false,
+        })
     }
 
     /// Whether the code shown was dug into.

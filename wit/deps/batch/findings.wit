@@ -3,6 +3,7 @@ package quack:batch@0.1.0;
 /// The batch of one review: every suggestion made, none applied.
 interface findings {
   use quack:workspace/types@0.1.0.{span};
+  use quack:skill/score@0.1.0.{score, judgement};
 
   /// Starts at 1 with each review. The conversation uses the name.
   type number = u32;
@@ -44,6 +45,8 @@ interface findings {
     premises: list<string>,
     /// Decisions left to the owner.
     questions: list<string>,
+    /// How much it matters; none in a draft written before drafts were scored.
+    judged: option<judgement>,
   }
 
   record finding {
@@ -56,6 +59,10 @@ interface findings {
     premises: list<premise>,
     questions: list<question>,
     status: status,
+    /// The author's score.
+    judged: option<judgement>,
+    /// The owner's score, which stands over the author's.
+    ruled: option<score>,
   }
 
   variant refusal {
@@ -74,10 +81,14 @@ interface findings {
 
   add: func(draft: draft) -> result<number, refusal>;
   /// Replaces the draft fields. An unchanged claim keeps its check; an unchanged ask keeps its answer.
+  /// A draft without a score keeps the author's earlier one, and the owner's score always stays.
   amend: func(number: number, draft: draft) -> result<_, refusal>;
   /// A failing check returns an adopted finding to open.
   settle: func(number: number, premise: u32, check: check) -> result<_, refusal>;
   decide: func(number: number, question: u32, answer: string) -> result<_, refusal>;
+
+  /// The owner gives the finding a score of their own.
+  rate: func(number: number, score: score) -> result<_, refusal>;
 
   adopt: func(number: number) -> result<_, refusal>;
   set-aside: func(number: number, reason: string) -> result<_, refusal>;

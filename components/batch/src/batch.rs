@@ -1,6 +1,7 @@
 use crate::bindings::exports::quack::batch::findings::{
     Check, Draft, Finding, Number, Premise, Question, Refusal, Status,
 };
+use crate::bindings::quack::skill::score::Score;
 use crate::text::{Text, Valid};
 
 #[derive(Debug, Default)]
@@ -55,6 +56,11 @@ impl Batch {
         let question =
             nth(&mut finding.questions, question).ok_or(Refusal::NoSuchQuestion(question))?;
         question.answer = Some(answer.into());
+        Ok(())
+    }
+
+    pub(crate) fn rate(&mut self, number: Number, score: Score) -> Result<(), Refusal> {
+        self.find(number)?.ruled = Some(score);
         Ok(())
     }
 
@@ -114,6 +120,8 @@ impl Finding {
             premises: premises(draft.premises, &[]),
             questions: questions(draft.questions, &[]),
             status: Status::Open,
+            judged: draft.judged,
+            ruled: None,
         }
     }
 
@@ -125,6 +133,7 @@ impl Finding {
         self.comment = draft.comment;
         self.premises = premises(draft.premises, &self.premises);
         self.questions = questions(draft.questions, &self.questions);
+        self.judged = draft.judged.or(self.judged.take());
         if self.status == Status::Adopted {
             self.status = Status::Open;
         }
@@ -201,7 +210,7 @@ fn nth<T>(items: &mut [T], index: u32) -> Option<&mut T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture::draft;
+    use crate::fixture::{draft, judgement};
     use crate::text::Field;
 
     fn text(raw: &str) -> Text {
@@ -357,6 +366,40 @@ mod tests {
             .map(|q| q.answer.clone())
             .collect();
         assert_eq!(answers, [None, Some("yes".into())]);
+    }
+
+    #[test]
+    fn amend_takes_a_new_score_and_keeps_the_earlier_one_without_one() {
+        let mut batch = one(draft("a").judged(Score::Minor).valid());
+        batch.amend(1, draft("a").valid()).unwrap();
+        assert_eq!(first(&batch).judged, Some(judgement(Score::Minor)));
+        batch
+            .amend(1, draft("a").judged(Score::MustFix).valid())
+            .unwrap();
+        assert_eq!(first(&batch).judged, Some(judgement(Score::MustFix)));
+    }
+
+    #[test]
+    fn the_owners_score_stays_through_an_amend_and_beside_the_authors() {
+        let mut batch = one(draft("a").judged(Score::Minor).valid());
+        assert_eq!(first(&batch).ruled, None);
+        batch.rate(1, Score::Important).unwrap();
+        batch
+            .amend(1, draft("a").judged(Score::Optional).valid())
+            .unwrap();
+        let finding = first(&batch);
+        assert_eq!(
+            (finding.judged.clone(), finding.ruled),
+            (Some(judgement(Score::Optional)), Some(Score::Important))
+        );
+    }
+
+    #[test]
+    fn a_score_leaves_an_adopted_finding_adopted() {
+        let mut batch = one(draft("a").valid());
+        batch.adopt(1).unwrap();
+        batch.rate(1, Score::Minor).unwrap();
+        assert_eq!(first(&batch).status, Status::Adopted);
     }
 
     #[test]
@@ -518,6 +561,7 @@ mod tests {
         let mut batch = one(draft("a").premise("p").question("q").valid());
         let unknown = Err(Refusal::Unknown(2));
         assert_eq!(batch.amend(2, draft("b").valid()), unknown);
+        assert_eq!(batch.rate(2, Score::Minor), unknown);
         assert_eq!(batch.settle(2, 0, holds()), unknown);
         assert_eq!(batch.decide(2, 0, text("yes")), unknown);
         assert_eq!(batch.adopt(2), unknown);

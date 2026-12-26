@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use crate::ahead;
 use crate::bindings::exports::quack::skill::session::Document;
 use crate::bindings::quack::batch::findings::{Check, Finding, Status};
@@ -14,6 +16,7 @@ use crate::inner::{Inner, Walk};
 use crate::kind::{Choice, Kind as ReviewKind};
 use crate::look::Looks;
 use crate::pick::{self, Findings, Listing, Opinions, Parts};
+use crate::score;
 use crate::text::{Closing, Ordinal};
 use crate::trail::Stack;
 use kit::types::Span;
@@ -500,8 +503,10 @@ fn report(inner: &impl Inner, kind: Choice) -> String {
     text
 }
 
-/// Every finding in the order it was recorded, as the owner's action items.
+/// Every finding, the loudest first, as the owner's action items.
 fn items(findings: &[Finding]) -> String {
+    let mut findings: Vec<&Finding> = findings.iter().collect();
+    findings.sort_by_key(|finding| score::order(finding));
     let mut text = "\n# Review batch\n".to_owned();
     if findings.is_empty() {
         text.push_str("\nThe batch is empty.\n");
@@ -509,6 +514,9 @@ fn items(findings: &[Finding]) -> String {
     for finding in findings {
         text.push_str(&format!("\n## {}. {}\n\n", finding.number, finding.name));
         text.push_str(&format!("- Status: {}\n", standing(&finding.status)));
+        if let Some(told) = score::told(finding, "the owner") {
+            text.push_str(&format!("- Score: {told}\n"));
+        }
         for line in question_lines(finding)
             .into_iter()
             .chain(finding_lines(finding))
@@ -524,8 +532,8 @@ pub(crate) fn sent(finding: &Finding) -> bool {
     !matches!(finding.status, Status::SetAside(_))
 }
 
-/// What the change's author reads and nothing else: each comment under its file and its lines, in
-/// the order the files and the lines have.
+/// What the change's author reads and nothing else: each comment under its file and its lines,
+/// opening with how much it matters, the loudest first and then in the order of the files.
 fn comments(inner: &impl Inner) -> String {
     // The checkout's directory is quack's own; the author knows the paths of the repository.
     let checkout = inner.opened().map(|pull| format!("{}/", pull.directory));
@@ -544,7 +552,13 @@ fn comments(inner: &impl Inner) -> String {
         return "There are no comments.\n".into();
     }
     sent.sort_by(|(a, one), (b, other)| {
-        (a, one.site.first, one.number).cmp(&(b, other.site.first, other.number))
+        let quiet = |finding| Reverse(score::standing(finding));
+        (quiet(one), a, one.site.first, one.number).cmp(&(
+            quiet(other),
+            b,
+            other.site.first,
+            other.number,
+        ))
     });
     let mut blocks = Vec::new();
     let mut file = None;
@@ -560,7 +574,8 @@ fn comments(inner: &impl Inner) -> String {
         });
         // A finding recorded before findings had comments gives its design.
         let comment = finding.comment.as_ref().unwrap_or(&finding.design);
-        blocks.push(comment.clone());
+        let opening = score::standing(finding).map_or(String::new(), score::opening);
+        blocks.push(format!("{opening}{comment}"));
     }
     format!("{}\n", blocks.join("\n\n"))
 }
@@ -824,7 +839,8 @@ pub(crate) fn summary(inner: &impl Inner) -> String {
             finding.name,
             standing(&finding.status)
         ));
-        for line in whole(finding) {
+        let told = score::told(finding, "the owner").map(|told| format!("Score: {told}"));
+        for line in told.into_iter().chain(whole(finding)) {
             text.push_str(&format!("\n   {line}"));
         }
     }
@@ -1024,7 +1040,9 @@ pub(crate) fn marked(finding: &Finding) -> Vec<String> {
         Check::Holds(evidence) => format!("✓ {} ({evidence})", premise.claim),
         Check::Fails(evidence) => format!("✗ {} ({evidence})", premise.claim),
     });
+    let told = score::told(finding, "you").map(|told| format!("Score: {told}"));
     comment
+        .chain(told)
         .chain(grounds)
         .chain(premises)
         .chain([place(&finding.site)])
@@ -1185,6 +1203,7 @@ mod tests {
     use super::*;
     use crate::bindings::quack::batch::findings::Check;
     use crate::bindings::quack::feedback::reads::Kind;
+    use crate::bindings::quack::skill::score::Score;
     use crate::bindings::quack::skill::view::{Delta, Excerpt};
     use crate::fake::{Fake, SYNOPSIS, ready, sketch, span};
     use crate::inner::{Batch, Pulls, Reads, Walk};
@@ -1698,6 +1717,51 @@ mod tests {
              \n\
              Can this return early?\n"
         );
+    }
+
+    #[test]
+    fn a_pr_reviews_comments_open_with_the_score_that_stands_the_loudest_first() {
+        let fake = Fake::walking()
+            .with(
+                sketch(1, "a")
+                    .site("a.rs", 1, 1)
+                    .judged(Score::Optional)
+                    .comment("A shorter name would do."),
+            )
+            .with(
+                sketch(2, "b")
+                    .site("b.rs", 5, 5)
+                    .judged(Score::Minor)
+                    .ruled(Score::MustFix)
+                    .comment("This drops the last write."),
+            )
+            .with(sketch(3, "c").site("a.rs", 9, 9).comment("Why a loop?"));
+        assert_eq!(
+            document(&fake, Choice::Owner(ReviewKind::Pr)).text,
+            "## b.rs\n\n### Line 5\n\n**Must fix:** This drops the last write.\n\n\
+             ## a.rs\n\n### Line 1\n\n**Optional:** A shorter name would do.\n\n\
+             ### Line 9\n\nWhy a loop?\n"
+        );
+    }
+
+    #[test]
+    fn the_owners_document_lists_the_loudest_first_and_says_whose_each_score_is() {
+        let fake = Fake::walking()
+            .with(sketch(1, "small").judged(Score::Minor))
+            .with(
+                sketch(2, "raised")
+                    .judged(Score::ShouldFix)
+                    .ruled(Score::MustFix),
+            )
+            .with(sketch(3, "unscored"));
+        let text = document(&fake, Choice::Owner(ReviewKind::Code)).text;
+        let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part}: {text}"));
+        assert!(at("## 2. raised") < at("## 1. small"));
+        assert!(at("## 1. small") < at("## 3. unscored"));
+        at("- Score: 2, minor: a write is lost\n");
+        at("- Score: the owner said 5, must fix; the agent said 3, should fix: a write is lost\n");
+        assert_eq!(text.matches("- Score:").count(), 2);
+        assert!(summary(&fake).contains("\n   Score: 2, minor: a write is lost"));
     }
 
     #[test]

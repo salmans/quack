@@ -2,6 +2,7 @@ use crate::ahead::{self, Ahead, unshown};
 use crate::bindings::exports::quack::skill::session::{Action, Aide, Effect, Manifest, Remark};
 use crate::bindings::quack::batch::findings::Status;
 use crate::bindings::quack::feedback::reads::{Author, Observation};
+use crate::bindings::quack::skill::score::Score;
 use crate::bindings::quack::skill::view::{Body, Gauge, Pane, Share, View};
 use crate::bindings::quack::walk::walker::{self, Progress, Reference, Stage, Whereabouts};
 use crate::blind::{self, Blind, Remarked, Switch};
@@ -16,6 +17,7 @@ use crate::look;
 use crate::pace::{self, Leaning, Pace};
 use crate::pick::{self, Listing, Opinions};
 use crate::refusal::{Reader, Refusal};
+use crate::score;
 use crate::stops::{self, Stop};
 use crate::text::{Asked, Closing, Known, Noted, Ordinal, Text};
 use crate::tools::{self, Made, Reply, Terms};
@@ -105,6 +107,12 @@ pub(crate) enum News {
     Adopted(String),
     Reopened(String),
     Removed(String),
+    /// The owner gave a finding a score, with the agent's own when it had one.
+    Scored {
+        name: String,
+        score: Score,
+        judged: Option<Score>,
+    },
     SetAside {
         name: String,
         reason: Text,
@@ -173,6 +181,23 @@ impl News {
                 "[tool] The owner removed \"{name}\" from the batch. It is no longer a finding; \
                  do not record it again unless the owner asks."
             ),
+            Self::Scored {
+                name,
+                score,
+                judged,
+            } => {
+                let instead = match judged {
+                    Some(judged) if judged != score => {
+                        format!(", where you said {}", score::word(*judged))
+                    }
+                    _ => String::new(),
+                };
+                format!(
+                    "[tool] The owner scored \"{name}\" {}{instead}. Their score stands; weigh \
+                     it when you score what comes next.",
+                    score::word(*score)
+                )
+            }
             Self::SetAside { name, reason } => {
                 format!(
                     "[tool] The owner set \"{name}\" aside: {}",
@@ -1036,6 +1061,25 @@ impl Review {
         Ok(Vec::new())
     }
 
+    /// Gives the finding the owner's score. The agent hears the last one given, however many
+    /// steps led to it.
+    pub(crate) fn rate(
+        &mut self,
+        inner: &impl Inner,
+        known: Known,
+        score: Score,
+    ) -> Result<Vec<Effect>, Refusal> {
+        inner.rate(known.number(), score)?;
+        let same = |news: &News| matches!(news, News::Scored { name, .. } if name == known.name());
+        self.news.retain(|news| !same(news));
+        self.news.push(News::Scored {
+            name: known.name().into(),
+            score,
+            judged: known.finding().judged.as_ref().map(|judged| judged.score),
+        });
+        Ok(Vec::new())
+    }
+
     pub(crate) fn remove(
         &mut self,
         inner: &impl Inner,
@@ -1357,7 +1401,7 @@ mod tests {
             aide.prompt
                 .starts_with("# The aide of an interactive review")
         );
-        assert_eq!(manifest.commands.len(), 24);
+        assert_eq!(manifest.commands.len(), 25);
     }
 
     #[test]
@@ -1699,7 +1743,10 @@ mod tests {
         let fake = Fake::walking().with(sketch(1, "a").status(Status::Adopted));
         assert_eq!(
             command(&mut Review::default(), &fake, "adopt 1"),
-            Err("That item does not offer \"adopt\" now; it offers reopen, open, remove.".into())
+            Err(
+                "That item does not offer \"adopt\" now; it offers reopen, open, remove, louder."
+                    .into()
+            )
         );
     }
 
@@ -1712,6 +1759,29 @@ mod tests {
         assert_eq!(
             say(&mut review, &fake, "next"),
             tell("[tool] The owner reopened \"a\".\nnext")
+        );
+    }
+
+    #[test]
+    fn a_score_of_the_owners_stands_and_the_agent_hears_the_last_one_once() {
+        let fake = Fake::walking()
+            .with(sketch(1, "a").judged(Score::Minor))
+            .with(sketch(2, "b"));
+        let mut review = Review::default();
+        for line in ["score 1 3", "score 2 1", "score \"a\" 5"] {
+            assert_eq!(command(&mut review, &fake, line), Ok(Vec::new()));
+        }
+        let finding = fake.finding(1);
+        assert_eq!(score::standing(&finding), Some(Score::MustFix));
+        assert_eq!(finding.judged.map(|j| j.score), Some(Score::Minor));
+        assert_eq!(
+            say(&mut review, &fake, "next"),
+            tell(
+                "[tool] The owner scored \"b\" optional. Their score stands; weigh it when you \
+                 score what comes next.\n\
+                 [tool] The owner scored \"a\" must fix, where you said minor. Their score \
+                 stands; weigh it when you score what comes next.\nnext"
+            )
         );
     }
 
@@ -2361,7 +2431,7 @@ mod tests {
             command(&mut Review::default(), &Fake::walking(), "go"),
             Err(
                 "There is no command \"go\". The commands are begin, delegate, adopt, reopen, \
-                 remove, aside, answer, batch, dismiss, restore, kind, skim, standard, thorough, dig, back, \
+                 remove, aside, score, answer, batch, dismiss, restore, kind, skim, standard, thorough, dig, back, \
                  bookmark, next, synopsis, blind, reveal, challenge, second-look, end."
                     .into()
             )

@@ -6,7 +6,8 @@
 use std::ops::Range;
 
 use crate::board::PaneId;
-use crate::style::Role;
+use crate::style::{self, Role};
+use host::Score;
 
 /// Whether the screen moves when the view changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,8 +21,19 @@ pub enum Motion {
 const GLOW: u8 = 5;
 /// How many ticks a pane's title is lit after its text changed.
 const LIT: u8 = 6;
-/// How many ticks an item that landed is celebrated.
-const LANDING: u8 = 14;
+/// How many ticks an item that landed is celebrated: the louder its score, the longer.
+fn celebration(score: Option<Score>) -> u8 {
+    match score {
+        Some(Score::Optional) => 8,
+        Some(Score::Minor) => 11,
+        None | Some(Score::ShouldFix) => 14,
+        Some(Score::Important) => 18,
+        Some(Score::MustFix) => 24,
+    }
+}
+
+/// How many ticks a quack takes to grow by a wave.
+const WAVE: u8 = 2;
 /// How many of them the light takes to cover the item's rows, and then to leave them.
 const SWEEP: u8 = 4;
 /// The fewest cells the sparks and their trail take, once they have run that far.
@@ -41,6 +53,8 @@ pub(crate) struct Landing {
     pub(crate) pane: PaneId,
     /// The ids of the items.
     pub(crate) items: Vec<String>,
+    /// The loudest score among them.
+    score: Option<Score>,
     left: u8,
 }
 
@@ -53,15 +67,34 @@ impl Landing {
             u16::try_from(cells).unwrap_or(width)
         };
         let gone = SWEEP.saturating_sub(self.left - 1);
-        share(gone)..share(LANDING + 1 - self.left)
+        share(gone)..share(self.past() + 1)
+    }
+
+    /// The ticks since it began.
+    fn past(&self) -> u8 {
+        celebration(self.score) - self.left
+    }
+
+    /// How many waves of a quack of this score are out: one more at a time, and then again.
+    pub(crate) fn waves(&self, score: Score) -> usize {
+        1 + usize::from(self.past() / WAVE) % style::waves(score)
+    }
+
+    /// The role the sparks are drawn in: the score's own when it is loud.
+    pub(crate) fn role(&self) -> Role {
+        match self.score {
+            Some(score @ (Score::Important | Score::MustFix)) => style::volume(score),
+            _ => Role::Accent,
+        }
     }
 
     /// The places the sparks are at on a path of `length` cells, counted from its start: they run
     /// as far as its middle, and the same way in from its end.
     pub(crate) fn sparks(&self, length: usize) -> Range<usize> {
         let half = length.div_ceil(2);
-        let at = |ticks: u8| half * usize::from(ticks) / usize::from(LANDING);
-        let past = LANDING - self.left;
+        let whole = usize::from(celebration(self.score));
+        let at = |ticks: u8| half * usize::from(ticks) / whole;
+        let past = self.past();
         let head = at(past + 1);
         at(past).min(head.saturating_sub(TAIL))..head
     }
@@ -79,15 +112,19 @@ impl Moving {
         self.lit.push((pane, LIT));
     }
 
-    /// Items landed in the pane; those still being celebrated there are celebrated again with them.
-    pub(crate) fn landed(&mut self, pane: PaneId, items: Vec<String>) {
+    /// Items landed in the pane, the loudest with this score; those still being celebrated there
+    /// are celebrated again with them.
+    pub(crate) fn landed(&mut self, pane: PaneId, items: Vec<String>, score: Option<Score>) {
         let before = self.landing.take().filter(|landing| landing.pane == pane);
-        let mut all = before.map(|landing| landing.items).unwrap_or_default();
+        let (mut all, was) = before.map_or((Vec::new(), None), |b| (b.items, b.score));
         all.extend(items);
+        let scores = score.into_iter().chain(was);
+        let score = scores.max_by_key(|score| style::waves(*score));
         self.landing = Some(Landing {
             pane,
             items: all,
-            left: LANDING,
+            score,
+            left: celebration(score),
         });
     }
 
@@ -133,7 +170,7 @@ mod tests {
     #[test]
     fn light_covers_the_row_of_an_item_that_landed_and_leaves_it_as_the_sparks_meet() {
         let mut moving = Moving::default();
-        moving.landed(PaneId("batch".into()), vec!["1".into()]);
+        moving.landed(PaneId("batch".into()), vec!["1".into()], None);
         let mut sweeps = Vec::new();
         let mut sparks = Vec::new();
         while let Some(landing) = moving.landing() {
@@ -151,9 +188,46 @@ mod tests {
             (&sparks[0], &sparks[1], &sparks[13]),
             (&(0..3), &(2..7), &(45..50))
         );
-        moving.landed(PaneId("batch".into()), vec!["2".into()]);
-        moving.landed(PaneId("batch".into()), vec!["3".into()]);
+        moving.landed(PaneId("batch".into()), vec!["2".into()], None);
+        moving.landed(PaneId("batch".into()), vec!["3".into()], None);
         assert_eq!(moving.landing().unwrap().items, ["2", "3"]);
+    }
+
+    #[test]
+    fn a_louder_item_is_celebrated_longer_and_its_quack_grows_wave_by_wave() {
+        let quacks = |score| {
+            let mut moving = Moving::default();
+            moving.landed(PaneId("batch".into()), vec!["1".into()], Some(score));
+            let mut waves = Vec::new();
+            while let Some(landing) = moving.landing() {
+                waves.push(landing.waves(score));
+                assert!(landing.sweep(40).end <= 40 && landing.sparks(100).end <= 50);
+                moving.step();
+            }
+            waves
+        };
+        let loud = quacks(Score::MustFix);
+        assert_eq!(loud[..12], [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 1, 1]);
+        assert_eq!(quacks(Score::Optional), [1; 8]);
+        let lengths = [
+            Score::Optional,
+            Score::Minor,
+            Score::ShouldFix,
+            Score::Important,
+            Score::MustFix,
+        ]
+        .map(|score| quacks(score).len());
+        assert!(lengths.is_sorted_by(|a, b| a < b), "{lengths:?}");
+    }
+
+    #[test]
+    fn a_quiet_item_that_lands_during_a_loud_ones_celebration_does_not_cut_it() {
+        let mut moving = Moving::default();
+        let batch = || PaneId("batch".into());
+        moving.landed(batch(), vec!["1".into()], Some(Score::MustFix));
+        moving.landed(batch(), vec!["2".into()], Some(Score::Optional));
+        let landing = moving.landing().unwrap();
+        assert_eq!((landing.left, landing.role()), (24, Role::Bad));
     }
 
     #[test]

@@ -3,6 +3,7 @@ package quack:skill@0.1.0;
 /// What the owner sees of a skill: panes as data, which the interface draws.
 interface view {
   use quack:workspace/types@0.1.0.{span};
+  use score.{score};
 
   enum tone {
     plain,
@@ -27,9 +28,12 @@ interface view {
     /// How deep the item sits in its pane's outline: 0 at the top, and one more than an item
     /// before it that it belongs under, which heads it.
     depth: u8,
-    /// What the owner may do to this item.
+    /// What the owner may do to this item. The interface has keys for the verbs `louder` and
+    /// `softer`, which raise and lower its score by one.
     verbs: list<string>,
     enter: enter,
+    /// How much the item matters, which the interface draws; none when it has no score.
+    score: option<score>,
   }
 
   /// Lines a change put in a file, with the lines they took the place of.

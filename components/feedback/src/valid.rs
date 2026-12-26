@@ -1,4 +1,5 @@
 use crate::bindings::exports::quack::feedback::reads::{Draft, Kind, Refusal, Stray};
+use crate::bindings::quack::skill::score::Judgement;
 
 /// Trimmed text that is not empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub(crate) struct Point {
     lines: Lines,
     kind: Kind,
     text: Text,
+    judged: Option<Judgement>,
 }
 
 impl Point {
@@ -62,6 +64,10 @@ impl Point {
 
     pub(crate) fn text(&self) -> &Text {
         &self.text
+    }
+
+    pub(crate) fn judged(&self) -> Option<Judgement> {
+        self.judged.clone()
     }
 
     pub(crate) fn into_text(self) -> Text {
@@ -94,6 +100,7 @@ impl Valid {
                     lines: site,
                     kind: point.kind,
                     text,
+                    judged: point.judged,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -116,6 +123,7 @@ pub(crate) mod tests {
             last,
             kind,
             text: text.into(),
+            judged: None,
         }
     }
 

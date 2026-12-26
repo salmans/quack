@@ -159,6 +159,7 @@ pub(crate) fn finding(id: &str, label: &str, tone: Tone, detail: &[&str]) -> Ite
         tone,
         depth: 0,
         enter: Enter::Choose,
+        score: None,
         verbs: vec!["adopt".to_string(), "reject".to_string()],
     }
 }
@@ -247,6 +248,7 @@ pub(crate) fn plan(current: usize) -> Vec<Item> {
         tone,
         depth,
         enter: Enter::Choose,
+        score: None,
         verbs: match tone {
             Tone::Plain | Tone::Pending => vec!["delegate".to_string()],
             Tone::Settled | Tone::Muted => Vec::new(),

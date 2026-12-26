@@ -23,6 +23,8 @@ pub(crate) enum Context {
     /// The code shown was dug into, so there is something to go back to.
     Dug,
     Items,
+    /// The selected item's score can be raised or lowered.
+    Scored,
     Choosing,
     Prose,
     Conversation,
@@ -67,6 +69,9 @@ pub(crate) enum Op {
     Jump,
     /// Select the item whose number the digits typed make.
     Number,
+    /// Raise the selected item's score by one, or lower it.
+    Louder,
+    Softer,
     Cancel,
     Interrupt,
     Quit,
@@ -411,6 +416,10 @@ const KEYMAP: &[Binding] = &[
     bind(C::Items, meta('>'), Op::Bottom, "last"),
     also(C::Items, key(K::End), Op::Bottom),
     bind(C::Items, meta('w'), Op::Copy, "copy"),
+    bind(C::Scored, char('+'), Op::Louder, "louder"),
+    // The key of +, without Shift.
+    also(C::Scored, char('='), Op::Louder),
+    bind(C::Scored, char('-'), Op::Softer, "softer"),
     bind(C::Prose, ctrl('n'), Op::Down, "down"),
     also(C::Prose, key(K::Down), Op::Down),
     bind(C::Prose, ctrl('p'), Op::Up, "up"),
@@ -591,7 +600,7 @@ const GUIDE: [(&str, &[Context]); 15] = [
     ("The code pane", &[C::Code]),
     ("Lines marked in the code pane", &[C::Marking]),
     ("A name pointed at in the code pane", &[C::Pointing]),
-    ("A pane of items", &[C::Items]),
+    ("A pane of items", &[C::Items, C::Scored]),
     ("An item's verbs", &[C::Choosing]),
     ("A pane of text", &[C::Prose]),
     ("The conversation", &[C::Conversation]),
@@ -739,6 +748,8 @@ pub(crate) fn about(context: Context, op: Op) -> &'static str {
         (Op::Mark, _) => "starts marking lines at the cursor",
         (Op::Attach, _) => "attaches the marked lines to your next remark",
         (Op::Copy, C::Marking) => "copies the marked lines",
+        (Op::Louder, _) => "raises the selected finding's score by one",
+        (Op::Softer, _) => "lowers the selected finding's score by one",
         (Op::Copy, C::Items) => "copies the selected item with its detail",
         (Op::Copy, C::Input) => "copies from the mark to the cursor",
         (Op::Copy, _) => "copies the text",
@@ -1093,8 +1104,8 @@ mod tests {
     }
 
     #[test]
-    fn no_pane_binds_a_plain_character() {
-        for binding in KEYMAP {
+    fn no_pane_binds_a_plain_character_but_those_of_a_score() {
+        for binding in KEYMAP.iter().filter(|b| b.context != C::Scored) {
             let Chord::Now(key) = binding.chord else {
                 continue;
             };

@@ -481,6 +481,7 @@ fn item(id: &str, label: &str, tone: Tone, depth: u8, detail: &[&str], verbs: &[
         tone,
         depth,
         enter: Enter::Choose,
+        score: None,
         verbs: verbs.iter().map(|v| v.to_string()).collect(),
     }
 }

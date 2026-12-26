@@ -70,7 +70,7 @@ quack check [<session id>] [--accept-divergence]
 - A review is one of two kinds. A code review is of your own code, and its batch is your action items. A PR
   review is of someone else's change, and its batch is feedback for its author: the agent gives each finding a
   short comment in plain words, and `/batch` writes `batch.md` as those comments and nothing else, each under
-  its file and its lines, ready to post. What you set aside is left out, and quack tells you which comments you
+  its file and its lines, the ones that matter most first, ready to post. What you set aside is left out, and quack tells you which comments you
   have not adopted. The rule, the design and the premises behind a comment stay in the batch pane. The agent proposes the kind with the plan from how you name the scope; `--kind code` or `--kind pr`
   says it at launch, and `/kind` changes it until you `/begin`. Either way your word stands over the agent's.
 - `quack resume` reopens a session and its agent conversation: the one named, or the latest over the current
@@ -550,6 +550,7 @@ line starts with the focused pane's name and lists the keys that work there.
 | drag | selects text in the pane or the conversation it starts in, without frames or line numbers, and copies it to the clipboard when you let go (OSC 52, and `pbcopy` on macOS); the selection stays marked until the next key or press |
 | `C-g`, `Esc` | closes what is open in a pane (a verb list, a mark), else goes back to the input line |
 | `RET` in the batch, `C-f` `C-b`, `RET` | opens an item's verbs, picks one (`adopt`, `open`, `remove`, ...), applies it; focus stays on the pane, and a verb that drafts a command (`answer`) puts you in the input line |
+| `+`, `-` in the batch | makes the selected finding's score louder or softer (see [How loud it quacks](#how-loud-it-quacks)) |
 | `C-SPC` in code, move, `RET` | marks lines and attaches them to your next remark (`C-x SPC` marks too) |
 | `C-x C-f` in code | opens the line in `$VISUAL` or `$EDITOR` |
 | `M-.` in code, `C-f` `C-b`, `RET` | points at a name on the line and digs into it; `M-,` goes back (see Digging deeper, and bookmarks) |
@@ -619,6 +620,28 @@ the pane list (`C-x C-b`). The
 number in a title bar is, for the plan, the files done of those planned; for the batch, its findings; and
 for the feedback, the observations. In the
 feedback and the batch a row is a headline, and what lies behind it shows when you select it.
+
+### How loud it quacks
+
+The agent scores each concern, recommendation and comment to fix, and each finding of the batch, by how much
+it matters. A row shows its score as a duck: the louder it quacks, the more it matters.
+
+| score | the row ends in | it is | the author of a PR reads |
+|---|---|---|---|
+| 1 | `⁽🦆` | a matter of taste | **Optional:** |
+| 2 | `⁽⁽🦆` | small, to fix if you are there anyway | **Minor:** |
+| 3 | `⁽⁽⁽🦆` | worth fixing | **Should fix:** |
+| 4 | `⁽⁽⁽⁽🦆` | going to cause trouble | **Important:** |
+| 5 | `⁽⁽⁽⁽⁽🦆` | not to go out without a fix | **Must fix:** |
+
+A 4 or a 5 comes with the agent's reason, which shows when you select the row. Questions and strengths have no
+score, and a nit is always a 1. The batch and `batch.md` list the loudest first; the feedback goes by kind, concerns
+first, and by score within a kind.
+
+In the batch, `+` and `-` change the score of the selected finding, and `/score 3 5` gives finding 3 a 5. Your
+score stands over the agent's: the agent is told of it and cannot change it back, and the finding still says what the
+agent gave. Findings keep their numbers wherever they are listed. In a PR review the author reads the score that
+stands, in words. While `blind` hides a read, its scores are hidden with it.
 
 Where a picture says it better, in the synopsis or an explanation, the agent writes a small
 [Mermaid](https://mermaid.js.org) diagram (a flowchart, states or a sequence), and quack draws it in box
@@ -720,7 +743,8 @@ From 140x40 on, panes are drawn as rounded boxes; below that, each has a title b
   of a pane whose text just changed is lit and fades, which is how a read revealed, a finding in the batch
   or a second look arriving catches the eye. A finding that joins the batch gets more: light
   sweeps over its row, sparks run round the batch pane, and the status line says `✦ +1` beside the counts,
-  so you see it with the pane hidden too. `motion = "off"` keeps the screen still.
+  so you see it with the pane hidden too. Its duck quacks wave by wave meanwhile, and the higher its score the
+  longer this lasts, with red sparks for a 5. `motion = "off"` keeps the screen still.
 - `NO_COLOR` set to anything but the empty string draws the screen with attributes only (bold, dim,
   italic, reversed), as <https://no-color.org> asks.
 

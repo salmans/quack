@@ -6,7 +6,7 @@ use std::process::Command;
 
 use host::{
     Action, Body, Delta, Divergence, Document, Effect, Excerpt, Hunk, Pick, Place, Remark, Runtime,
-    Session, Span, Tone, View, Workspace,
+    Score, Session, Span, Tone, View, Workspace,
 };
 use tempfile::TempDir;
 
@@ -191,6 +191,7 @@ async fn describe_offers_the_tools_the_commands_and_the_prompt() -> Outcome {
             "reopen",
             "remove",
             "aside",
+            "score",
             "answer",
             "batch",
             "dismiss",
@@ -352,7 +353,7 @@ async fn a_whole_short_session() -> Outcome {
     let batch = items(&skill.render().await?, "batch");
     assert_eq!(batch[0].label, "1. the Celsius newtype");
     assert_eq!(batch[0].tone, Tone::Pending);
-    assert_eq!(batch[0].verbs, ["adopt", "open", "remove"]);
+    assert_eq!(batch[0].verbs, ["adopt", "open", "remove", "louder"]);
 
     assert_eq!(
         skill.act(pick("batch", "1", "adopt")).await?,
@@ -365,7 +366,7 @@ async fn a_whole_short_session() -> Outcome {
     );
     let batch = items(&view, "batch");
     assert_eq!(batch[0].tone, Tone::Settled);
-    assert_eq!(batch[0].verbs, ["reopen", "open", "remove"]);
+    assert_eq!(batch[0].verbs, ["reopen", "open", "remove", "louder"]);
 
     assert_eq!(
         skill.act(said("go on")).await?,
@@ -901,10 +902,16 @@ async fn adopt_by_command_behaves_as_the_pick() -> Outcome {
         view.status,
         "part 1/1 · file 1/2 · no piece yet · batch ✓1 · the temperatures · lib.rs"
     );
-    assert_eq!(items(&view, "batch")[0].verbs, ["reopen", "open", "remove"]);
+    assert_eq!(
+        items(&view, "batch")[0].verbs,
+        ["reopen", "open", "remove", "louder"]
+    );
     assert_eq!(
         skill.act(command("adopt 1")).await?,
-        Err("That item does not offer \"adopt\" now; it offers reopen, open, remove.".into())
+        Err(
+            "That item does not offer \"adopt\" now; it offers reopen, open, remove, louder."
+                .into()
+        )
     );
     skill.act(command("reopen 1")).await??;
     assert_eq!(
@@ -961,7 +968,9 @@ async fn a_question_is_answered_from_its_row() -> Outcome {
                 "1. the Celsius newtype · 2?".into(),
                 0,
                 Tone::Pending,
-                vec!["adopt".into(), "open".into(), "remove".into()]
+                ["adopt", "open", "remove", "louder"]
+                    .map(String::from)
+                    .to_vec()
             ),
             (
                 "1 question 1".into(),
@@ -1322,6 +1331,46 @@ async fn a_resume_does_not_read_the_changed_repository() -> Outcome {
     fs::remove_dir_all(&root)?;
     let mut skill = skill.reopen().await?;
     assert_eq!(skill.render().await?, before);
+    Ok(())
+}
+
+// The agent's scores and the owner's are in the log like the rest: a session opened again lists
+// the same findings in the same order, with the same scores.
+#[tokio::test]
+async fn scores_and_their_order_replay() -> Outcome {
+    let mut skill = review().await?;
+    skill.call("propose_plan", PLAN).await??;
+    skill.act(command("begin")).await??;
+    let scored = |name: &str, score: &str| {
+        FINDING
+            .replace("the Celsius newtype", name)
+            .replacen('{', &format!("{{{score},"), 1)
+    };
+    let loud = r#""score": "must-fix", "score_reason": "A write is lost.""#;
+    for (name, score) in [
+        ("quiet", r#""score": "optional""#),
+        ("small", r#""score": "minor""#),
+        ("loud", loud),
+    ] {
+        skill.call("record_finding", &scored(name, score)).await??;
+    }
+    skill.act(command("score 1 5")).await??;
+    skill.act(pick("batch", "3", "softer")).await??;
+    let view = skill.render().await?;
+    let listed: Vec<_> = items(&view, "batch")
+        .into_iter()
+        .map(|item| (item.id, item.score))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("1".into(), Some(Score::MustFix)),
+            ("3".into(), Some(Score::Important)),
+            ("2".into(), Some(Score::Minor)),
+        ]
+    );
+    let mut skill = skill.reopen().await?;
+    assert_eq!(skill.render().await?, view);
     Ok(())
 }
 

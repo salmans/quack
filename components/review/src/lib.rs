@@ -16,6 +16,7 @@ mod pace;
 mod pick;
 mod refusal;
 mod review;
+mod score;
 mod stops;
 mod text;
 mod tools;

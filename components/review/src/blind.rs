@@ -46,6 +46,7 @@ pub(crate) fn waiting() -> Outline {
             depth: 0,
             verbs: Vec::new(),
             enter: Enter::Choose,
+            score: None,
         }],
         tally: "hidden".into(),
     }
