@@ -555,7 +555,7 @@ impl Screen {
             Stop::Conversation => areas
                 .conversation
                 .map_or_else(Rect::default, |area| layout::body(area, areas.chrome)),
-            Stop::Input => areas.input,
+            Stop::Input => layout::typing(areas.input, areas.chrome),
         }
     }
 

@@ -1,21 +1,20 @@
  walk · piece 3 of 9                                                                                                                                                                              ready
-╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 5 ─╮
-│  34      pub fn new(sections: Vec<Section>) -> Self {                                                                                        ││▸? F1 skips · 2 questions                      ━─ 0/2 │
-│  36      }                                                                                                                                   ││    advance moves to the next section even when that  │
-│  37                                                                                                                                          ││    section has no pieces, so the walk ends early.    │
-│  38      pub fn total(&self) -> u32 {                                                                                                        ││    Where: walk.rs:43, in the loop over sections.     │
-│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││    … 2 more rows                                     │
-│  40      }                                                                                                                                   ││     adopt   reject                                   │
-│  41                                                                                                                                          ││   ? should advance skip them?                        │
-│  42      /// The next cursor, or none at the end of the plan.                                                                                ││   • is an empty last section an error?               │
-│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            ││ • F2 Coverage::record overflows on the last line ·…  │
-│  44▌         if cursor.piece + 1 < pieces {                                                                                                  │╰──────────────────────────────────────────────────────╯
-│  45▌             return Some(Cursor {                                                                                                        │
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 36-74 of 90 ─╮╭─ [b] batch ────────────────────────────────────── 5 ─╮
+│  33  impl Plan {                                                                                                                             ││▸? F1 skips · 2 questions                      ━─ 0/2 │
+│  37                                                                                                                                          ││    advance moves to the next section even when that  │
+│  38      pub fn total(&self) -> u32 {                                                                                                        ││    section has no pieces, so the walk ends early.    │
+│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││    Where: walk.rs:43, in the loop over sections.     │
+│  40      }                                                                                                                                   ││    … 2 more rows                                     │
+│  41                                                                                                                                          ││     adopt   reject                                   │
+│  42      /// The next cursor, or none at the end of the plan.                                                                                ││   ? should advance skip them?                        │
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                            ││   • is an empty last section an error?               │
+│  44▌         if cursor.piece + 1 < pieces {                                                                                                  ││ • F2 Coverage::record overflows on the last line ·…  │
+│  45▌             return Some(Cursor {                                                                                                        │╰──────────────────────────────────────────────────────╯
 │  46▌                 piece: cursor.piece + 1,                                                                                                │
 │  47▌                 ..cursor                                                                                                                │
 │  48▌             });                                                                                                                         │
 │  49▌         }                                                                                                                               │
-│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                  ▐│
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                   │
 │  51▌             return Some(Cursor {                                                                                                       ▐│
 │  52▌                 section: cursor.section + 1,                                                                                           ▐│
 │  53▌                 piece: 0,                                                                                                              ▐│
@@ -34,13 +33,12 @@
 │  66                                                                                                                                         ▐│
 │  67  impl Coverage {                                                                                                                        ▐│
 │  68      pub fn record(&mut self, piece: &Piece) {                                                                                          ▐│
-│  69          let lines = piece.last - piece.first + 1;                                                                                      ▐│
+│  69          let lines = piece.last - piece.first + 1;                                                                                       │
 │  70          let tally = match piece.kind {                                                                                                  │
 │  71              Kind::Decision => &mut self.shown,                                                                                          │
 │  72              Kind::Plumbing => &mut self.skipped,                                                                                        │
 │  73          };                                                                                                                              │
 │  74          *tally.entry(piece.path.clone()).or_default() += lines;                                                                         │
-│  75      }                                                                                                                                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                                              │
@@ -56,22 +54,23 @@
 │                                                                                                                                              │
 │                                                                                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-› Ask about the code, or type / for a command.
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ › Ask about the code, or type / for a command.                                                                                                                                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  input  RET send  M-RET newline  M-p history  PgDn code                                                                                                                              Tab pane  C-x more
 
 .SSSSqqq.....................................................................................................................................................................................qqqqqqqqqqq
 qqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq00000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-q11111122222222222222222222222222222222222222222222222233333333333333333333333333333333333333333333333333333333333333333333333333333333333333.qqqAwwSSSSSSSSSSSSSSSSSSSSSS......................Aq.qqq.q
-qAqqqA.44444..................................................................................................................................qqq....qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq..q
-qAqqqA........................................................................................................................................qqq....qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq....q
-qAqqqA.44444444444444444444444444444444.......................................................................................................qqq....qqqqqqq...........................................q
-qAqqqA.444444444444444444444444444444444444444444444444444....................................................................................qqq....qqqqqqqqqqqqq.....................................q
-qAqqqA.44444..................................................................................................................................qqq....qqqqqqq.qqqqqqqq..................................q
-qAqqqA........................................................................................................................................qqqA..ww.................................................q
-qAqqqA.44444444444444444444444444444444444444444444444444444444...............................................................................qqqA..qq.................................................q
-q5666789999999999999999999999999999999999999999999999999999999999999999999999999999888888888888888888888888888888888888888888888888888888888885qqAqqSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS..q
-q7666789999999999999999999999999999999999999988888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888885qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-q7666789999999999999999999999999999999988888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888885q
+q11111122222222222333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333.qqqAwwSSSSSSSSSSSSSSSSSSSSSS......................Aq.qqq.q
+qAqqqA........................................................................................................................................qqq....qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq..q
+qAqqqA.44444444444444444444444444444444.......................................................................................................qqq....qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq....q
+qAqqqA.444444444444444444444444444444444444444444444444444....................................................................................qqq....qqqqqqq...........................................q
+qAqqqA.44444..................................................................................................................................qqq....qqqqqqqqqqqqq.....................................q
+qAqqqA........................................................................................................................................qqq....qqqqqqq.qqqqqqqq..................................q
+qAqqqA.44444444444444444444444444444444444444444444444444444444...............................................................................qqqA..ww.................................................q
+q5666789999999999999999999999999999999999999999999999999999999999999999999999999999888888888888888888888888888888888888888888888888888888888885qqA..qq.................................................q
+q7666789999999999999999999999999999999999999988888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888885qqAqqSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS..q
+q7666789999999999999999999999999999999988888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888885qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 q7666789999999999999999999999999999999999999999888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888885q
 q7666789999999999999999999999998888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888885q
 q7666789999999999999998888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888885q
@@ -101,7 +100,6 @@ qAqqqA.4444444444444444444444444444444444444444444444...........................
 qAqqqA.444444444444444444444444444444444444444444444444.......................................................................................qq
 qAqqqA.4444444444.............................................................................................................................qq
 qAqqqA.444444444444444444444444444444444444444444444444444444444444444........................................................................qq
-qAqqqA.44444..................................................................................................................................qq
 qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 qqqqqqq000000000000qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 q..............................................................................................................................................q
@@ -117,7 +115,9 @@ q...............................................................................
 q..............................................................................................................................................q
 q..............................................................................................................................................q
 qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
-AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+A.AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.......................................................................................................................................................A
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq..............................................................................................................................SSSqqqqq..SSSqqqqq
 
 .  Text: 

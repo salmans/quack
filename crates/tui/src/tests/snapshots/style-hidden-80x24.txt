@@ -1,18 +1,17 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
- [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
+ [e] piece · src/walk.rs:43-58 ─────── 43-54 of 90 │ [l] plan ────────────── 18
 ▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
   44▌         if cursor.piece + 1 < pieces {      ◆│ • 2. the review skill  2/5
   45▌             return Some(Cursor {            ◆│   ✓ view.rs
   46▌                 piece: cursor.piece + 1,     │   ✓ pick.rs
   47▌                 ..cursor                     │▸  ? tools.rs
-  48▌             });                              │      120 lines, 3 places
+  48▌             });                             ◆│      120 lines, 3 places
   49▌         }                                   ◆│      planned
   50▌         if cursor.section + 1 < self.sectio ◆│      40 lines shown, 12
-  51▌             return Some(Cursor {            ◆│      skipped
+  51▌             return Some(Cursor {             │      skipped
   52▌                 section: cursor.section + 1  │       delegate
-  53▌                 piece: 0,                    │   • review.rs
-  54▌             });                             ◆│   • command.rs            ↓
-  55▌         }                                   ◆│ [n] notes ───────── folded
+  53▌                 piece: 0,                   ◆│   • review.rs             ↓
+  54▌             });                             ◆│ [n] notes ───────── folded
  [c] conversation ──────────────────────────────────────────────────────────────
 
 
@@ -20,6 +19,7 @@
 
 
  hidden  [b] batch +1
+────────────────────────────────────────────────────────────────────────────────
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more
 
@@ -30,14 +30,13 @@
 211123444444444444444444444444444444443333333333335qA..gg
 211123444444444444444444444444444444444444444433330qA..gg
 211123444444444444444444444444333333333333333333330qA..wwSSSSSSSS
-211123444444444444444333333333333333333333333333330q......qqqqqqqqqqqqqqqqqqq
+211123444444444444444333333333333333333333333333336q......qqqqqqqqqqqqqqqqqqq
 211123444444444333333333333333333333333333333333336q......qqqqqqq
 211123444444444444444444444444444444444444444444436q......qqqqqqqqqqqqqqqqqq
-211123444444444444444444444444444444443333333333336q......qqqqqqq
+211123444444444444444444444444444444443333333333330q......qqqqqqq
 211123444444444444444444444444444444444444444444430q......qqqqqqqqqq
-211123444444444444444444444444433333333333333333330qA..qq
-211123444444444444444333333333333333333333333333330qA..qq......................A
-211123444444444333333333333333333333333333333333330q.qqqqSSSSS.qqqqqqqqqqqqqqqqq
+211123444444444444444444444444433333333333333333330qA..qq......................A
+211123444444444444444333333333333333333333333333330q.qqqqSSSSS.qqqqqqqqqqqqqqqqq
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 
 
@@ -45,6 +44,7 @@
 
 
 qqqqqqq..qqqq.....AAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq......SSSqqqqq..SSSqqqqq
 

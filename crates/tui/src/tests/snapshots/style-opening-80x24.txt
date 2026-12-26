@@ -1,6 +1,5 @@
  planning · nothing proposed yet                   claude-haiku-5-5       ready
 
-
                                       __
                                     <(o )___
                                      ( ._> /
@@ -20,11 +19,11 @@
 
 
 
+────────────────────────────────────────────────────────────────────────────────
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more
 
 .SSSSSSSSqqq.......................................qqqqqqqqqqqqqqqq..qqqqqqqqqqq
-
 
 
 
@@ -45,6 +44,7 @@ w.w
 
 
 
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..SSSqqqqqqqq..SSSSqqqqq......SSSqqqqq..SSSqqqqq
 

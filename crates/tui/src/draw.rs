@@ -7,7 +7,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Widget};
 use unicode_width::UnicodeWidthStr;
 
 use crate::arrangement::Column;
@@ -190,7 +190,7 @@ fn whole(buf: &mut Buffer, areas: &Areas, screen: &Screen) -> Option<Position> {
     }
     light(buf, areas, screen);
     hint(buf, areas.hint, screen);
-    let cursor = input(buf, areas.input, screen);
+    let cursor = input(buf, areas.input, areas.chrome, screen);
     asking::draw(buf, screen);
     match screen.tuning {
         Some(_) => tuning::draw(buf, screen),
@@ -1416,8 +1416,19 @@ fn conversation(buf: &mut Buffer, area: Rect, chrome: Chrome, screen: &Screen) {
 
 /// Draws the input, wrapped and scrolled to the cursor's row, and returns where the terminal
 /// cursor goes when it has focus.
-fn input(buf: &mut Buffer, area: Rect, screen: &Screen) -> Option<Position> {
+fn input(buf: &mut Buffer, area: Rect, chrome: Chrome, screen: &Screen) -> Option<Position> {
     let focused = screen.focus == Focus::Input;
+    let look = if focused { Role::Accent } else { Role::Quiet };
+    let borders = match chrome {
+        Chrome::Rules => Borders::TOP,
+        Chrome::Boxes => Borders::ALL,
+    };
+    Block::new()
+        .borders(borders)
+        .border_type(BorderType::Rounded)
+        .border_style(look.style())
+        .render(area, buf);
+    let area = layout::typing(area, chrome);
     let draft = &screen.draft;
     let width = layout::field(area);
     let field = draft.field(width);
@@ -1426,8 +1437,7 @@ fn input(buf: &mut Buffer, area: Rect, screen: &Screen) -> Option<Position> {
     let rows = field.rows().iter().enumerate().map(|(n, range)| {
         let mut spans = Vec::new();
         if n == 0 {
-            let prompt = if focused { Role::Accent } else { Role::Quiet };
-            spans.push(Span::styled(PROMPT, prompt.style()));
+            spans.push(Span::styled(PROMPT, look.style()));
             if let Some(tag) = draft.tag() {
                 let chip = tag.trim_end().to_string();
                 let gap = tag[chip.len()..].to_string();

@@ -310,7 +310,7 @@ fn a_long_line_wraps_into_a_taller_input() {
         "{shown}"
     );
     assert_eq!(rows[22], "did?", "{shown}");
-    assert!(rows[16].contains("[c] conversation"), "{shown}");
+    assert!(rows[15].contains("[c] conversation"), "{shown}");
     snapshot("typing-80x24", &shown);
 }
 
@@ -324,7 +324,10 @@ fn three_lines_at_200x60() {
     typed(&mut screen, "日本語 wide characters wrap too.");
     let shown = render(&screen);
     let rows: Vec<&str> = shown.lines().collect();
-    assert_eq!(rows[58], "日 本 語  wide characters wrap too.", "{shown}");
+    assert!(
+        rows[57].starts_with("│ 日 本 語  wide characters wrap too. "),
+        "{shown}"
+    );
     snapshot("typing-200x60", &shown);
 }
 

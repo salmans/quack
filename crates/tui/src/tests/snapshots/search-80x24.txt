@@ -1,7 +1,6 @@
  s                                                                        ready
- [e] piece · src/walk.rs:4-9                                        73-86 of 90
+ [e] piece · src/walk.rs:4-9                                        74-86 of 90
   68      pub fn record(&mut self, piece: &Piece) {
-  74          *tally.entry(piece.path.clone()).or_default() += lines;
   75      }
   76
   77      pub fn shown(&self, path: &str) -> u32 {
@@ -20,5 +19,6 @@
 
 
 
+────────────────────────────────────────────────────────────────────────────────
 › Ask about the code, or type / for a command.
  piece  search: fn ▏ 7 of 7  C-s next  C-r previous  RET stay  C-g back

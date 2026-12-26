@@ -1,5 +1,5 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
- [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
+ [e] piece · src/walk.rs:43-58 ─────── 43-54 of 90 │ [l] plan ────────────── 18
 ▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │ ✓ 1. the contract      4/4
   44▌   ╭─ panes ──────────────────────────────────────────────────────╮ll  2/5
   45▌   │ part 2/3 · file 7/12 · piece 2 · batch: 2 adopted, 1 open…   │
@@ -10,15 +10,15 @@
   50▌   │ [c] conversation        shown                                │, 12
   51▌   │ ──────────────────────────────────────────────────────────── │
   52▌   │ RET go  C-t toggle  C-n next  C-p previous  M-p up  M-n down │
-  53▌   │ C-b main  C-f side  C-g close                                │
-  54▌   │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │       ↓
-  55▌   │ ✎ comment  ▸ more                                            │ folded
- [c] con│ ──────────────────────────────────────────────────────────── │────────
+  53▌   │ C-b main  C-f side  C-g close                                │       ↓
+  54▌   │ ◆ point  ∵ why  ▲ watch  ? question  → do  + good  ~ nit     │ folded
+ [c] con│ ✎ comment  ▸ more                                            │────────
+        │ ──────────────────────────────────────────────────────────── │
         │ RET send  M-RET newline  M-p history  PgDn code              │
         │ M-{ last turn  C-g detach  C-y yank  C-SPC mark  M-w copy    │
         ╰──────────────────────────────────────────────────────────────╯
 
-
  hidden  [b] batch +1
+────────────────────────────────────────────────────────────────────────────────
 › Ask about the code, or type / for a command.
  panes  RET go  C-t toggle  C-n next  C-p previous           Tab pane  C-x more

@@ -28,7 +28,7 @@ fn changed() -> Screen {
         hunk(62, 0, &["far();"]),
     ]);
     let view = view("walk").changed(43, 58, delta).items("batch", batch());
-    screen(80, 50, view.build())
+    screen(80, 51, view.build())
 }
 
 fn row<'a>(shown: &'a str, start: &str) -> &'a str {

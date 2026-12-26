@@ -1,28 +1,27 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                                                                                                                                         ready
-╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 35-75 of 90 ─╮╭─ [l] plan ────────────────────────────────────── 18 ─╮
-│  34      pub fn new(sections: Vec<Section>) -> Self {                                                                                        ││ ✓ 1. the contract                           ━━━━ 4/4 │
-│  36      }                                                                                                                                   ││ • 2. the review skill                      ━━━── 2/5 │
-│  37                                                                                                                                          ││   ✓ view.rs                                          │
-│  38      pub fn total(&self) -> u32 {                                                                                                        ││   ✓ pick.rs                                          │
-│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││▸  ? tools.rs                                         │
-│  40      }                                                                                                                                  ◆││      120 lines, 3 places planned                     │
-│  41                                                                                                                                         ◆││      40 lines shown, 12 skipped                      │
-│  42      /// The next cursor, or none at the end of the plan.                                                                               ◆││       delegate                                       │
-│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                           ◆││   • review.rs                                        │
-│  44▌         if cursor.piece + 1 < pieces {                                                                                                 ◆││   • command.rs                                       │
-│  45▌             return Some(Cursor {                                                                                                        ││ • 3. the interface                           ─── 0/3 │
-│  46▌                 piece: cursor.piece + 1,                                                                                                ││ – Left out                                           │
-│  47▌                 ..cursor                                                                                                                │╰──────────────────────────────────────────────────────╯
-│  48▌             });                                                                                                                         │╭─ [b] batch ────────────────────────────────────── 4 ─╮
-│  49▌         }                                                                                                                               ││▸? F1 advance skips empty sections                    │
-│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                  ▐││    advance moves to the next section even when it    │
-│  51▌             return Some(Cursor {                                                                                                       ▐││    has no pieces.                                    │
-│  52▌                 section: cursor.section + 1,                                                                                           ▐││     adopt   reject                                   │
-│  53▌                 piece: 0,                                                                                                              ▐││ ✓ F2 Coverage::record overflows                      │
-│  54▌             });                                                                                                                        ◆││ • F3 name the cast in fraction                       │
-│  55▌         }                                                                                                                              ◆││ – F4 rename Kind to Weight                           │
-│  56▌         None                                                                                                                           ◆│╰──────────────────────────────────────────────────────╯
-│  57▌     }                                                                                                                                  ◆│
+╭─ [e] piece · src/walk.rs:43-58 ──────────────────────────────────────────────────────────────────────────────────────────────── 36-74 of 90 ─╮╭─ [l] plan ────────────────────────────────────── 18 ─╮
+│  33  impl Plan {                                                                                                                             ││ ✓ 1. the contract                           ━━━━ 4/4 │
+│  37                                                                                                                                          ││ • 2. the review skill                      ━━━── 2/5 │
+│  38      pub fn total(&self) -> u32 {                                                                                                        ││   ✓ view.rs                                          │
+│  39          self.sections.iter().map(|s| s.lines).sum()                                                                                     ││   ✓ pick.rs                                          │
+│  40      }                                                                                                                                   ││▸  ? tools.rs                                         │
+│  41                                                                                                                                         ◆││      120 lines, 3 places planned                     │
+│  42      /// The next cursor, or none at the end of the plan.                                                                               ◆││      40 lines shown, 12 skipped                      │
+│▸ 43▌     pub fn advance(&self, cursor: Cursor, pieces: usize) -> Option<Cursor> {                                                           ◆││       delegate                                       │
+│  44▌         if cursor.piece + 1 < pieces {                                                                                                 ◆││   • review.rs                                        │
+│  45▌             return Some(Cursor {                                                                                                        ││   • command.rs                                       │
+│  46▌                 piece: cursor.piece + 1,                                                                                                ││ • 3. the interface                           ─── 0/3 │
+│  47▌                 ..cursor                                                                                                                ││ – Left out                                           │
+│  48▌             });                                                                                                                         │╰──────────────────────────────────────────────────────╯
+│  49▌         }                                                                                                                               │╭─ [b] batch ────────────────────────────────────── 4 ─╮
+│  50▌         if cursor.section + 1 < self.sections.len() {                                                                                   ││▸? F1 advance skips empty sections                    │
+│  51▌             return Some(Cursor {                                                                                                       ▐││    advance moves to the next section even when it    │
+│  52▌                 section: cursor.section + 1,                                                                                           ▐││    has no pieces.                                    │
+│  53▌                 piece: 0,                                                                                                              ▐││     adopt   reject                                   │
+│  54▌             });                                                                                                                        ◆││ ✓ F2 Coverage::record overflows                      │
+│  55▌         }                                                                                                                              ◆││ • F3 name the cast in fraction                       │
+│  56▌         None                                                                                                                           ◆││ – F4 rename Kind to Weight                           │
+│  57▌     }                                                                                                                                  ◆│╰──────────────────────────────────────────────────────╯
 │  58▌ }                                                                                                                                      ◆│
 │  59                                                                                                                                         ◆│
 │  60  /// Lines shown, skipped as plumbing, and delegated, per file.                                                                         ◆│
@@ -34,13 +33,12 @@
 │  66                                                                                                                                         ▐│
 │  67  impl Coverage {                                                                                                                        ▐│
 │  68      pub fn record(&mut self, piece: &Piece) {                                                                                          ▐│
-│  69          let lines = piece.last - piece.first + 1;                                                                                      ▐│
-│  70          let tally = match piece.kind {                                                                                                  │
+│  69          let lines = piece.last - piece.first + 1;                                                                                       │
+│  70          let tally = match piece.kind {                                                                                                 ◆│
 │  71              Kind::Decision => &mut self.shown,                                                                                         ◆│
 │  72              Kind::Plumbing => &mut self.skipped,                                                                                       ◆│
-│  73          };                                                                                                                             ◆│
+│  73          };                                                                                                                              │
 │  74          *tally.entry(piece.path.clone()).or_default() += lines;                                                                         │
-│  75      }                                                                                                                                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ [c] conversation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                                              │
@@ -56,5 +54,7 @@
 │                                                                                                                                              │
 │                                                                                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-› Ask about the code, or type / for a command.
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ › Ask about the code, or type / for a command.                                                                                                                                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  input  RET send  M-RET newline  M-p history  PgDn code                                                                                                                              Tab pane  C-x more

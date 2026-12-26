@@ -4,7 +4,7 @@
 //! - The status line is the top row: the skill's status on the left, shortened to fit, and the
 //!   session's facts on the right in at most a third of the width but never less than 32 columns.
 //!   The key hint line is the bottom row. Above the hint line, the
-//!   input takes as many rows as its text wraps to in the full width less one column for the
+//!   input takes as many rows as its text wraps to inside its border less one column for the
 //!   cursor, at most a sixth of the height and never fewer than 3 allowed; longer text scrolls.
 //!   These three never give way to anything else, and the owner cannot hide, move or size them.
 //! - Panes are set apart by rules below 140 columns or below 40 rows: each pane's first row is its
@@ -12,6 +12,8 @@
 //!   the conversation is a box with rounded corners whose top border is its title bar; a box costs
 //!   one row and two columns more than a title bar, which at that size is under 3% of either, and
 //!   the rule between columns is dropped. So at 80x24 no content row is spent on frames.
+//! - The input has a border at every size, in the accent while it has focus: a box where panes are
+//!   boxes, and a rule over it elsewhere, which costs the panes one row.
 //! - The conversation is a quarter of the height, at least 5 rows and at most 14, frame included;
 //!   each input row past the first comes out of it, down to 3 rows, and then out of the panes.
 //! - The conversation sets each turn apart from what is above it with a quiet rule. From 8 body
@@ -246,14 +248,14 @@ fn fit(area: Rect, screen: &Screen, plan: &Plan, strip: bool) -> (Areas, Vec<usi
     let opening = screen.opening();
     let chrome = Chrome::fit(area);
     let gap = Constraint::Length(chrome.gap());
-    let typed = screen.draft.field(field(area)).rows().len();
+    let typed = screen.draft.field(field(typing(area, chrome))).rows().len();
     let typed = u16::try_from(typed).unwrap_or(u16::MAX);
     let input_rows = typed.clamp(1, (area.height / 6).max(3));
     let [status, body, row, input, hint] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(u16::from(strip)),
-        Constraint::Length(input_rows),
+        Constraint::Length(input_rows + chrome.border()),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -732,7 +734,22 @@ pub(crate) fn stops(screen: &Screen) -> Vec<Stop> {
         .collect()
 }
 
-/// The columns the input's text wraps in: the full width less one, where the cursor stands after
+/// The input's area without its border: below the rule, or inside the box with a column to spare
+/// on each side.
+pub(crate) fn typing(area: Rect, chrome: Chrome) -> Rect {
+    let side = match chrome {
+        Chrome::Rules => 0,
+        Chrome::Boxes => 2,
+    };
+    Rect {
+        x: area.x + side,
+        y: area.y + 1,
+        width: area.width.saturating_sub(2 * side),
+        height: area.height.saturating_sub(chrome.border()),
+    }
+}
+
+/// The columns the input's text wraps in: the width inside its border less one, where the cursor stands after
 /// a row's last character.
 pub(crate) fn field(area: Rect) -> usize {
     usize::from(area.width).saturating_sub(1)
@@ -780,6 +797,14 @@ pub(crate) fn body(area: Rect, chrome: Chrome) -> Rect {
 }
 
 impl Chrome {
+    /// The rows the input's border takes.
+    fn border(self) -> u16 {
+        match self {
+            Self::Rules => 1,
+            Self::Boxes => 2,
+        }
+    }
+
     fn fit(area: Rect) -> Self {
         match area.width >= BOXED_WIDTH && area.height >= BOXED_HEIGHT {
             true => Chrome::Boxes,

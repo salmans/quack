@@ -12,7 +12,6 @@
    • command.rs
  • 3. the interface                                                     ─── 0/3
  – Left out
-
  [c] conversation ──────────────────────────────────────────────────────────────
 
 
@@ -20,6 +19,7 @@
 
 
  zoomed  [e] piece  [b] batch  [n] notes
+────────────────────────────────────────────────────────────────────────────────
 › Ask about the code, or type / for a command.
  plan  RET verbs  0-9 item  C-n next  C-p previous           Tab pane  C-x more
 
@@ -37,7 +37,6 @@ A..qq
 A..qq
 AqqSSSSSSSSSSSSSSSS.....................................................qqq.qqq
 Aqqqqqqqqqq
-
 .qqqqSSSSSSSSSSSS.qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 
 
@@ -45,6 +44,7 @@ Aqqqqqqqqqq
 
 
 qqqqqqq..qqqq.......qqqq.......qqqq
+qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 qqhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 FFFFFF.SSSqqqqqq..SSSqqqqq..SSSqqqqq..SSSqqqqqqqqq...........SSSqqqqq..SSSqqqqq
 

@@ -186,7 +186,7 @@ fn panes_without_room_give_way_from_the_end_of_their_column_but_never_the_focuse
     assert_eq!(strip.panes.last(), Some(&23));
     assert!(!strip.panes.contains(&PLAN));
     assert_eq!((areas.status.y, areas.hint.y), (0, 23));
-    assert_eq!(areas.input.height, 1);
+    assert_eq!(areas.input.height, 2);
     let shown = render(&screen);
     assert!(
         shown.contains(" hidden  [") && shown.contains("extra 12"),
@@ -230,7 +230,7 @@ fn a_hidden_conversation_comes_back_when_no_pane_is_shown() {
     ));
     let areas = areas(&screen);
     assert!(areas.panes.is_empty());
-    assert_eq!(areas.conversation.unwrap().height, 20);
+    assert_eq!(areas.conversation.unwrap().height, 19);
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_zoom_on_the_conversation_fills_the_room() {
     assert!(areas.panes.is_empty());
     assert_eq!(
         areas.conversation.unwrap().height,
-        20,
+        19,
         "all but the strip's row"
     );
 }

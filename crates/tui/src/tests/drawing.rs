@@ -2,6 +2,7 @@ use host::Remark;
 use ratatui::crossterm::event::KeyCode;
 
 use super::fixture::{PATH, ctrl, key, planned, press, render, screen, snapshot, view, walk};
+use super::looks::drawn;
 use crate::Screen;
 
 /// The walk with a short exchange: a remark about two lines, a tool line, and a streamed reply.
@@ -84,7 +85,7 @@ fn three_turns_at_200x60() {
 fn the_long_reply_scrolls_beneath_its_pinned_remark() {
     let shown = render(&turns(80, 24));
     let rows: Vec<&str> = shown.lines().collect();
-    assert!(rows[17].starts_with("▌ and what happens when"), "{shown}");
+    assert!(rows[16].starts_with("▌ and what happens when"), "{shown}");
     assert!(!shown.contains("what is advance for?"), "{shown}");
 }
 
@@ -282,9 +283,23 @@ fn after_ctrl_x_the_hint_line_offers_its_chords() {
 }
 
 #[test]
+fn the_input_has_a_border_that_is_lit_while_it_has_focus() {
+    for ((width, height), up, border) in [((80, 24), 3, "─"), ((200, 60), 4, "╭")] {
+        let mut screen = screen(width, height, walk().build());
+        let corner = |screen: &Screen| drawn(screen)[(0, height - up)].clone();
+        let lit = corner(&screen);
+        assert_eq!(lit.symbol(), border);
+        press(&mut screen, &[key(KeyCode::Tab)]);
+        let quiet = corner(&screen);
+        assert_eq!(quiet.symbol(), border);
+        assert_ne!(lit.style(), quiet.style());
+    }
+}
+
+#[test]
 fn a_long_title_leaves_room_for_its_note() {
     let shown = render(&screen(80, 24, walk().build()));
-    assert!(shown.lines().nth(1).unwrap().contains("43-56 of 90"));
+    assert!(shown.lines().nth(1).unwrap().contains("43-55 of 90"));
 }
 
 /// The walk read in the owner's editor: the code pane hidden, its place on the status line.

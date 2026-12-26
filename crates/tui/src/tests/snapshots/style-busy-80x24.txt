@@ -19,7 +19,7 @@ The caller ends the walk                           │
                                                    │
                                                    │
                                                    │
-                                                   │
+────────────────────────────────────────────────────────────────────────────────
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline              C-c interrupt · Tab pane  C-x more
 
@@ -44,7 +44,7 @@ qqhhhhhhhhhhhhhhhhhhhh.............................q
 ...................................................q
 ...................................................q
 ...................................................q
-...................................................q
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 AAhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 FFFFFFF.SSSqqqqq..SSSSSqqqqqqqq..............SSSqqqqqqqqqqqqqSSSqqqqq..SSSqqqqq
 

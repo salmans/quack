@@ -1,24 +1,24 @@
  ▰▰▰▰▰▰▱▱▱▱▱▱ 6/12   ◆◆◇ standard   ✓2 ?1                                 ready
- [e] piece · src/walk.rs:43-58 ─────── 43-56 of 90 │ [l] plan ────────────── 18
+ [e] piece · src/walk.rs:43-58 ─────── 43-55 of 90 │ [l] plan ────────────── 18
 ▸ 43▌     pub fn advance(&self, cursor: Cursor, p  │ • 2. the review skill  2/5↑
   44▌         if cursor.piece + 1 < pieces {      ◆│▸  ? tools.rs
   45▌             return Some(Cursor {            ◆│      120 lines, 3 places
-  46▌                 piece: cursor.piece + 1,    ◆│      planned
+  46▌                 piece: cursor.piece + 1,     │      planned
   47▌                 ..cursor                     │      40 lines shown, 12
-  48▌             });                              │      skipped
-  49▌         }                                   ◆│       delegate            ↓
-  50▌         if cursor.section + 1 < self.sectio ◆│ [b] batch ────────────── 4
-  51▌             return Some(Cursor {            ◆│▸? F1 advance skips empty
-  52▌                 section: cursor.section + 1 ◆│   sections
-  53▌                 piece: 0,                    │    advance moves to the
-  54▌             });                              │    next section even when
-  55▌         }                                   ◆│    it has no pieces.
-  56▌         None                                ◆│     adopt   reject        ↓
+  48▌             });                              │      skipped              ↓
+  49▌         }                                   ◆│ [b] batch ────────────── 4
+  50▌         if cursor.section + 1 < self.sectio ◆│▸? F1 advance skips empty
+  51▌             return Some(Cursor {            ◆│   sections
+  52▌                 section: cursor.section + 1  │    advance moves to the
+  53▌                 piece: 0,                    │    next section even when
+  54▌             });                             ◆│    it has no pieces.
+  55▌         }                                   ◆│     adopt   reject        ↓
  [c] conversation ──────────────────────────────────────────────────────────────
 
 
 
 
 
+────────────────────────────────────────────────────────────────────────────────
 › Ask about the code, or type / for a command.
  input  RET send  M-RET newline  M-p history  PgDn code      Tab pane  C-x more
