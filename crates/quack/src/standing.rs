@@ -110,7 +110,8 @@ impl Standing {
         match key {
             Key::Model => Takes::Text(words(&["haiku", "sonnet", "opus"])),
             Key::Aide => Takes::Text(words(&["haiku", "sonnet", "opus", "off"])),
-            Key::Follow => Takes::Text(words(&["emacs", "none"])),
+            Key::Follow => Takes::Text(words(&["emacs", "nvim", "none"])),
+            Key::Keys => Takes::Word(words(&["emacs", "vim"])),
             Key::Zoom => Takes::Text(words(&["feedback, batch", "feedback", "batch", "none"])),
             Key::Theme => Takes::Word(words(&["dark", "light"])),
             Key::Depth => Takes::Word(words(&["skim", "standard", "thorough"])),

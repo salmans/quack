@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 quack is an interactive code review tool for the terminal. An AI agent (Claude Code, headless, on the owner's
 subscription) walks the owner through code one piece at a time; findings collect in a batch; nothing in the
 reviewed tree changes. The review rules live in a WebAssembly component that implements one skill. The host
-is uniform plumbing that could run any skill. `README.md` says how to run it.
+is uniform plumbing that could run any skill. `README.md` says how to install and run it, and `docs/` has a page for each part of using it.
 
 ## Commands
 
@@ -63,8 +63,10 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   in-process MCP server. By default the agent has none of its built-in tools (the skill's stand in for
   them); `reads = "claude"` gives it Read, Grep, Glob; the flag set and what each
   flag does are in `docs/transport.md`.
-- `crates/tui` is a screen model, a pure `draw`, and key handling that returns intents. One keymap table
-  serves the handler, the hint line and the help pane (`help.rs`, the screen's own pane and command). `search.rs` is the search of whichever place has focus. `call.rs` is the one table of which command does what a key's `Op` does, or that none can; a new `Op` needs its row. `cue.rs` is the one table of the marks a line opens with, and
+- `crates/tui` is a screen model, a pure `draw`, and key handling that returns intents. `keymap.rs` has one
+  table of keys for each style (`Keys`: Emacs's, and Vim's, which borrows the rows of the contexts where both
+  are the same), and the table of the style in use
+  serves the handler, the hint line and the help pane (`help.rs`, the screen's own pane and command). Nothing else spells a key: code in the crate asks `keymap::bound`, and text from outside it (the skill, the core) writes `{key <command>}`, which `keymap::spell` fills in when the screen takes the text. `search.rs` is the search of whichever place has focus. `call.rs` is the one table of which command does what a key's `Op` does, or that none can; a new `Op` needs its row. `cue.rs` is the one table of the marks a line opens with, and
   `message.rs` draws the agent's text with them and its folds; `skill/review.md` tells the agent of the same
   marks, so change them together. `diagram.rs` is the only place that knows the crate that draws Mermaid.
   `asking.rs` is the question of an agent that waits for the owner's leave, which takes no key that types.
@@ -80,7 +82,7 @@ Host and binary tests load `target/quack/review.wasm`, so run `just components` 
   session through `Opening::at`; what an ended session kept is carried to `.quack/` by `notes.rs`.
 - `follow.rs` in `crates/quack` is the editor that follows the code: `Emacs` (all its elisp is in
   `follow/emacs.rs`, including the `quack-piece` face it defines for the `highlight` setting unless
-  the owner defined it, and the overlays that mark a change under the piece), a command `Template`, or a test `Script`, run on a task of its own. The core decides
+  the owner defined it, and the overlays that mark a change under the piece), `Neovim` (asked through `nvim --server --remote-expr`; all its Lua is in `follow/neovim.lua`, sent whole with each question, whose arguments travel as JSON and never as code), a command `Template`, or a test `Script`, run on a task of its own. The core decides
   when to send (in `refresh`, by comparing the view's code and its changes with what was last sent) and takes the
   editor's answers as `Input::Follow`; the screen learns only a `Reading` (pane, editor, or both).
 - `skill/review.md` is the agent's prompt and `skill/aide.md` the aide's, embedded in the review component at

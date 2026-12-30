@@ -8,7 +8,7 @@ use crate::conversation::Entry;
 use crate::focus::{Focus, Mark, Verbs};
 use crate::layout::{self, Stop};
 use crate::screen::Screen;
-use crate::{Intent, Reading, keymap};
+use crate::{Intent, Keys, Reading, keymap};
 
 fn run(screen: &mut Screen, line: &str) -> Vec<Intent> {
     typed(screen, line);
@@ -35,11 +35,13 @@ fn chord(screen: &mut Screen, c: char) -> Vec<Intent> {
 
 #[test]
 fn every_command_of_a_key_runs_and_none_goes_to_the_skill() {
-    for op in keymap::ops() {
+    let each = keymap::ops().into_iter();
+    for (op, style) in each.flat_map(|op| [(op, Keys::Emacs), (op, Keys::Vim)]) {
         let Call::Own(name, _) = op.call() else {
             continue;
         };
         let mut screen = screen(120, 40, walk().prose("notes", "Some notes.").build());
+        screen.keys(style);
         screen.read(Reading::Both);
         let intents = run(&mut screen, &format!("/{name}"));
         let skill = intents.iter().any(|i| matches!(i, Intent::Command(_)));
@@ -49,9 +51,16 @@ fn every_command_of_a_key_runs_and_none_goes_to_the_skill() {
         render(&screen);
         // Completion offers the command, and /shortcut knows its key.
         assert!(screen.commands.iter().any(|c| c.name == name), "/{name}");
-        let said = asked(&format!("/shortcut {name}"));
-        assert!(said.starts_with(&format!("/{name} is ")), "{said}");
-        assert!(said.contains(&keymap::keys(op)[0]), "{said}");
+        screen.home();
+        assert_eq!(run(&mut screen, &format!("/shortcut {name}")), []);
+        let said = noticed(&screen);
+        match keymap::keys(style, op).first() {
+            Some(key) => assert!(said.contains(&format!("/{name} is {key}")), "{said}"),
+            None => assert!(
+                said.contains(&format!("/{name} has no shortcut.")),
+                "{said}"
+            ),
+        }
     }
 }
 

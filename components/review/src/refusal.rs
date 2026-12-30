@@ -216,7 +216,7 @@ impl Refusal {
                 "No code is on screen to bookmark: name the lines, as /bookmark src/a.rs:12.".into()
             }
             Self::NoBookmarks => {
-                "You have no bookmarks yet: C-x ' on a line of code sets one.".into()
+                "You have no bookmarks yet: {key bookmark} on a line of code sets one.".into()
             }
             Self::KindFixed(kind) => format!(
                 "This is {} and stays one: the kind is settled once the walk starts.",

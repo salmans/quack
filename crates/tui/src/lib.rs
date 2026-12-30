@@ -38,6 +38,7 @@ pub use conversation::Transcript;
 pub use draw::draw;
 pub use help::help;
 pub use input::Intent;
+pub use keymap::Keys;
 pub use motion::Motion;
 pub use screen::{Reading, Screen, TICK};
 pub use sheet::{Held, Old};

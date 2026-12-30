@@ -30,7 +30,7 @@ use crate::component::Component;
 use crate::core::{Call, Core, Flow, Input, Opening, Summons};
 use crate::editor::Editor;
 use crate::failure::Failure;
-use crate::follow::{self, Choice, Follower, Found, Kind, Server};
+use crate::follow::{self, Address, Choice, Follower, Found, Kind, Known, Server};
 use crate::notes::Notes;
 use crate::store::Store;
 use crate::talk::Talk;
@@ -100,7 +100,7 @@ impl Bench {
 
     /// A new session over the fixture, with a scripted agent and the follower as found.
     pub(super) async fn found(script: Script, editor: Editor, found: Found<Follower>) -> Bench {
-        let summoned = follow::Script::new(Kind::Emacs);
+        let summoned = follow::Script::new(Kind::Known(Known::Emacs));
         Self::summoning(script, editor, found, summoned).await
     }
 
@@ -139,7 +139,7 @@ impl Bench {
         let channel = mpsc::unbounded_channel();
         let notes = Notes::default();
         let opening = (Opening::New(Vec::new()), &notes, Found::Off);
-        let summoned = Follower::Script(follow::Script::new(Kind::Emacs));
+        let summoned = Follower::Script(follow::Script::new(Kind::Known(Known::Emacs)));
         let editor = Editor::read([None, None]);
         Self::open(session, shelf, channel, agents, editor, opening, summoned).await
     }
@@ -153,7 +153,7 @@ impl Bench {
         editor: Editor,
         opening: (Opening, &Notes, Found<Follower>),
     ) -> Bench {
-        let summoned = Follower::Script(follow::Script::new(Kind::Emacs));
+        let summoned = Follower::Script(follow::Script::new(Kind::Known(Known::Emacs)));
         Self::open(
             session,
             shelf,
@@ -179,8 +179,12 @@ impl Bench {
         let id = Failure::id(session.id()).unwrap();
         let restart = |_| Err(agent::Error::NotFound("claude".into()));
         let reports = inbox.clone();
+        let choice = match summoned.kind() {
+            Kind::Known(Known::Neovim) => Choice::Neovim(Address::Usual),
+            Kind::Known(Known::Emacs) | Kind::Template => Choice::Emacs(Server::Usual),
+        };
         let summons = Summons {
-            choice: Choice::Emacs(Server::Usual),
+            choice,
             follower: summoned,
             inbox: inbox.clone(),
         };

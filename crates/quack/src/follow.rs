@@ -2,6 +2,7 @@
 //! piece is sent; a task of its own sends it, so a slow editor never holds up the session.
 
 mod emacs;
+mod neovim;
 #[cfg(test)]
 mod script;
 mod template;
@@ -12,13 +13,14 @@ use std::time::Duration;
 
 use host::{Delta, Span};
 use tokio::sync::mpsc;
-use tui::Old;
+use tui::{Keys, Old};
 
 use crate::closing::Closing;
 use crate::highlight::Highlight;
 use crate::settings::{Setting, Source};
 
 pub(crate) use emacs::{Emacs, Server};
+pub(crate) use neovim::{Address, Haunts, Neovim};
 #[cfg(test)]
 pub(crate) use script::Script;
 pub(crate) use template::Template;
@@ -28,11 +30,13 @@ const PROBE: Duration = Duration::from_secs(2);
 /// How long one order waits for the editor.
 const ORDER: Duration = Duration::from_secs(3);
 
-/// Where the owner chose to read code, spelled `emacs`, `emacs:<server>`, `none` or a command
-/// template, in every place a setting is given and in the session's note alike.
+/// Where the owner chose to read code, spelled `emacs`, `emacs:<server>`, `nvim`,
+/// `nvim:<address>`, `none` or a command template, in every place a setting is given and in the
+/// session's note alike.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Choice {
     Emacs(Server),
+    Neovim(Address),
     Template(Template),
     Off,
 }
@@ -42,10 +46,20 @@ impl Choice {
         match text.trim() {
             "none" => Ok(Self::Off),
             "emacs" => Ok(Self::Emacs(Server::Usual)),
-            spelled => match spelled.strip_prefix("emacs:") {
-                Some("") => Err("emacs: needs a server name or socket after the colon.".into()),
-                Some(server) => Ok(Self::Emacs(Server::Named(server.to_owned()))),
-                None => Template::parse(spelled).map(Self::Template),
+            "nvim" => Ok(Self::Neovim(Address::Usual)),
+            spelled => match (
+                spelled.strip_prefix("emacs:"),
+                spelled.strip_prefix("nvim:"),
+            ) {
+                (Some(""), _) => {
+                    Err("emacs: needs a server name or socket after the colon.".into())
+                }
+                (_, Some("")) => Err("nvim: needs the address Neovim listens at after the \
+                                      colon, which :echo v:servername shows there."
+                    .into()),
+                (Some(server), _) => Ok(Self::Emacs(Server::Named(server.to_owned()))),
+                (_, Some(address)) => Ok(Self::Neovim(Address::Named(address.to_owned()))),
+                (None, None) => Template::parse(spelled).map(Self::Template),
             },
         }
     }
@@ -56,6 +70,8 @@ impl Choice {
             Self::Off => "none".into(),
             Self::Emacs(Server::Usual) => "emacs".into(),
             Self::Emacs(Server::Named(server)) => format!("emacs:{server}"),
+            Self::Neovim(Address::Usual) => "nvim".into(),
+            Self::Neovim(Address::Named(address)) => format!("nvim:{address}"),
             Self::Template(template) => template.text().to_owned(),
         }
     }
@@ -169,15 +185,15 @@ impl Inside {
 }
 
 impl Outside {
-    /// What the owner is told came of a selection wanted for this.
-    pub(crate) fn said(&self, want: Want) -> String {
+    /// What the owner is told came of a selection in `editor` wanted for this.
+    pub(crate) fn said(&self, want: Want, editor: &str) -> String {
         let (nothing, lines) = match want {
             Want::Attach => ("nothing was attached", "attached"),
             Want::Bookmark => ("nothing was bookmarked", "bookmarked"),
         };
         match self {
             Self::NoFile => {
-                format!("The selected window in Emacs shows no file, so {nothing}.")
+                format!("The window of {editor} that you read in shows no file, so {nothing}.")
             }
             Self::Elsewhere(file) => format!(
                 "{} is outside the reviewed directory, so its lines were not {lines}.",
@@ -267,28 +283,91 @@ pub(crate) enum Paint {
 }
 
 impl Paint {
-    /// What to tell the owner about the highlight the setting gave, if anything.
-    fn note(self, highlight: &Setting<Highlight>) -> Option<String> {
+    /// What to tell the owner about the highlight the setting gave `editor`, if anything.
+    fn note(self, highlight: &Setting<Highlight>, editor: Known) -> Option<String> {
         let Setting { value, source } = highlight;
         match (self, value) {
             (Paint::Unknown, Highlight::Colour(colour)) => Some(format!(
-                "Emacs does not know the colour \"{}\" that {source} gives for the highlight, so \
-                 the piece is shaded from your Emacs theme instead.",
+                "{editor} does not know the colour \"{}\" that {source} gives for the highlight, \
+                 so the piece is shaded from your {editor} theme instead.",
                 colour.spelling()
             )),
             (Paint::Owners, _) if *source != Source::Default => Some(format!(
-                "Your own quack-piece face in Emacs is kept, so the highlight {source} gives is \
-                 not used there."
+                "Your own {} in {editor} is kept, so the highlight {source} gives is not used \
+                 there.",
+                match editor {
+                    Known::Emacs => "quack-piece face",
+                    Known::Neovim => "QuackPiece highlight",
+                }
             )),
             (Paint::Set | Paint::Unknown | Paint::Owners, _) => None,
         }
     }
 }
 
-/// Which kind of editor follows: Emacs answers questions and opens places; a template only shows.
+/// An editor quack talks with: it shows a piece, answers questions and opens places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Known {
+    Emacs,
+    Neovim,
+}
+
+impl Known {
+    /// The editor the follow key asks when the owner chose none: Neovim when quack runs in a
+    /// terminal inside it or the keys are Vim's, else Emacs.
+    pub(crate) fn likely(keys: Keys) -> Self {
+        match (Haunts::here().parent, keys) {
+            (Some(_), _) | (None, Keys::Vim) => Self::Neovim,
+            (None, Keys::Emacs) => Self::Emacs,
+        }
+    }
+
+    /// The editor found by itself, with the highlight in force.
+    pub(crate) fn usual(self, highlight: &Highlight) -> (Choice, Follower) {
+        let highlight = highlight.clone();
+        match self {
+            Self::Emacs => (
+                Choice::Emacs(Server::Usual),
+                Follower::Emacs(Emacs {
+                    server: Server::Usual,
+                    highlight,
+                }),
+            ),
+            Self::Neovim => (
+                Choice::Neovim(Address::Usual),
+                Follower::Neovim(Neovim {
+                    address: Address::Usual,
+                    highlight,
+                }),
+            ),
+        }
+    }
+
+    /// How the owner has the editor answer when it did not.
+    fn remedy(self) -> &'static str {
+        match self {
+            Self::Emacs => "start a server in Emacs with M-x server-start",
+            Self::Neovim => {
+                "start Neovim, or set follow to nvim:<address> with what :echo v:servername \
+                 shows there"
+            }
+        }
+    }
+}
+
+impl fmt::Display for Known {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Emacs => "Emacs",
+            Self::Neovim => "Neovim",
+        })
+    }
+}
+
+/// Which kind of program follows: an editor quack talks with, or a command that only shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Emacs,
+    Known(Known),
     Template,
 }
 
@@ -296,15 +375,39 @@ pub(crate) enum Kind {
 #[derive(Clone)]
 pub(crate) enum Follower {
     Emacs(Emacs),
+    Neovim(Neovim),
     Template(Template),
     #[cfg(test)]
     Script(Script),
 }
 
 impl Follower {
+    /// The follower the choice names, with the highlight in force; none while following is off.
+    pub(crate) fn chosen(choice: &Choice, highlight: &Highlight) -> Option<Self> {
+        let highlight = highlight.clone();
+        match choice.clone() {
+            Choice::Off => None,
+            Choice::Template(template) => Some(Self::Template(template)),
+            Choice::Emacs(server) => Some(Self::Emacs(Emacs { server, highlight })),
+            Choice::Neovim(address) => Some(Self::Neovim(Neovim { address, highlight })),
+        }
+    }
+
+    /// Takes the highlight now in force, for the next time the editor is probed.
+    pub(crate) fn paint(&mut self, highlight: Highlight) {
+        match self {
+            Self::Emacs(emacs) => emacs.highlight = highlight,
+            Self::Neovim(neovim) => neovim.highlight = highlight,
+            Self::Template(_) => {}
+            #[cfg(test)]
+            Self::Script(_) => {}
+        }
+    }
+
     pub(crate) fn kind(&self) -> Kind {
         match self {
-            Self::Emacs(_) => Kind::Emacs,
+            Self::Emacs(_) => Kind::Known(Known::Emacs),
+            Self::Neovim(_) => Kind::Known(Known::Neovim),
             Self::Template(_) => Kind::Template,
             #[cfg(test)]
             Self::Script(script) => script.kind(),
@@ -314,7 +417,8 @@ impl Follower {
     /// What the owner calls this editor.
     pub(crate) fn name(&self) -> String {
         match self {
-            Self::Emacs(_) => "Emacs".into(),
+            Self::Emacs(_) => Known::Emacs.to_string(),
+            Self::Neovim(_) => Known::Neovim.to_string(),
             Self::Template(template) => template.program().to_owned(),
             #[cfg(test)]
             Self::Script(script) => script.name(),
@@ -324,6 +428,7 @@ impl Follower {
     async fn probe(&self) -> Result<Paint, Fault> {
         match self {
             Self::Emacs(emacs) => emacs.probe().await,
+            Self::Neovim(neovim) => neovim.probe().await,
             Self::Template(_) => Ok(Paint::Set),
             #[cfg(test)]
             Self::Script(script) => script.probe().map(|()| Paint::Set),
@@ -339,6 +444,17 @@ impl Follower {
             (Self::Emacs(server), Order::Select(want)) => {
                 let selected = server.selection().await?;
                 return Ok(Report::Selected(*want, selected));
+            }
+            (Self::Neovim(neovim), Order::Show(piece, marks)) => neovim.show(piece, marks).await,
+            (Self::Neovim(neovim), Order::Mark(piece, marks)) => neovim.mark(piece, marks).await,
+            (Self::Neovim(neovim), Order::Clear) => neovim.clear().await,
+            (Self::Neovim(neovim), Order::Visit(piece)) => neovim.visit(piece).await,
+            (Self::Neovim(neovim), Order::Select(want)) => {
+                let selected = neovim.selection().await?;
+                return Ok(Report::Selected(*want, selected));
+            }
+            (Self::Neovim(neovim), Order::Point) => {
+                return neovim.point().await.map(Report::Pointed);
             }
             (Self::Template(template), Order::Show(piece, _) | Order::Visit(piece)) => {
                 template.show(piece).await
@@ -415,8 +531,8 @@ pub(crate) enum Found<F = Follow> {
     Down(F, Fault),
     /// Following is off.
     Off,
-    /// No choice was made and no Emacs server answered.
-    Unanswered(Fault),
+    /// No choice was made and neither editor answered; with the one looked for first.
+    Unanswered(Known, Fault),
 }
 
 impl Found<Follower> {
@@ -429,7 +545,7 @@ impl Found<Follower> {
             Self::Live(follower, note) => Found::Live(Follow::spawn(follower, report), note),
             Self::Down(follower, fault) => Found::Down(Follow::spawn(follower, report), fault),
             Self::Off => Found::Off,
-            Self::Unanswered(fault) => Found::Unanswered(fault),
+            Self::Unanswered(editor, fault) => Found::Unanswered(editor, fault),
         }
     }
 }
@@ -440,7 +556,7 @@ impl Found {
         match self {
             Self::Live(follower, note) => {
                 let mut said = format!(
-                    "Each piece is shown in {}, so the code pane is hidden; C-x p shows it.",
+                    "Each piece is shown in {}, so the code pane is hidden; {{key code}} shows it.",
                     follower.name()
                 );
                 if let Some(note) = note {
@@ -448,18 +564,24 @@ impl Found {
                 }
                 Some(said)
             }
-            Self::Down(follower, fault) => Some(format!(
-                "{} did not answer ({}), so the code is shown in the pane until it does; start \
-                 a server in Emacs with M-x server-start and the next piece goes there.",
-                follower.name(),
-                Unclosed(fault)
+            Self::Down(follower, fault) => {
+                let remedy = match follower.kind() {
+                    Kind::Known(editor) => editor.remedy(),
+                    Kind::Template => "set follow to a command that runs",
+                };
+                Some(format!(
+                    "{} did not answer ({}), so the code is shown in the pane until it does; \
+                     {remedy} and the next piece goes there.",
+                    follower.name(),
+                    Unclosed(fault)
+                ))
+            }
+            Self::Unanswered(_, fault) if fault.trouble == Trouble::Unstarted => None,
+            Self::Unanswered(editor, _) => Some(format!(
+                "{editor} did not answer, so the code is shown in the pane; to read it in \
+                 {editor}, {} and press {{key follow}}.",
+                editor.remedy()
             )),
-            Self::Unanswered(fault) if fault.trouble == Trouble::Unstarted => None,
-            Self::Unanswered(_) => Some(
-                "No Emacs server answered, so the code is shown in the pane; to read it in \
-                 Emacs, start a server there with M-x server-start and press C-x C-e."
-                    .into(),
-            ),
             Self::Off => None,
         }
     }
@@ -475,36 +597,47 @@ impl fmt::Display for Unclosed<'_> {
     }
 }
 
-/// Looks for the chosen follower, or for an Emacs server when nothing was chosen, probing Emacs
-/// once within [`PROBE`]; Emacs defines its face for the highlight then.
+/// Looks for the chosen follower, or for an Emacs server when nothing was chosen, probing the
+/// editor once within [`PROBE`]; the editor defines its highlight then. Neovim is looked for only
+/// when it was chosen.
 pub(crate) async fn reach(
     choice: Option<Choice>,
     highlight: &Setting<Highlight>,
 ) -> Found<Follower> {
-    let emacs = |server| {
-        Follower::Emacs(Emacs {
-            server,
-            highlight: highlight.value.clone(),
-        })
+    let probe = async |follower: Follower| {
+        let probed = tokio::time::timeout(PROBE, follower.probe())
+            .await
+            .unwrap_or_else(|_| Err(Fault::slow(PROBE)));
+        let note = |paint: Paint| match follower.kind() {
+            Kind::Known(editor) => paint.note(highlight, editor),
+            Kind::Template => None,
+        };
+        match probed {
+            Ok(paint) => Ok((note(paint), follower)),
+            Err(fault) => Err((follower, fault)),
+        }
     };
-    let (follower, chosen) = match choice {
-        Some(Choice::Off) => return Found::Off,
-        Some(Choice::Template(template)) => return Found::Live(Follower::Template(template), None),
-        Some(Choice::Emacs(server)) => (emacs(server), true),
-        None => (emacs(Server::Usual), false),
+    let Some(choice) = choice else {
+        return match probe(Known::Emacs.usual(&highlight.value).1).await {
+            Ok((note, follower)) => Found::Live(follower, note),
+            Err((_, fault)) => Found::Unanswered(Known::Emacs, fault),
+        };
     };
-    let probed = tokio::time::timeout(PROBE, follower.probe())
-        .await
-        .unwrap_or_else(|_| Err(Fault::slow(PROBE)));
-    match (probed, chosen) {
-        (Ok(paint), _) => Found::Live(follower, paint.note(highlight)),
-        (Err(fault), true) => Found::Down(follower, fault),
-        (Err(fault), false) => Found::Unanswered(fault),
+    match Follower::chosen(&choice, &highlight.value) {
+        None => Found::Off,
+        Some(follower @ Follower::Template(_)) => Found::Live(follower, None),
+        Some(follower) => match probe(follower).await {
+            Ok((note, follower)) => Found::Live(follower, note),
+            Err((follower, fault)) => Found::Down(follower, fault),
+        },
     }
 }
 
 #[cfg(test)]
 mod emacs_tests;
+
+#[cfg(test)]
+mod neovim_tests;
 
 #[cfg(test)]
 mod tests {
@@ -516,6 +649,9 @@ mod tests {
             "none",
             "emacs",
             "emacs:/tmp/x y/server",
+            "nvim",
+            "nvim:/tmp/x y/nvim.sock",
+            "nvim:127.0.0.1:6666",
             "code --goto {file}:{first}",
         ] {
             assert_eq!(Choice::parse(spelled).unwrap().spelling(), spelled);
@@ -525,6 +661,11 @@ mod tests {
             Ok(Choice::Emacs(Server::Named("work".into())))
         );
         assert!(Choice::parse("emacs:").is_err());
+        assert_eq!(
+            Choice::parse("nvim:/run/nvim.1.0"),
+            Ok(Choice::Neovim(Address::Named("/run/nvim.1.0".into())))
+        );
+        assert!(Choice::parse("nvim:").is_err());
         assert!(Choice::parse("emac").is_err());
     }
 

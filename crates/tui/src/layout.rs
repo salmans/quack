@@ -342,7 +342,7 @@ fn fit(area: Rect, screen: &Screen, plan: &Plan, strip: bool) -> (Areas, Vec<usi
         let columns = order(screen);
         let rows = columns.main.len() + columns.side.len() + 1;
         let keys = flow(
-            &keymap::hints(&[Context::List], Pending::Nothing),
+            &keymap::hints(screen.keys, &[Context::List], Pending::Nothing),
             inside(room),
         )
         .len();

@@ -37,7 +37,7 @@ impl Script {
 
     pub(crate) fn name(&self) -> String {
         match self.kind {
-            Kind::Emacs => "Emacs".into(),
+            Kind::Known(editor) => editor.to_string(),
             Kind::Template => "the scripted editor".into(),
         }
     }

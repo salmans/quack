@@ -837,8 +837,9 @@ impl Review {
         let place = view::place(&span);
         let said = match inner.bookmarks(|bookmarks| bookmarks.toggle(span, from)) {
             Toggled::Set(number) => format!(
-                "Bookmark {number} is {place}: C-x ] and C-x [ go through your bookmarks, and \
-                 C-x ' on its line takes it off."
+                "Bookmark {number} is {place}: {{key next-bookmark}} and \
+                 {{key previous-bookmark}} go through your bookmarks, and {{key bookmark}} on its \
+                 line takes it off."
             ),
             Toggled::Removed(1) => format!("The bookmark on {place} is taken off."),
             Toggled::Removed(count) => format!("The {count} bookmarks on {place} are taken off."),
@@ -2215,8 +2216,8 @@ mod tests {
         assert_eq!(
             act(&mut review, Action::Bookmarked(span("c.rs", 2, 2))).unwrap(),
             Ok(vec![Effect::Notice(
-                "Bookmark 1 is c.rs:2: C-x ] and C-x [ go through your bookmarks, and C-x ' on \
-                 its line takes it off."
+                "Bookmark 1 is c.rs:2: {key next-bookmark} and {key previous-bookmark} go \
+                 through your bookmarks, and {key bookmark} on its line takes it off."
                     .into()
             )])
         );

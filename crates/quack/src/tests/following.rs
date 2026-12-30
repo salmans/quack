@@ -12,7 +12,7 @@ use super::review::{PLAN, SHOW, script};
 use super::{Bench, fixture, text};
 use crate::editor::Editor;
 use crate::failure::Failure;
-use crate::follow::{self, Fault, Follower, Found, Kind, Pointed, Selected};
+use crate::follow::{self, Fault, Follower, Found, Kind, Known, Pointed, Selected};
 use crate::notes::Notes;
 
 const SECOND: &str = r#"{"path": "lib.rs", "first": 10, "last": 16, "title": "the conversion"}"#;
@@ -24,7 +24,7 @@ fn scripted(kind: Kind) -> follow::Script {
 /// A bench walked to the first piece with Emacs following, scripted.
 async fn shown(editor: &follow::Script) -> Bench {
     let found = Found::Live(Follower::Script(editor.clone()), None);
-    walked(found, scripted(Kind::Emacs)).await
+    walked(found, scripted(Kind::Known(Known::Emacs))).await
 }
 
 /// A bench walked to the first piece with the follower as found and the Emacs `C-x C-e` starts.
@@ -59,7 +59,7 @@ async fn ctrl_x(bench: &mut Bench, c: char) {
 
 #[tokio::test]
 async fn a_piece_is_sent_once_and_a_new_one_replaces_it() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     assert_eq!(editor.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
 
@@ -81,7 +81,7 @@ async fn a_piece_is_sent_once_and_a_new_one_replaces_it() {
 
 #[tokio::test]
 async fn a_reference_is_followed_and_the_next_piece_takes_its_place() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     let reference = r#"{"path": "scale.rs", "first": 1, "last": 4, "title": "the scales"}"#;
     assert!(bench.call("refer", reference).await.is_ok());
@@ -100,7 +100,7 @@ async fn a_reference_is_followed_and_the_next_piece_takes_its_place() {
 
 #[tokio::test]
 async fn the_code_pane_is_hidden_and_its_place_is_on_the_status_line() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let bench = shown(&editor).await;
     let screen = bench.said();
     assert!(!screen.contains("pub struct Celsius(f64);"), "{screen}");
@@ -114,7 +114,7 @@ async fn the_code_pane_is_hidden_and_its_place_is_on_the_status_line() {
 
 #[tokio::test]
 async fn a_view_without_a_piece_clears_the_editor() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     assert!(bench.call("next_section", "{}").await.is_ok());
     bench.drain().await;
@@ -128,7 +128,7 @@ async fn a_view_without_a_piece_clears_the_editor() {
 
 #[tokio::test]
 async fn a_failing_editor_is_noticed_once_and_the_pane_comes_back_until_it_answers() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     editor.fail(Some(Fault::refused("can't find socket".into())));
     assert!(bench.call("show", SECOND).await.is_ok());
@@ -170,7 +170,7 @@ async fn a_failing_editor_is_noticed_once_and_the_pane_comes_back_until_it_answe
 
 #[tokio::test]
 async fn the_toggle_shows_and_hides_the_code_pane() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     ctrl_x(&mut bench, 'p').await;
     assert!(bench.said().contains("pub struct Celsius(f64);"));
@@ -187,7 +187,7 @@ async fn remembered(bench: &mut Bench) -> Option<String> {
 
 #[tokio::test]
 async fn emacs_is_asked_to_follow_from_the_pane_and_remembered() {
-    let emacs = scripted(Kind::Emacs);
+    let emacs = scripted(Kind::Known(Known::Emacs));
     let mut bench = walked(Found::Off, emacs.clone()).await;
     assert!(bench.said().contains("pub struct Celsius(f64);"));
     follow(&mut bench).await;
@@ -208,7 +208,7 @@ async fn emacs_is_asked_to_follow_from_the_pane_and_remembered() {
 
 #[tokio::test]
 async fn following_stops_on_the_same_key_and_is_remembered_off() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     follow(&mut bench).await;
     bench.drain().await;
@@ -229,7 +229,7 @@ async fn following_stops_on_the_same_key_and_is_remembered_off() {
 
 #[tokio::test]
 async fn an_emacs_asked_that_does_not_answer_leaves_the_pane_and_is_tried_again() {
-    let emacs = scripted(Kind::Emacs);
+    let emacs = scripted(Kind::Known(Known::Emacs));
     emacs.fail(Some(Fault::refused("can't find socket".into())));
     let mut bench = walked(Found::Off, emacs.clone()).await;
     follow(&mut bench).await;
@@ -257,7 +257,7 @@ async fn an_emacs_asked_that_does_not_answer_leaves_the_pane_and_is_tried_again(
 
 #[tokio::test]
 async fn the_editors_selection_attaches_inside_the_workspace_only() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     editor.select(Selected::Lines {
         file: fixture().join("scale.rs"),
@@ -290,9 +290,9 @@ async fn the_editors_selection_attaches_inside_the_workspace_only() {
     ctrl_x(&mut bench, 'a').await;
     bench.drain().await;
     assert!(
-        bench
-            .said()
-            .contains("The selected window in Emacs shows no file, so nothing was attached.")
+        bench.said().contains(
+            "The window of Emacs that you read in shows no file, so nothing was attached."
+        )
     );
 }
 
@@ -312,7 +312,8 @@ async fn a_template_follower_has_no_selection_and_open_uses_the_editor() {
     ctrl_x(&mut bench, 'a').await;
     assert!(
         bench.said().contains(
-            "A selection to attach needs the Emacs follower; the scripted editor only shows"
+            "A selection to attach needs Emacs or Neovim to follow the code; the scripted editor \
+             only shows it."
         ),
         "{}",
         bench.said()
@@ -332,7 +333,7 @@ async fn a_template_follower_has_no_selection_and_open_uses_the_editor() {
 
 #[tokio::test]
 async fn open_goes_to_emacs_while_it_follows() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let vi = Editor::read([Some("vi".into()), None]);
     let found = Found::Live(Follower::Script(editor.clone()), None);
     let mut bench = Bench::found(script(), vi, found).await;
@@ -360,14 +361,14 @@ async fn open_goes_to_emacs_while_it_follows() {
 
 #[tokio::test]
 async fn a_resumed_session_sends_its_piece_once() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let bench = shown(&editor).await;
     let Bench { core, shelf, .. } = bench;
     let session = core.close().await;
     let id = Failure::id(session.id()).unwrap();
     drop(session);
 
-    let again = scripted(Kind::Emacs);
+    let again = scripted(Kind::Known(Known::Emacs));
     let runtime = host::Runtime::new().unwrap();
     let session = shelf
         .store
@@ -392,7 +393,7 @@ async fn a_resumed_session_sends_its_piece_once() {
 
 #[tokio::test]
 async fn an_emacs_chosen_but_down_shows_the_pane_and_is_tried_at_the_next_piece() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let fault = Fault::refused("can't find socket".into());
     let found = Found::Down(Follower::Script(editor.clone()), fault);
     let mut bench = Bench::found(script(), Editor::Unset, found).await;
@@ -430,7 +431,7 @@ const READ: &str = r#"{
 
 #[tokio::test]
 async fn the_feedback_box_shows_the_read_and_open_sends_an_observations_lines_to_emacs() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     let given = bench.call("feedback", READ).await;
     assert!(
@@ -468,13 +469,18 @@ async fn the_feedback_box_shows_the_read_and_open_sends_an_observations_lines_to
 
 #[tokio::test]
 async fn the_name_at_the_editors_point_is_dug_into_and_going_back_shows_the_piece_again() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let agent = script()
         .turn([text("And the conversion.")], super::completed())
         .turn([text("Scale is the unit.")], super::completed());
     let found = Found::Live(Follower::Script(editor.clone()), None);
-    let mut bench =
-        Bench::summoning(agent.clone(), Editor::Unset, found, scripted(Kind::Emacs)).await;
+    let mut bench = Bench::summoning(
+        agent.clone(),
+        Editor::Unset,
+        found,
+        scripted(Kind::Known(Known::Emacs)),
+    )
+    .await;
     bench.line("Review lib.rs and scale.rs.").await;
     assert!(bench.call("propose_plan", PLAN).await.is_ok());
     bench.settle().await;
@@ -518,7 +524,7 @@ async fn the_name_at_the_editors_point_is_dug_into_and_going_back_shows_the_piec
 
 #[tokio::test]
 async fn a_bookmark_set_at_the_editors_point_is_gone_to_and_come_back_from() {
-    let editor = scripted(Kind::Emacs);
+    let editor = scripted(Kind::Known(Known::Emacs));
     let mut bench = shown(&editor).await;
     editor.select(Selected::Lines {
         file: fixture().join("scale.rs"),
@@ -553,4 +559,98 @@ async fn a_bookmark_set_at_the_editors_point_is_gone_to_and_come_back_from() {
     );
     ctrl_x(&mut bench, ']').await;
     assert!(bench.said().contains("You have no bookmarks yet"));
+}
+
+#[tokio::test]
+async fn neovim_follows_as_emacs_does_and_is_named_in_what_is_said() {
+    let neovim = scripted(Kind::Known(Known::Neovim));
+    let mut bench = walked(Found::Off, neovim.clone()).await;
+    follow(&mut bench).await;
+    bench.drain().await;
+    assert_eq!(neovim.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
+    let screen = bench.said();
+    assert!(
+        screen.contains(
+            "Neovim follows the code now, so the code pane is hidden; C-x p shows it and C-x C-e \
+             stops following."
+        ),
+        "{screen}"
+    );
+    assert_eq!(remembered(&mut bench).await.as_deref(), Some("nvim"));
+
+    neovim.select(Selected::Lines {
+        file: fixture().join("scale.rs"),
+        first: 3,
+        last: 5,
+    });
+    ctrl_x(&mut bench, 'a').await;
+    bench.drain().await;
+    assert!(
+        bench.said().contains("› [scale.rs:3-5]"),
+        "{}",
+        bench.said()
+    );
+    let detach = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+    bench.key(detach).await;
+    neovim.select(Selected::Nothing);
+    ctrl_x(&mut bench, 'a').await;
+    bench.drain().await;
+    let screen = bench.said();
+    assert!(
+        screen.contains(
+            "The window of Neovim that you read in shows no file, so nothing was attached."
+        ),
+        "{screen}"
+    );
+
+    follow(&mut bench).await;
+    let screen = bench.said();
+    assert!(
+        screen.contains(
+            "Neovim no longer follows the code, so it is shown in the pane; C-x C-e has Neovim \
+             follow it again."
+        ),
+        "{screen}"
+    );
+    assert_eq!(remembered(&mut bench).await.as_deref(), Some("none"));
+}
+
+#[tokio::test]
+async fn with_vims_keys_the_editor_is_summoned_and_named_by_vims_keys() {
+    let neovim = scripted(Kind::Known(Known::Neovim));
+    let mut bench = walked(Found::Off, neovim.clone()).await;
+    // The keys are the twelfth setting of the box; vim is the value after emacs.
+    bench.line("/settings").await;
+    bench.keys(&[KeyCode::Down; 11]).await;
+    bench.keys(&[KeyCode::Right]).await;
+    let shown = bench.text();
+    assert!(shown.contains("‹ vim ›"), "{shown}");
+    assert!(shown.contains("It holds at once."), "{shown}");
+    let kept = std::fs::read_to_string(bench.shelf.config()).unwrap();
+    assert!(kept.contains("\nkeys = \"vim\"\n"), "{kept}");
+    bench.keys(&[KeyCode::Esc]).await;
+    assert!(!bench.text().contains("─ settings"), "{}", bench.text());
+
+    // A character is still typed in the input line, and Esc leaves it for the panes.
+    bench.keys(&[KeyCode::Char('j'), KeyCode::Char(' ')]).await;
+    assert!(bench.said().contains("› j"), "{}", bench.said());
+    bench.keys(&[KeyCode::Backspace, KeyCode::Backspace]).await;
+    bench
+        .keys(&[KeyCode::Esc, KeyCode::Char(' '), KeyCode::Char('E')])
+        .await;
+    bench.drain().await;
+    assert_eq!(neovim.sent(), ["show lib.rs:1-8 the Celsius newtype"]);
+    let screen = bench.said();
+    assert!(
+        screen.contains(
+            "Neovim follows the code now, so the code pane is hidden; Space p shows it and \
+             Space E stops following."
+        ),
+        "{screen}"
+    );
+    // The keys of the other style do nothing now.
+    let before = neovim.sent().len();
+    follow(&mut bench).await;
+    bench.drain().await;
+    assert_eq!(neovim.sent().len(), before);
 }

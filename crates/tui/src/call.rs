@@ -7,7 +7,7 @@ use crate::board::Board;
 use crate::focus::Focus;
 use crate::help;
 use crate::input::Intent;
-use crate::keymap::{self, Context, Op};
+use crate::keymap::{self, Context, Keys, Op};
 use crate::layout::{self, Stop};
 use crate::screen::{Reading, Screen};
 
@@ -58,7 +58,7 @@ impl Op {
             Op::Edit => Own("edit", Code),
             Op::Selection => Own("region", Screen),
             Op::Toggle => Own("code", Screen),
-            Op::Follow => Own("emacs", Screen),
+            Op::Follow => Own("follow", Screen),
             Op::PrevTurn => Own("previous-turn", Screen),
             Op::NextTurn => Own("next-turn", Screen),
             Op::LastTurn => Own("last-turn", Screen),
@@ -90,7 +90,11 @@ impl Op {
             Op::Deny => Own("deny", Screen),
             Op::Search => Own("search", Place),
             Op::SearchBack => Own("search-back", Place),
-            Op::Prefix
+            Op::Again => Own("search-again", Place),
+            Op::AgainBack => Own("search-again-back", Place),
+            Op::Prefix(_)
+            | Op::Leave
+            | Op::Command
             | Op::Number
             | Op::Cancel
             | Op::Down
@@ -122,14 +126,18 @@ impl Op {
         }
     }
 
-    /// The help's description of the op, for the place where its command acts.
-    fn does(self) -> &'static str {
-        let context = match self.call() {
+    /// The context of the place where the op's command acts.
+    pub(crate) fn place(self) -> Context {
+        match self.call() {
             Call::Own(_, Target::Place) => Context::Prose,
             Call::Own(_, Target::Code) => Context::Code,
             Call::Own(_, Target::Screen) | Call::Skill(_) | Call::Keys => Context::Global,
-        };
-        keymap::about(context, self)
+        }
+    }
+
+    /// The help's description of the op, for the place where its command acts.
+    fn does(self) -> &'static str {
+        keymap::about(self.place(), self)
     }
 }
 
@@ -141,39 +149,46 @@ fn own(name: &str) -> Option<(Op, Target)> {
     })
 }
 
-fn keyed(name: &str) -> Option<Op> {
+pub(crate) fn keyed(name: &str) -> Option<Op> {
     keymap::ops().into_iter().find(|op| match op.call() {
         Call::Own(called, _) | Call::Skill(called) => called == name,
         Call::Keys => false,
     })
 }
 
-/// Lists the keys of an op for a sentence: "C-s, M-s or /".
-fn keys(op: Op) -> String {
-    let keys = keymap::keys(op);
+/// Lists the keys the style has for an op, for a sentence: "C-s, M-s or /"; none when it has no
+/// key for it.
+fn keys(style: Keys, op: Op) -> Option<String> {
+    let keys = keymap::keys(style, op);
     match keys.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
-        None => String::new(),
+        Some((last, [])) => Some(last.clone()),
+        Some((last, rest)) => Some(format!("{} or {last}", rest.join(", "))),
+        None => None,
     }
 }
 
-/// Lists the skill's commands, then the interface's. When both have a name, the skill's is kept.
-pub(crate) fn offered(skill: &[Command]) -> Vec<Command> {
-    let mut commands = skill.to_vec();
+/// Lists the skill's commands, each key they name spelled in the style, then the interface's.
+/// When both have a name, the skill's is kept.
+pub(crate) fn offered(style: Keys, skill: &[Command]) -> Vec<Command> {
+    let spelled = |command: &Command| Command {
+        name: command.name.clone(),
+        description: keymap::spell(style, &command.description),
+    };
+    let mut commands: Vec<Command> = skill.iter().map(spelled).collect();
     let own = keymap::ops().into_iter().filter_map(|op| match op.call() {
         Call::Own(name, _) => Some(Command {
             name: name.into(),
-            description: described(op, name),
+            description: described(style, op, name),
         }),
         Call::Skill(_) | Call::Keys => None,
     });
     let shortcut = Command {
         name: SHORTCUT.into(),
-        description: "Says the key of a command, as /shortcut zoom, or the keys that do what \
-                      your words say, as /shortcut next bookmark, or what a key does, as \
-                      /shortcut C-x 1."
-            .into(),
+        description: format!(
+            "Says the key of a command, as /shortcut zoom, or the keys that do what your words \
+             say, as /shortcut next bookmark, or what a key does, as /shortcut {}.",
+            keymap::bound(style, Context::Arrange, Op::Zoom)
+        ),
     };
     for command in own.chain([shortcut]) {
         if commands.iter().all(|taken| taken.name != command.name) {
@@ -183,14 +198,20 @@ pub(crate) fn offered(skill: &[Command]) -> Vec<Command> {
     commands
 }
 
-fn described(op: Op, name: &str) -> String {
+fn described(style: Keys, op: Op, name: &str) -> String {
     match op {
-        Op::Help => help::ABOUT.into(),
+        Op::Help => keymap::spell(style, help::ABOUT),
         Op::Jump => "Goes to the pane named, as /pane batch, and shows it if it is hidden.".into(),
-        Op::Search => "Searches the pane you were last in for the text after it, as /search \
-                       Plan; C-s and C-r then go through the matches."
-            .into(),
-        _ => format!("It {}, as {} does (/{name}).", op.does(), keys(op)),
+        Op::Search => format!(
+            "Searches the pane you were last in for the text after it, as /search Plan; {} and \
+             {} then go through the matches.",
+            keymap::bound(style, Context::Searching, Op::Search),
+            keymap::bound(style, Context::Searching, Op::SearchBack)
+        ),
+        _ => match keys(style, op) {
+            Some(keys) => format!("It {}, as {keys} does (/{name}).", op.does()),
+            None => format!("It {} (/{name}).", op.does()),
+        },
     }
 }
 
@@ -199,11 +220,11 @@ pub(crate) fn beside_key(name: &str) -> bool {
     own(name).is_some_and(|(op, _)| !matches!(op, Op::Help | Op::Jump | Op::Search))
 }
 
-pub(crate) fn key(name: &str) -> Option<String> {
-    keyed(name).map(keys)
+pub(crate) fn key(style: Keys, name: &str) -> Option<String> {
+    keyed(name).and_then(|op| keys(style, op))
 }
 
-fn answer(asked: &str, commands: &[Command]) -> String {
+fn answer(style: Keys, asked: &str, commands: &[Command]) -> String {
     let asked = asked.trim();
     let name = asked.trim_start_matches('/');
     if name.is_empty() {
@@ -212,13 +233,17 @@ fn answer(asked: &str, commands: &[Command]) -> String {
             .into();
     }
     if commands.iter().any(|command| command.name == name) {
-        return match keyed(name) {
-            Some(op) => format!("/{name} is {}: it {}.", keys(op), op.does()),
+        let key = keyed(name).and_then(|op| Some((keys(style, op)?, op)));
+        return match key {
+            Some((keys, op)) => format!("/{name} is {keys}: it {}.", op.does()),
             None => format!("/{name} has no shortcut."),
         };
     }
     let words: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
-    let rows: Vec<keymap::Told> = keymap::guide().into_iter().flat_map(|s| s.keys).collect();
+    let rows: Vec<keymap::Told> = keymap::guide(style)
+        .into_iter()
+        .flat_map(|s| s.keys)
+        .collect();
     let by_key = rows
         .iter()
         .filter(|row| row.keys.iter().any(|key| key == asked));
@@ -296,7 +321,7 @@ impl Screen {
         }
         if name == SHORTCUT {
             self.draft.take();
-            let answer = answer(rest, &self.commands);
+            let answer = answer(self.keys, rest, &self.commands);
             self.notice(&answer);
             return Some(None);
         }
@@ -334,7 +359,7 @@ impl Screen {
     fn stand(&mut self, op: Op, target: Target) -> Result<(), &'static str> {
         match (op, self.reading) {
             (Op::Selection | Op::Toggle, Reading::Pane) => {
-                return Err("No editor follows the code; /emacs has Emacs follow it.");
+                return Err("No editor follows the code; /follow has yours follow it.");
             }
             (Op::Old, _) if !self.changed() => {
                 return Err("The change removed no lines of the file on screen.");

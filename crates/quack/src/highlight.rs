@@ -25,13 +25,14 @@ pub(crate) struct Face(String);
 const FACE: &str = "face:";
 
 impl Highlight {
-    /// A colour as `#rrggbb` or a colour name, or `face:` and an Emacs face.
+    /// A colour as `#rrggbb` or a colour name, or `face:` and a face of Emacs or a highlight group
+    /// of Neovim.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         let wrong = || {
             format!(
-                "The highlight must be a colour as #rrggbb or a colour name, or face: and an Emacs \
-                 face, and \"{text}\" is none of them."
+                "The highlight must be a colour as #rrggbb or a colour name, or face: and a face of your \
+                 editor, and \"{text}\" is none of them."
             )
         };
         if let Some(name) = text.strip_prefix(FACE) {
@@ -149,8 +150,8 @@ mod tests {
         assert_eq!(
             Highlight::parse("#12345"),
             Err(
-                "The highlight must be a colour as #rrggbb or a colour name, or face: and an \
-                 Emacs face, and \"#12345\" is none of them."
+                "The highlight must be a colour as #rrggbb or a colour name, or face: and a \
+                 face of your editor, and \"#12345\" is none of them."
                     .into()
             )
         );

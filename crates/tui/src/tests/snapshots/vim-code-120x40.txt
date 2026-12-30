@@ -1,0 +1,40 @@
+ s                                                                                                                ready
+ [e] piece · src/walk.rs:4-9                                                                                 1-25 of 90
+   1  use std::collections::BTreeMap;                                                                                  ▐
+   2                                                                                                                   ▐
+   3  /// A plan of the code to walk, section by section.                                                              ▐
+▸  4▌ pub struct Plan {                                                                                                ▐
+   5▌     sections: Vec<Section>,                                                                                      ▐
+   6▌ }                                                                                                                ▐
+   7▌                                                                                                                  ▐
+   8▌ pub struct Section {
+   9▌     pub name: String,
+  10      pub lines: u32,
+  11      pub decisions: u32,
+  12  }
+  13
+  14  /// Where the walk is: the section and the piece within it.
+  15  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  16  pub struct Cursor {
+  17      section: usize,
+  18      piece: usize,
+  19  }
+  20
+  21  pub enum Kind {
+  22      Decision,
+  23      Plumbing,
+  24  }
+  25
+ [c] conversation ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask about the code, or type / for a command.
+ piece  v mark  Enter ask  m bookmark  j down                                         Tab pane  Space more  Ctrl-q quit

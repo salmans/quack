@@ -582,7 +582,7 @@ fn the_arranging_keys_take_no_jump_letter() {
     let names = ["conversation", "input"]
         .into_iter()
         .chain(letters.iter().map(String::as_str));
-    let given: Vec<Option<char>> = crate::keymap::jumps(names);
+    let given: Vec<Option<char>> = crate::keymap::jumps(crate::Keys::Emacs, names);
     let free: Vec<char> = given[2..].iter().flatten().copied().collect();
     // The conversation and the input line take c and i; `C-x a`, `C-x o` and `C-x p` the rest.
     let expected: Vec<char> = ('a'..='z').filter(|c| !"ciaop".contains(*c)).collect();

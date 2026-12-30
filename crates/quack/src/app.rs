@@ -164,7 +164,12 @@ async fn start(
             let heard = inbox.clone();
             let serving = serve(Caller::Aide, &errands.kit);
             let aide = agent::SessionId::random();
-            let launch = errands.launch(&repo, aide, model.clone(), &tui::help(&manifest));
+            let launch = errands.launch(
+                &repo,
+                aide,
+                model.clone(),
+                &tui::help(&manifest, settings.keys.value),
+            );
             let tools = ToolServer::start(errands.kit.tools.clone(), serving)
                 .await
                 .map_err(|e| Failure::Agent(id, e))?;
@@ -180,7 +185,7 @@ async fn start(
     };
     let (aide, errands) = aide.unzip();
     let reports = inbox.clone();
-    let summons = Summons::emacs(&settings, inbox.clone());
+    let summons = Summons::editor(&settings, inbox.clone());
     let talk = Talk::spawn(agent, restart, id, move |heard| {
         // The core has stopped listening only once the session has ended.
         let _heard = inbox.send(Input::Agent(heard));

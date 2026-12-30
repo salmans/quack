@@ -31,11 +31,12 @@ check    replay a session against the skill as it is now, without the agent or t
 
 Setting flags:
 --model <name>        the model the agent runs: haiku, sonnet, opus, or a full name
---follow <editor>     where you read the code: emacs, emacs:<server name or socket>, none, or a
-                      command template such as \"code --goto {file}:{first}\" with {file},
-                      {first}, {last} and {title}
+--follow <editor>     where you read the code: emacs, emacs:<server name or socket>, nvim,
+                      nvim:<address>, none, or a command template such as
+                      \"code --goto {file}:{first}\" with {file}, {first}, {last} and {title}
 --theme <dark|light>  the code pane's colours
---highlight <colour>  the highlight over the piece: #rrggbb, a colour name, or face:<emacs face>
+--highlight <colour>  the highlight over the piece: #rrggbb, a colour name, or face: and an
+                      Emacs face or a Neovim highlight group
 --zoom <panes>        the panes that fill the screen while they have focus: pane ids separated
                       by commas, by default \"feedback, batch\", or none
 --changes <on|off>    whether a review of a change marks what it changed in the code
@@ -47,6 +48,7 @@ Setting flags:
                       have given yours; /blind on and /blind off change it while it runs
 --accent <colour>     the colour of the interface's accent, as #rrggbb
 --motion <on|off>     whether the screen moves for a moment when the view changes
+--keys <emacs|vim>    whose habits the keys follow, by default emacs
 --reads <whose>       whose tools the agent reads the code with: quack, whose every read passes
                       your permissions, or claude, Claude Code's own
 

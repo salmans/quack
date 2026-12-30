@@ -3,6 +3,30 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::arrangement::Column;
 use crate::call::Call;
 
+/// Whose habits the keys follow. Each style has a table of its own, and everything that names a
+/// key takes it from the table of the style in use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Keys {
+    /// Chords on Control and Meta, and `C-x` before the rarer ones. A character typed in a pane
+    /// goes to the input line.
+    #[default]
+    Emacs,
+    /// Single characters in a pane, as in Vim's normal mode, with Space before the rarer ones;
+    /// the input line types as Vim's insert mode does, and Esc leaves it.
+    Vim,
+}
+
+/// A key that starts a chord of two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lead {
+    /// `C-x`, or Space in Vim's style: the rarer keys, and the jump to a pane.
+    Main,
+    /// `Ctrl-w` in Vim's style: the keys that arrange the panes.
+    Window,
+    /// `g` in Vim's style.
+    Go,
+}
+
 /// A set of bindings that applies in some state of the screen; the screen names the ones in force.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Context {
@@ -57,16 +81,32 @@ impl Context {
                 | Context::Asked
         )
     }
+
+    /// Whether a character typed there goes into text, so that no key that is a character alone
+    /// is looked up while it is in force.
+    fn types(self) -> bool {
+        matches!(
+            self,
+            Context::Input | Context::CommandLine | Context::Searching | Context::Tuning
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
     NextPane,
     PrevPane,
-    /// Wait for the key that completes a `C-x` chord.
-    Prefix,
-    /// Focus the pane whose jump key followed `C-x`.
+    /// Wait for the key that completes a chord this lead starts.
+    Prefix(Lead),
+    /// Focus the pane whose jump key followed the main lead.
     Jump,
+    /// Leave the input line for the pane that last had focus.
+    Leave,
+    /// Go to the input line and start a command there.
+    Command,
+    /// Go to the next match of the last search, or the one before, and end the search there.
+    Again,
+    AgainBack,
     /// Select the item whose number the digits typed make.
     Number,
     /// Raise the selected item's score by one, or lower it.
@@ -96,7 +136,7 @@ pub(crate) enum Op {
     Edit,
     Selection,
     Toggle,
-    /// Start following the code in Emacs, or stop following it while an editor does.
+    /// Start following the code in the owner's editor, or stop following it while one does.
     Follow,
     Choose,
     Apply,
@@ -180,22 +220,22 @@ pub(crate) struct Key {
     modifiers: KeyModifiers,
 }
 
-/// A key on its own, a key after the `C-x` prefix, or a pane's jump key after it.
+/// A key on its own, a key after a lead, or a pane's jump key after the main lead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Chord {
     Now(Key),
-    AfterCtrlX(Key),
-    /// A lowercase letter after `C-x` that no other binding in force takes.
+    After(Lead, Key),
+    /// A lowercase letter after the main lead that no other binding in force takes.
     Jump,
     /// Any digit, pressed alone.
     Digit,
 }
 
-/// Whether the `C-x` prefix has been pressed and waits for its second key.
+/// Whether a lead has been pressed and waits for its second key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pending {
     Nothing,
-    CtrlX,
+    Lead(Lead),
 }
 
 /// Whether the hint line names a binding, and with what word.
@@ -222,8 +262,8 @@ pub(crate) struct Hint {
 /// What a key does in the contexts in force.
 pub(crate) enum Found {
     Op(Op),
-    /// `C-x` was pressed and starts a two-key chord.
-    Prefix,
+    /// A lead was pressed and starts a two-key chord.
+    Prefix(Lead),
     Unbound,
 }
 
@@ -235,7 +275,7 @@ const fn key(code: KeyCode) -> Key {
     with(code, KeyModifiers::NONE)
 }
 
-const fn char(c: char) -> Key {
+pub(crate) const fn char(c: char) -> Key {
     key(KeyCode::Char(c))
 }
 
@@ -273,7 +313,7 @@ const fn bind(context: Context, key: Key, op: Op, word: &'static str) -> Binding
 const fn after_ctrl_x(context: Context, key: Key, op: Op, word: &'static str) -> Binding {
     Binding {
         context,
-        chord: Chord::AfterCtrlX(key),
+        chord: Chord::After(Lead::Main, key),
         op,
         listing: Listing::As(word),
     }
@@ -293,7 +333,27 @@ const fn also(context: Context, key: Key, op: Op) -> Binding {
 const fn also_after_ctrl_x(context: Context, key: Key, op: Op) -> Binding {
     Binding {
         context,
-        chord: Chord::AfterCtrlX(key),
+        chord: Chord::After(Lead::Main, key),
+        op,
+        listing: Listing::Unlisted,
+    }
+}
+
+/// A binding after a lead that the hint line names once the lead is pressed.
+const fn led(lead: Lead, context: Context, key: Key, op: Op, word: &'static str) -> Binding {
+    Binding {
+        context,
+        chord: Chord::After(lead, key),
+        op,
+        listing: Listing::As(word),
+    }
+}
+
+/// Another key after a lead for an op, which the hint line leaves out.
+const fn also_led(lead: Lead, context: Context, key: Key, op: Op) -> Binding {
+    Binding {
+        context,
+        chord: Chord::After(lead, key),
         op,
         listing: Listing::Unlisted,
     }
@@ -303,9 +363,9 @@ use Context as C;
 use KeyCode as K;
 use KeyModifiers as M;
 
-/// Every binding, in the order the hint line lists them. No pane binds a plain character: one
-/// typed while a pane has focus goes to the input line.
-const KEYMAP: &[Binding] = &[
+/// Every binding of the Emacs style, in the order the hint line lists them. No pane binds a plain
+/// character: one typed while a pane has focus goes to the input line.
+const EMACS: &[Binding] = &[
     bind(C::List, key(K::Enter), Op::Visit, "go"),
     bind(C::List, ctrl('t'), Op::Flip, "toggle"),
     bind(C::List, ctrl('n'), Op::Down, "next"),
@@ -541,10 +601,10 @@ const KEYMAP: &[Binding] = &[
     after_ctrl_x(C::Following, ctrl('e'), Op::Follow, "unfollow"),
     bind(C::Global, key(K::Tab), Op::NextPane, "pane"),
     also(C::Global, key(K::BackTab), Op::PrevPane),
-    bind(C::Global, ctrl('x'), Op::Prefix, "more"),
+    bind(C::Global, ctrl('x'), Op::Prefix(Lead::Main), "more"),
     after_ctrl_x(C::Global, char('o'), Op::NextPane, "other"),
     also(C::Global, meta('.'), Op::Dig),
-    after_ctrl_x(C::Global, ctrl('e'), Op::Follow, "emacs"),
+    after_ctrl_x(C::Global, ctrl('e'), Op::Follow, "follow"),
     Binding {
         context: C::Global,
         chord: Chord::Jump,
@@ -564,6 +624,275 @@ const KEYMAP: &[Binding] = &[
     also_after_ctrl_x(C::Global, char(']'), Op::NextMark),
     also_after_ctrl_x(C::Global, char('['), Op::PrevMark),
 ];
+
+/// The bindings of the Vim style that are its own. In a pane a character alone is a key, as in
+/// Vim's normal mode. Where text is typed, and where a key is the same in both styles, the Vim
+/// style has the rows of [`EMACS`] that [`shared`] names.
+const VIM: &[Binding] = &[
+    bind(C::List, key(K::Enter), Op::Visit, "go"),
+    bind(C::List, char('t'), Op::Flip, "toggle"),
+    bind(C::List, char('j'), Op::Down, "next"),
+    also(C::List, key(K::Down), Op::Down),
+    bind(C::List, char('k'), Op::Up, "previous"),
+    also(C::List, key(K::Up), Op::Up),
+    bind(C::List, char('K'), Op::Raise, "up"),
+    bind(C::List, char('J'), Op::Lower, "down"),
+    bind(C::List, char('H'), Op::Move(Column::Main), "main"),
+    also(C::List, key(K::Left), Op::Move(Column::Main)),
+    bind(C::List, char('L'), Op::Move(Column::Side), "side"),
+    also(C::List, key(K::Right), Op::Move(Column::Side)),
+    bind(C::List, key(K::Esc), Op::Cancel, "close"),
+    also(C::List, char('q'), Op::Cancel),
+    bind(C::Tuning, key(K::Enter), Op::Choose, "change"),
+    bind(C::Tuning, key(K::Right), Op::Right, "next value"),
+    also(C::Tuning, key(K::Left), Op::Left),
+    bind(C::Tuning, ctrl('d'), Op::EraseNext, "default"),
+    also(C::Tuning, key(K::Delete), Op::EraseNext),
+    bind(C::Tuning, key(K::Esc), Op::Cancel, "close"),
+    bind(C::Tuning, key(K::Down), Op::Down, "down"),
+    also(C::Tuning, ctrl('n'), Op::Down),
+    bind(C::Tuning, key(K::Up), Op::Up, "up"),
+    also(C::Tuning, ctrl('p'), Op::Up),
+    also(C::Tuning, key(K::Backspace), Op::Erase),
+    also(C::Tuning, ctrl('h'), Op::Erase),
+    also(C::Tuning, ctrl('r'), Op::Yank),
+    // The next match and the one before while the text sought is typed, as Vim has them.
+    bind(C::Searching, ctrl('g'), Op::Search, "next"),
+    bind(C::Searching, ctrl('t'), Op::SearchBack, "previous"),
+    bind(C::Searching, key(K::Enter), Op::Stay, "stay"),
+    bind(C::Searching, key(K::Esc), Op::Cancel, "back"),
+    also(C::Searching, key(K::Backspace), Op::Erase),
+    also(C::Searching, ctrl('h'), Op::Erase),
+    also(C::Searching, ctrl('r'), Op::Yank),
+    bind(C::Marking, key(K::Enter), Op::Attach, "attach"),
+    bind(C::Marking, char('y'), Op::Copy, "copy"),
+    bind(C::Marking, key(K::Esc), Op::Cancel, "drop"),
+    also(C::Marking, char('v'), Op::Cancel),
+    bind(C::Pointing, key(K::Enter), Op::Dig, "dig"),
+    also_led(Lead::Go, C::Pointing, char('d'), Op::Dig),
+    bind(C::Pointing, char('l'), Op::Right, "next name"),
+    also(C::Pointing, char('w'), Op::Right),
+    also(C::Pointing, key(K::Right), Op::Right),
+    also(C::Pointing, key(K::Tab), Op::Right),
+    bind(C::Pointing, char('h'), Op::Left, "previous"),
+    also(C::Pointing, char('b'), Op::Left),
+    also(C::Pointing, key(K::Left), Op::Left),
+    also(C::Pointing, key(K::BackTab), Op::Left),
+    bind(C::Pointing, key(K::Esc), Op::Cancel, "drop"),
+    bind(C::Code, char('v'), Op::Mark, "mark"),
+    also(C::Code, char('V'), Op::Mark),
+    bind(C::Code, key(K::Enter), Op::Ask, "ask"),
+    led(Lead::Go, C::Code, char('d'), Op::Dig, "dig"),
+    led(Lead::Main, C::Code, char('F'), Op::Edit, "editor"),
+    bind(C::Code, char('m'), Op::Bookmark, "bookmark"),
+    led(Lead::Go, C::Code, char('p'), Op::Piece, "piece"),
+    bind(C::Code, char('j'), Op::Down, "down"),
+    also(C::Code, key(K::Down), Op::Down),
+    bind(C::Code, char('k'), Op::Up, "up"),
+    also(C::Code, key(K::Up), Op::Up),
+    bind(C::Code, ctrl('d'), Op::PageDown, "page"),
+    also(C::Code, ctrl('f'), Op::PageDown),
+    also(C::Code, key(K::PageDown), Op::PageDown),
+    bind(C::Code, ctrl('u'), Op::PageUp, "back"),
+    also(C::Code, ctrl('b'), Op::PageUp),
+    also(C::Code, key(K::PageUp), Op::PageUp),
+    led(Lead::Go, C::Code, char('g'), Op::Top, "top"),
+    also(C::Code, key(K::Home), Op::Top),
+    bind(C::Code, char('G'), Op::Bottom, "end"),
+    also(C::Code, key(K::End), Op::Bottom),
+    bind(C::Code, char('h'), Op::Left, "left"),
+    also(C::Code, key(K::Left), Op::Left),
+    bind(C::Code, char('l'), Op::Right, "right"),
+    also(C::Code, key(K::Right), Op::Right),
+    bind(C::Choosing, key(K::Enter), Op::Apply, "apply"),
+    bind(C::Choosing, char('l'), Op::Right, "next verb"),
+    also(C::Choosing, key(K::Right), Op::Right),
+    also(C::Choosing, key(K::Tab), Op::Right),
+    bind(C::Choosing, char('h'), Op::Left, "previous"),
+    also(C::Choosing, key(K::Left), Op::Left),
+    also(C::Choosing, key(K::BackTab), Op::Left),
+    bind(C::Choosing, key(K::Esc), Op::Cancel, "close"),
+    also(C::Choosing, char('q'), Op::Cancel),
+    bind(C::Items, key(K::Enter), Op::Choose, "verbs"),
+    Binding {
+        context: C::Items,
+        chord: Chord::Digit,
+        op: Op::Number,
+        listing: Listing::As("item"),
+    },
+    bind(C::Items, char('j'), Op::Down, "next"),
+    also(C::Items, key(K::Down), Op::Down),
+    bind(C::Items, char('k'), Op::Up, "previous"),
+    also(C::Items, key(K::Up), Op::Up),
+    bind(C::Items, ctrl('d'), Op::PageDown, "more"),
+    also(C::Items, ctrl('f'), Op::PageDown),
+    also(C::Items, key(K::PageDown), Op::PageDown),
+    bind(C::Items, ctrl('u'), Op::PageUp, "back"),
+    also(C::Items, ctrl('b'), Op::PageUp),
+    also(C::Items, key(K::PageUp), Op::PageUp),
+    led(Lead::Go, C::Items, char('g'), Op::Top, "first"),
+    also(C::Items, key(K::Home), Op::Top),
+    bind(C::Items, char('G'), Op::Bottom, "last"),
+    also(C::Items, key(K::End), Op::Bottom),
+    bind(C::Items, char('y'), Op::Copy, "copy"),
+    bind(C::Prose, char('j'), Op::Down, "down"),
+    also(C::Prose, key(K::Down), Op::Down),
+    bind(C::Prose, char('k'), Op::Up, "up"),
+    also(C::Prose, key(K::Up), Op::Up),
+    bind(C::Prose, ctrl('d'), Op::PageDown, "page"),
+    also(C::Prose, ctrl('f'), Op::PageDown),
+    also(C::Prose, key(K::PageDown), Op::PageDown),
+    bind(C::Prose, ctrl('u'), Op::PageUp, "back"),
+    also(C::Prose, ctrl('b'), Op::PageUp),
+    also(C::Prose, key(K::PageUp), Op::PageUp),
+    led(Lead::Go, C::Prose, char('g'), Op::Top, "top"),
+    also(C::Prose, key(K::Home), Op::Top),
+    bind(C::Prose, char('G'), Op::Bottom, "end"),
+    also(C::Prose, key(K::End), Op::Bottom),
+    bind(C::Prose, char('y'), Op::Copy, "copy"),
+    // A turn back and a turn on, with the keys Vim moves by paragraph with.
+    bind(C::Conversation, char('{'), Op::PrevTurn, "prev turn"),
+    also(C::Conversation, alt(K::Up), Op::PrevTurn),
+    also(C::Conversation, option(K::Up), Op::PrevTurn),
+    also(C::Conversation, with(K::Up, M::CONTROL), Op::PrevTurn),
+    bind(C::Conversation, char('}'), Op::NextTurn, "next turn"),
+    also(C::Conversation, alt(K::Down), Op::NextTurn),
+    also(C::Conversation, option(K::Down), Op::NextTurn),
+    also(C::Conversation, with(K::Down, M::CONTROL), Op::NextTurn),
+    bind(C::Conversation, char('k'), Op::Up, "up"),
+    also(C::Conversation, key(K::Up), Op::Up),
+    bind(C::Conversation, char('j'), Op::Down, "down"),
+    also(C::Conversation, key(K::Down), Op::Down),
+    bind(C::Conversation, ctrl('u'), Op::PageUp, "back"),
+    also(C::Conversation, ctrl('b'), Op::PageUp),
+    also(C::Conversation, key(K::PageUp), Op::PageUp),
+    bind(C::Conversation, ctrl('d'), Op::PageDown, "page"),
+    also(C::Conversation, ctrl('f'), Op::PageDown),
+    also(C::Conversation, key(K::PageDown), Op::PageDown),
+    bind(C::Conversation, char('G'), Op::Bottom, "follow"),
+    also(C::Conversation, key(K::End), Op::Bottom),
+    led(Lead::Go, C::Conversation, char('g'), Op::Top, "top"),
+    also(C::Conversation, key(K::Home), Op::Top),
+    bind(C::Pane, char('i'), Op::Cancel, "input"),
+    also(C::Pane, char('a'), Op::Cancel),
+    bind(C::Pane, char(':'), Op::Command, "command"),
+    bind(C::Pane, char('/'), Op::Search, "search"),
+    also(C::Pane, char('?'), Op::SearchBack),
+    also(C::Pane, char('n'), Op::Again),
+    also(C::Pane, char('N'), Op::AgainBack),
+    also(C::Pane, char('g'), Op::Prefix(Lead::Go)),
+    also_led(Lead::Go, C::Pane, char('d'), Op::Dig),
+    led(Lead::Main, C::Pane, key(K::Up), Op::Raise, "up"),
+    led(Lead::Main, C::Pane, key(K::Down), Op::Lower, "down"),
+    led(
+        Lead::Main,
+        C::Pane,
+        key(K::Left),
+        Op::Move(Column::Main),
+        "to main",
+    ),
+    led(
+        Lead::Main,
+        C::Pane,
+        key(K::Right),
+        Op::Move(Column::Side),
+        "to side",
+    ),
+    led(Lead::Main, C::Pane, char('^'), Op::Grow, "taller"),
+    led(Lead::Main, C::Pane, char('-'), Op::Shrink, "shorter"),
+    led(Lead::Window, C::Pane, char('K'), Op::Raise, "up"),
+    led(Lead::Window, C::Pane, char('J'), Op::Lower, "down"),
+    led(
+        Lead::Window,
+        C::Pane,
+        char('H'),
+        Op::Move(Column::Main),
+        "to main",
+    ),
+    led(
+        Lead::Window,
+        C::Pane,
+        char('L'),
+        Op::Move(Column::Side),
+        "to side",
+    ),
+    led(Lead::Window, C::Pane, char('+'), Op::Grow, "taller"),
+    led(Lead::Window, C::Pane, char('-'), Op::Shrink, "shorter"),
+    bind(C::Input, key(K::Esc), Op::Leave, "panes"),
+    also(C::Input, ctrl('r'), Op::Yank),
+    led(
+        Lead::Main,
+        C::Arrange,
+        char('B'),
+        Op::Panes,
+        "panes and keys",
+    ),
+    led(Lead::Main, C::Arrange, char('0'), Op::Hide, "hide"),
+    led(Lead::Main, C::Arrange, char('1'), Op::Zoom, "zoom"),
+    led(Lead::Main, C::Arrange, char('}'), Op::Widen, "wider"),
+    led(Lead::Main, C::Arrange, char('{'), Op::Narrow, "narrower"),
+    led(Lead::Main, C::Arrange, char('+'), Op::Reset, "reset"),
+    led(Lead::Window, C::Arrange, char('c'), Op::Hide, "hide"),
+    also_led(Lead::Window, C::Arrange, char('q'), Op::Hide),
+    led(Lead::Window, C::Arrange, char('o'), Op::Zoom, "zoom"),
+    led(Lead::Window, C::Arrange, char('>'), Op::Widen, "wider"),
+    led(Lead::Window, C::Arrange, char('<'), Op::Narrow, "narrower"),
+    led(Lead::Window, C::Arrange, char('='), Op::Reset, "reset"),
+    led(Lead::Main, C::Folded, char('z'), Op::Unfold, "deeper"),
+    // Back from what was dug into, with the keys Vim goes back a jump and a tag with.
+    bind(C::Dug, ctrl('o'), Op::Back, "back"),
+    also(C::Dug, ctrl('t'), Op::Back),
+    led(Lead::Main, C::Changed, char('D'), Op::Old, "old lines"),
+    led(Lead::Main, C::Following, char('a'), Op::Selection, "region"),
+    led(Lead::Main, C::Following, char('p'), Op::Toggle, "code"),
+    led(Lead::Main, C::Following, char('E'), Op::Follow, "unfollow"),
+    bind(C::Global, key(K::Tab), Op::NextPane, "pane"),
+    also(C::Global, key(K::BackTab), Op::PrevPane),
+    bind(C::Global, char(' '), Op::Prefix(Lead::Main), "more"),
+    also(C::Global, ctrl('w'), Op::Prefix(Lead::Window)),
+    led(Lead::Window, C::Global, char('w'), Op::NextPane, "other"),
+    also_led(Lead::Window, C::Global, ctrl('w'), Op::NextPane),
+    led(Lead::Window, C::Global, char('p'), Op::PrevPane, "previous"),
+    also_led(Lead::Window, C::Global, char('W'), Op::PrevPane),
+    led(Lead::Main, C::Global, char('o'), Op::NextPane, "other"),
+    // From the input line too, where a character alone is typed.
+    also(C::Global, meta('.'), Op::Dig),
+    led(Lead::Main, C::Global, char('E'), Op::Follow, "follow"),
+    Binding {
+        context: C::Global,
+        chord: Chord::Jump,
+        op: Op::Jump,
+        listing: Listing::As("jump"),
+    },
+    also_led(Lead::Main, C::Global, char('?'), Op::Help),
+    also_led(Lead::Main, C::Global, char(','), Op::Settings),
+    also_led(Lead::Main, C::Global, char('.'), Op::Permissions),
+    // Quitting has a key that works from the input line as well.
+    bind(C::Global, ctrl('q'), Op::Quit, "quit"),
+    led(Lead::Main, C::Global, char('Q'), Op::Quit, "quit"),
+    also_led(Lead::Main, C::Global, char('\''), Op::Bookmark),
+    also_led(Lead::Main, C::Global, char(']'), Op::NextMark),
+    also_led(Lead::Main, C::Global, char('['), Op::PrevMark),
+];
+
+/// Whether the Vim style takes the context's rows from [`EMACS`]: the input line, where text is
+/// typed with the keys a shell has, and the states whose keys no style has a habit for.
+fn shared(context: Context) -> bool {
+    matches!(
+        context,
+        C::Input | C::CommandLine | C::Asked | C::Busy | C::Scored
+    )
+}
+
+/// Every binding of a style, a context's in the order the hint line lists them.
+fn table(keys: Keys) -> impl Iterator<Item = &'static Binding> + Clone {
+    let (own, lent): (&[Binding], &[Binding]) = match keys {
+        Keys::Emacs => (EMACS, &[]),
+        Keys::Vim => (VIM, EMACS),
+    };
+    own.iter()
+        .chain(lent.iter().filter(|binding| shared(binding.context)))
+}
 
 /// The keys of one state of the screen, for the help: each thing a key does there, under every
 /// key that does it.
@@ -608,25 +937,25 @@ const GUIDE: [(&str, &[Context]); 15] = [
     ("The settings and permissions boxes", &[C::Tuning]),
 ];
 
-/// Every binding of the table as the help lists it.
-pub(crate) fn guide() -> Vec<Section> {
+/// Every binding of the style's table as the help lists it.
+pub(crate) fn guide(keys: Keys) -> Vec<Section> {
     let section = |(title, contexts): &(&'static str, &'static [Context])| {
-        let mut keys: Vec<Told> = Vec::new();
-        let of = |context: &'static Context| KEYMAP.iter().filter(move |b| b.context == *context);
+        let mut told: Vec<Told> = Vec::new();
+        let of = |context: &'static Context| table(keys).filter(move |b| b.context == *context);
         for binding in contexts.iter().flat_map(of) {
             let does = about(binding.context, binding.op);
-            let key = label(binding.chord);
-            match keys.iter_mut().find(|told| told.does == does) {
+            let key = label(keys, binding.chord);
+            match told.iter_mut().find(|told| told.does == does) {
                 Some(same) if !same.keys.contains(&key) => same.keys.push(key),
                 Some(_) => {}
-                None => keys.push(Told {
+                None => told.push(Told {
                     keys: vec![key],
                     does,
                     command: command(binding.context, binding.op),
                 }),
             }
         }
-        Section { title, keys }
+        Section { title, keys: told }
     };
     GUIDE.iter().map(section).collect()
 }
@@ -643,9 +972,10 @@ fn command(context: Context, op: Op) -> Option<&'static str> {
     }
 }
 
+/// Every op a key of either style has, those of the Emacs style first.
 pub(crate) fn ops() -> Vec<Op> {
     let mut ops: Vec<Op> = Vec::new();
-    for binding in KEYMAP {
+    for binding in EMACS.iter().chain(VIM) {
         if !ops.contains(&binding.op) {
             ops.push(binding.op);
         }
@@ -654,16 +984,57 @@ pub(crate) fn ops() -> Vec<Op> {
 }
 
 /// The keys bound to an op, leaving out those that work only in the pane list or the settings box.
-pub(crate) fn keys(op: Op) -> Vec<String> {
-    let mut keys: Vec<String> = Vec::new();
-    let bound = KEYMAP.iter();
-    for binding in bound.filter(|b| b.op == op && !matches!(b.context, C::List | C::Tuning)) {
-        let key = label(binding.chord);
-        if !keys.contains(&key) {
-            keys.push(key);
+pub(crate) fn keys(keys: Keys, op: Op) -> Vec<String> {
+    let mut labels: Vec<String> = Vec::new();
+    let bound = table(keys).filter(|b| b.op == op && !matches!(b.context, C::List | C::Tuning));
+    for binding in bound {
+        let key = label(keys, binding.chord);
+        if !labels.contains(&key) {
+            labels.push(key);
         }
     }
-    keys
+    labels
+}
+
+/// The first key the style's table has for an op in a context, for a sentence that names it.
+pub(crate) fn bound(keys: Keys, context: Context, op: Op) -> String {
+    let bound = table(keys).find(|b| b.context == context && b.op == op);
+    bound.map_or_else(|| "no key".to_owned(), |b| label(keys, b.chord))
+}
+
+/// `text` with each `{key name}` in it replaced by the key the style has for the command of that
+/// name, the one that works where the command acts if there is one, or by the command where no
+/// key does what it does. Whatever names a key from outside this crate, the skill and the agent
+/// included, writes it so.
+pub(crate) fn spell(keys: Keys, text: &str) -> String {
+    const OPENS: &str = "{key ";
+    let mut spelled = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPENS) {
+        let after = &rest[at + OPENS.len()..];
+        let named = after
+            .find('}')
+            .map(|end| (&after[..end], &after[end + 1..]));
+        let op = named.and_then(|(name, _)| crate::call::keyed(name));
+        match (named, op) {
+            (Some((name, following)), Some(op)) => {
+                spelled.push_str(&rest[..at]);
+                let there = table(keys).find(|b| b.context == op.place() && b.op == op);
+                let key = there.map(|b| label(keys, b.chord));
+                match key.or_else(|| self::keys(keys, op).into_iter().next()) {
+                    Some(key) => spelled.push_str(&key),
+                    None => spelled.push_str(&format!("/{name}")),
+                }
+                rest = following;
+            }
+            (Some(_) | None, _) => {
+                spelled.push_str(&rest[..at + OPENS.len()]);
+                rest = after;
+            }
+        }
+    }
+    spelled.push_str(rest);
+    spelled
 }
 
 /// What an op does in a context, as the help says it.
@@ -693,7 +1064,11 @@ pub(crate) fn about(context: Context, op: Op) -> &'static str {
         (Op::Deny, _) => "does not let the agent have what it asks for",
         (Op::NextPane, _) => "goes to the next pane, the conversation or the input line",
         (Op::PrevPane, _) => "goes to the one before",
-        (Op::Prefix, _) => "begins a chord; the hint line then shows the keys that end it",
+        (Op::Prefix(_), _) => "begins a chord; the hint line then shows the keys that end it",
+        (Op::Leave, _) => "leaves the input line for the pane you were last in",
+        (Op::Command, _) => "goes to the input line and starts a command",
+        (Op::Again, _) => "goes to the next match of the last search",
+        (Op::AgainBack, _) => "goes to the match before of the last search",
         (Op::Jump, _) => {
             "goes to the pane whose title bar shows that letter, and shows it if hidden"
         }
@@ -759,7 +1134,7 @@ pub(crate) fn about(context: Context, op: Op) -> &'static str {
         (Op::Selection, _) => "attaches the editor's region, or its line, to your next remark",
         (Op::Toggle, _) => "shows or hides the code pane",
         (Op::Follow, C::Following) => "stops the editor following the code",
-        (Op::Follow, _) => "has Emacs follow the code",
+        (Op::Follow, _) => "has your editor follow the code",
         (Op::Choose, _) => "opens the item's verbs, or acts at once where the item says so",
         (Op::Apply, _) => "applies the verb",
         (Op::Send, C::CommandLine) => "runs the command",
@@ -810,21 +1185,34 @@ pub(crate) fn about(context: Context, op: Op) -> &'static str {
     }
 }
 
+/// Whether a chord can be pressed with these contexts in force: where text is typed, a
+/// character alone is typed and is no key.
+fn reachable(contexts: &[Context], chord: Chord) -> bool {
+    let plain = match chord {
+        Chord::Now(key) => key.modifiers.is_empty() && matches!(key.code, KeyCode::Char(_)),
+        Chord::Digit => true,
+        Chord::After(..) | Chord::Jump => false,
+    };
+    !(plain && contexts.iter().any(|context| context.types()))
+}
+
 /// The op a key has in the first of the contexts in force that binds it.
-pub(crate) fn find(contexts: &[Context], pending: Pending, event: KeyEvent) -> Found {
+pub(crate) fn find(keys: Keys, contexts: &[Context], pending: Pending, event: KeyEvent) -> Found {
     let key = normalize(event);
     let chord = match pending {
         Pending::Nothing => Chord::Now(key),
-        Pending::CtrlX => Chord::AfterCtrlX(key),
+        Pending::Lead(lead) => Chord::After(lead, key),
     };
+    if !reachable(contexts, chord) {
+        return Found::Unbound;
+    }
     let op = contexts.iter().find_map(|context| {
-        KEYMAP
-            .iter()
+        table(keys)
             .find(|b| b.context == *context && b.chord.takes(chord))
             .map(|b| b.op)
     });
     match op {
-        Some(Op::Prefix) => Found::Prefix,
+        Some(Op::Prefix(lead)) => Found::Prefix(lead),
         Some(op) => Found::Op(op),
         None => Found::Unbound,
     }
@@ -839,18 +1227,21 @@ pub(crate) fn typed(event: KeyEvent) -> Option<char> {
     }
 }
 
-/// Jump keys after `C-x`, one for each name in turn. Each name takes the first letter in it, read
-/// left to right and lowercased, that no name before it took and no binding after `C-x` has in
-/// any context; a name with none of its letters free takes the first free letter of the alphabet.
-pub(crate) fn jumps<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Option<char>> {
-    let mut taken: Vec<char> = KEYMAP
-        .iter()
+/// Jump keys after the main lead, one for each name in turn. Each name takes the first letter in
+/// it, read left to right and lowercased, that no name before it took and no binding after the
+/// lead has in any context; a name with none of its letters free takes the first free letter of
+/// the alphabet.
+pub(crate) fn jumps<'a>(keys: Keys, names: impl IntoIterator<Item = &'a str>) -> Vec<Option<char>> {
+    let mut taken: Vec<char> = table(keys)
         .filter_map(|binding| match binding.chord {
-            Chord::AfterCtrlX(Key {
-                code: KeyCode::Char(c),
-                modifiers: KeyModifiers::NONE,
-            }) if c.is_ascii_lowercase() => Some(c),
-            Chord::Now(_) | Chord::AfterCtrlX(_) | Chord::Jump | Chord::Digit => None,
+            Chord::After(
+                Lead::Main,
+                Key {
+                    code: KeyCode::Char(c),
+                    modifiers: KeyModifiers::NONE,
+                },
+            ) if c.is_ascii_lowercase() => Some(c),
+            Chord::Now(_) | Chord::After(..) | Chord::Jump | Chord::Digit => None,
         })
         .collect();
     names
@@ -867,23 +1258,26 @@ pub(crate) fn jumps<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Option<
         .collect()
 }
 
-/// The listed bindings of the contexts in force that no earlier context shadows: before `C-x`, the
-/// single keys; after it, only the chords it starts.
-pub(crate) fn hints(contexts: &[Context], pending: Pending) -> Vec<Hint> {
+/// The listed bindings of the contexts in force that no earlier context shadows and that can be
+/// pressed there: before a lead, the single keys; after one, only the chords it starts.
+pub(crate) fn hints(keys: Keys, contexts: &[Context], pending: Pending) -> Vec<Hint> {
     let mut hints = Vec::new();
     for (n, context) in contexts.iter().enumerate() {
-        for binding in KEYMAP.iter().filter(|b| b.context == *context) {
+        for binding in table(keys).filter(|b| b.context == *context) {
             let Listing::As(word) = binding.listing else {
                 continue;
             };
-            let after_ctrl_x = matches!(binding.chord, Chord::AfterCtrlX(_) | Chord::Jump);
-            let shadowed = KEYMAP
-                .iter()
-                .any(|b| contexts[..n].contains(&b.context) && b.chord == binding.chord);
-            if after_ctrl_x == (pending == Pending::CtrlX) && !shadowed {
+            let after = match binding.chord {
+                Chord::After(lead, _) => Pending::Lead(lead),
+                Chord::Jump => Pending::Lead(Lead::Main),
+                Chord::Now(_) | Chord::Digit => Pending::Nothing,
+            };
+            let shadowed =
+                table(keys).any(|b| contexts[..n].contains(&b.context) && b.chord == binding.chord);
+            if after == pending && !shadowed && reachable(contexts, binding.chord) {
                 hints.push(Hint {
                     context: *context,
-                    keys: label(binding.chord),
+                    keys: label(keys, binding.chord),
                     word,
                 });
             }
@@ -893,7 +1287,7 @@ pub(crate) fn hints(contexts: &[Context], pending: Pending) -> Vec<Hint> {
 }
 
 /// The keys the opening names, as the table lists them: send, a new line, the next pane, quit.
-pub(crate) fn opening() -> Vec<Hint> {
+pub(crate) fn opening(keys: Keys) -> Vec<Hint> {
     const NAMED: [(Context, Op); 4] = [
         (C::Input, Op::Send),
         (C::Input, Op::Newline),
@@ -903,10 +1297,10 @@ pub(crate) fn opening() -> Vec<Hint> {
     NAMED
         .iter()
         .filter_map(|(context, op)| {
-            KEYMAP.iter().find_map(|b| match b.listing {
+            table(keys).find_map(|b| match b.listing {
                 Listing::As(word) if b.context == *context && b.op == *op => Some(Hint {
                     context: *context,
-                    keys: label(b.chord),
+                    keys: label(keys, b.chord),
                     word,
                 }),
                 Listing::As(_) | Listing::Unlisted => None,
@@ -923,7 +1317,7 @@ impl Chord {
                 key.modifiers.is_empty()
                     && matches!(key.code, KeyCode::Char(c) if c.is_ascii_digit())
             }
-            (Chord::Jump, Chord::AfterCtrlX(key)) => {
+            (Chord::Jump, Chord::After(Lead::Main, key)) => {
                 key.modifiers.is_empty()
                     && matches!(key.code, KeyCode::Char(c) if c.is_ascii_lowercase())
             }
@@ -944,22 +1338,41 @@ fn normalize(event: KeyEvent) -> Key {
     }
 }
 
-fn label(chord: Chord) -> String {
+/// The key that starts a lead's chords, as the style writes it.
+pub(crate) fn lead(keys: Keys, lead: Lead) -> String {
+    let starts = table(keys).find_map(|b| match (b.op, b.chord) {
+        (Op::Prefix(opened), Chord::Now(key)) if opened == lead => Some(name(keys, key)),
+        _ => None,
+    });
+    starts.unwrap_or_default()
+}
+
+/// A chord as the style writes it. Vim's style writes the two keys of `g g` as one word, as Vim
+/// does.
+pub(crate) fn label(keys: Keys, chord: Chord) -> String {
     match chord {
-        Chord::Now(key) => name(key),
-        Chord::AfterCtrlX(key) => format!("C-x {}", name(key)),
-        Chord::Jump => "C-x key".to_string(),
+        Chord::Now(key) => name(keys, key),
+        Chord::After(Lead::Go, key) => format!("{}{}", lead(keys, Lead::Go), name(keys, key)),
+        Chord::After(by, key) => format!("{} {}", lead(keys, by), name(keys, key)),
+        Chord::Jump => format!("{} key", lead(keys, Lead::Main)),
         Chord::Digit => "0-9".to_string(),
     }
 }
 
-fn name(key: Key) -> String {
+/// A key as the style writes it: `C-n`, `M-v` and `RET` as Emacs does, or `Ctrl-n`, `Alt-v` and
+/// `Enter`.
+fn name(keys: Keys, key: Key) -> String {
+    let emacs = keys == Keys::Emacs;
+    let word = |emacs_word: &str, vim_word: &str| match keys {
+        Keys::Emacs => emacs_word.to_string(),
+        Keys::Vim => vim_word.to_string(),
+    };
     let base = match key.code {
-        KeyCode::Char(' ') => "SPC".to_string(),
+        KeyCode::Char(' ') => word("SPC", "Space"),
         KeyCode::Char(c) => c.to_string(),
-        KeyCode::Enter => "RET".to_string(),
+        KeyCode::Enter => word("RET", "Enter"),
         KeyCode::Tab => "Tab".to_string(),
-        KeyCode::BackTab => "S-Tab".to_string(),
+        KeyCode::BackTab => word("S-Tab", "Shift-Tab"),
         KeyCode::Esc => "Esc".to_string(),
         KeyCode::Up => "↑".to_string(),
         KeyCode::Down => "↓".to_string(),
@@ -969,17 +1382,21 @@ fn name(key: Key) -> String {
         KeyCode::PageDown => "PgDn".to_string(),
         KeyCode::Home => "Home".to_string(),
         KeyCode::End => "End".to_string(),
-        KeyCode::Backspace => "DEL".to_string(),
+        KeyCode::Backspace => word("DEL", "Backspace"),
         KeyCode::Delete => "Del".to_string(),
         other => format!("{other:?}"),
+    };
+    let (control, alt) = match emacs {
+        true => ("C-", "M-"),
+        false => ("Ctrl-", "Alt-"),
     };
     match (
         key.modifiers.contains(KeyModifiers::CONTROL),
         key.modifiers.contains(KeyModifiers::ALT),
     ) {
-        (true, true) => format!("C-M-{base}"),
-        (true, false) => format!("C-{base}"),
-        (false, true) => format!("M-{base}"),
+        (true, true) => format!("{control}{alt}{base}"),
+        (true, false) => format!("{control}{base}"),
+        (false, true) => format!("{alt}{base}"),
         (false, false) => base,
     }
 }
@@ -992,30 +1409,58 @@ mod tests {
         KeyEvent::new(code, modifiers)
     }
 
+    const STYLES: [Keys; 2] = [Keys::Emacs, Keys::Vim];
+
     fn op(contexts: &[Context], event: KeyEvent) -> Option<Op> {
-        match find(contexts, Pending::Nothing, event) {
+        match find(Keys::Emacs, contexts, Pending::Nothing, event) {
             Found::Op(op) => Some(op),
-            Found::Prefix | Found::Unbound => None,
+            Found::Prefix(_) | Found::Unbound => None,
         }
+    }
+
+    /// The contexts in force with the code pane in focus and nothing else going on.
+    const IN_CODE: [Context; 4] = [C::Code, C::Pane, C::Arrange, C::Global];
+    const IN_INPUT: [Context; 3] = [C::Input, C::Arrange, C::Global];
+
+    fn plain(c: char) -> KeyEvent {
+        press(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    /// What the keys pressed one after another come to in Vim's style.
+    fn vim(contexts: &[Context], keys: &[KeyEvent]) -> Found {
+        let mut pending = Pending::Nothing;
+        let mut found = Found::Unbound;
+        for key in keys {
+            found = find(Keys::Vim, contexts, pending, *key);
+            pending = match found {
+                Found::Prefix(lead) => Pending::Lead(lead),
+                Found::Op(_) | Found::Unbound => Pending::Nothing,
+            };
+        }
+        found
     }
 
     #[test]
     fn the_guide_lists_every_key_of_the_table() {
-        let guide = guide();
-        for binding in KEYMAP {
-            let at = GUIDE
-                .iter()
-                .position(|(_, contexts)| contexts.contains(&binding.context));
-            let section = at.map(|at| &guide[at]);
-            let key = label(binding.chord);
-            let told = section.is_some_and(|s| s.keys.iter().any(|told| told.keys.contains(&key)));
-            assert!(told, "{:?} {key}", binding.context);
+        for style in STYLES {
+            let guide = guide(style);
+            for binding in table(style) {
+                let at = GUIDE
+                    .iter()
+                    .position(|(_, contexts)| contexts.contains(&binding.context));
+                let section = at.map(|at| &guide[at]);
+                let key = label(style, binding.chord);
+                let told =
+                    section.is_some_and(|s| s.keys.iter().any(|told| told.keys.contains(&key)));
+                assert!(told, "{style:?} {:?} {key}", binding.context);
+            }
         }
     }
 
     #[test]
     fn the_first_context_in_force_wins() {
         let found = find(
+            Keys::Emacs,
             &[Context::CommandLine, Context::Input, Context::Global],
             Pending::Nothing,
             press(KeyCode::Tab, KeyModifiers::NONE),
@@ -1029,11 +1474,11 @@ mod tests {
         let ctrl_x = press(KeyCode::Char('x'), KeyModifiers::CONTROL);
         let ctrl_c = press(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(matches!(
-            find(&contexts, Pending::Nothing, ctrl_x),
-            Found::Prefix
+            find(Keys::Emacs, &contexts, Pending::Nothing, ctrl_x),
+            Found::Prefix(Lead::Main)
         ));
         assert!(matches!(
-            find(&contexts, Pending::CtrlX, ctrl_c),
+            find(Keys::Emacs, &contexts, Pending::Lead(Lead::Main), ctrl_c),
             Found::Op(Op::Quit)
         ));
     }
@@ -1042,7 +1487,7 @@ mod tests {
     fn a_letter_after_ctrl_x_jumps_unless_a_binding_takes_it() {
         let contexts = [Context::Following, Context::Global];
         let letter = |c| press(KeyCode::Char(c), KeyModifiers::NONE);
-        let after = |c| find(&contexts, Pending::CtrlX, letter(c));
+        let after = |c| find(Keys::Emacs, &contexts, Pending::Lead(Lead::Main), letter(c));
         assert!(matches!(after('b'), Found::Op(Op::Jump)));
         assert!(matches!(after('o'), Found::Op(Op::NextPane)));
         assert!(matches!(after('p'), Found::Op(Op::Toggle)));
@@ -1052,6 +1497,7 @@ mod tests {
     #[test]
     fn shifted_characters_match_their_character() {
         let found = find(
+            Keys::Emacs,
             &[Context::Conversation],
             Pending::Nothing,
             press(KeyCode::Char('>'), KeyModifiers::ALT | KeyModifiers::SHIFT),
@@ -1104,8 +1550,8 @@ mod tests {
     }
 
     #[test]
-    fn no_pane_binds_a_plain_character_but_those_of_a_score() {
-        for binding in KEYMAP.iter().filter(|b| b.context != C::Scored) {
+    fn in_the_emacs_style_no_pane_binds_a_plain_character_but_those_of_a_score() {
+        for binding in EMACS.iter().filter(|b| b.context != C::Scored) {
             let Chord::Now(key) = binding.chord else {
                 continue;
             };
@@ -1120,50 +1566,68 @@ mod tests {
 
     #[test]
     fn jump_keys_prefer_a_letter_of_the_title() {
-        let keys = jumps([
-            "conversation",
-            "input",
-            "Plan",
-            "Synopsis",
-            "Batch",
-            "Backlog",
-        ]);
-        assert_eq!(
-            keys,
-            [
-                Some('c'),
-                Some('i'),
-                Some('l'),
-                Some('s'),
-                Some('b'),
-                Some('k')
-            ]
-        );
+        for style in STYLES {
+            let keys = jumps(
+                style,
+                [
+                    "conversation",
+                    "input",
+                    "Plan",
+                    "Synopsis",
+                    "Batch",
+                    "Backlog",
+                ],
+            );
+            assert_eq!(
+                keys,
+                [
+                    Some('c'),
+                    Some('i'),
+                    Some('l'),
+                    Some('s'),
+                    Some('b'),
+                    Some('k')
+                ],
+                "{style:?}"
+            );
+        }
     }
 
     #[test]
     fn a_title_with_no_free_letter_takes_the_first_free_one() {
-        let keys = jumps(["conversation", "input", "C", "?"]);
+        let keys = jumps(Keys::Emacs, ["conversation", "input", "C", "?"]);
         assert_eq!(keys, [Some('c'), Some('i'), Some('b'), Some('d')]);
     }
 
     #[test]
     fn hints_leave_out_shadowed_keys() {
-        let hints = hints(&[Context::Marking, Context::Code], Pending::Nothing);
+        let hints = hints(
+            Keys::Emacs,
+            &[Context::Marking, Context::Code],
+            Pending::Nothing,
+        );
         assert_eq!((hints[0].keys.as_str(), hints[0].word), ("RET", "attach"));
         assert!(!hints.iter().any(|h| h.word == "mark" || h.word == "ask"));
     }
 
     #[test]
     fn after_ctrl_x_only_its_chords_are_hinted() {
-        let hints = hints(&[Context::Input, Context::Global], Pending::CtrlX);
+        let hints = hints(
+            Keys::Emacs,
+            &[Context::Input, Context::Global],
+            Pending::Lead(Lead::Main),
+        );
         let words: Vec<&str> = hints.iter().map(|h| h.word).collect();
-        assert_eq!(words, ["other", "emacs", "jump", "quit"]);
+        assert_eq!(words, ["other", "follow", "jump", "quit"]);
     }
 
     #[test]
     fn the_opening_names_four_keys_from_the_table() {
-        let keys: Vec<(String, &str)> = opening().into_iter().map(|h| (h.keys, h.word)).collect();
+        let named = |style| -> Vec<(String, &str)> {
+            let hints = opening(style).into_iter();
+            hints.map(|h| (h.keys, h.word)).collect()
+        };
+        let keys = named(Keys::Emacs);
         assert_eq!(
             keys,
             [
@@ -1173,36 +1637,220 @@ mod tests {
                 ("C-x C-c".to_string(), "quit")
             ]
         );
+        // Every one of Vim's four works from the input line, where the opening is read.
+        assert_eq!(
+            named(Keys::Vim),
+            [
+                ("Enter".to_string(), "send"),
+                ("Alt-Enter".to_string(), "newline"),
+                ("Tab".to_string(), "pane"),
+                ("Ctrl-q".to_string(), "quit")
+            ]
+        );
     }
 
     #[test]
     fn every_key_is_bound_once_per_context() {
-        for (n, a) in KEYMAP.iter().enumerate() {
-            for b in &KEYMAP[n + 1..] {
-                assert!(
-                    !(a.context == b.context && a.chord == b.chord),
-                    "{:?} {:?} bound twice",
-                    a.context,
-                    a.chord
-                );
+        for style in STYLES {
+            let rows: Vec<&Binding> = table(style).collect();
+            for (n, a) in rows.iter().enumerate() {
+                for b in &rows[n + 1..] {
+                    assert!(
+                        !(a.context == b.context && a.chord == b.chord),
+                        "{style:?} {:?} {:?} bound twice",
+                        a.context,
+                        a.chord
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn each_op_is_listed_at_most_once_per_context_and_prefix() {
-        let prefixed = |chord| matches!(chord, Chord::AfterCtrlX(_) | Chord::Jump);
-        for (n, a) in KEYMAP.iter().enumerate() {
-            for b in &KEYMAP[n + 1..] {
-                let both = a.listing != Listing::Unlisted && b.listing != Listing::Unlisted;
-                let same = a.context == b.context && prefixed(a.chord) == prefixed(b.chord);
-                assert!(
-                    !(both && same && a.op == b.op),
-                    "{:?} {:?}",
-                    a.context,
-                    a.op
-                );
+    fn each_op_is_listed_at_most_once_per_context_and_lead() {
+        let led = |chord| match chord {
+            Chord::After(lead, _) => Some(lead),
+            Chord::Jump => Some(Lead::Main),
+            Chord::Now(_) | Chord::Digit => None,
+        };
+        for style in STYLES {
+            let rows: Vec<&Binding> = table(style).collect();
+            for (n, a) in rows.iter().enumerate() {
+                for b in &rows[n + 1..] {
+                    let both = a.listing != Listing::Unlisted && b.listing != Listing::Unlisted;
+                    let same = a.context == b.context && led(a.chord) == led(b.chord);
+                    assert!(
+                        !(both && same && a.op == b.op),
+                        "{style:?} {:?} {:?}",
+                        a.context,
+                        a.op
+                    );
+                }
             }
         }
+    }
+
+    /// What the Emacs style does in a place, the Vim style does there too: the search alone
+    /// starts from a pane, since in the input line its key is typed.
+    #[test]
+    fn vim_has_a_key_wherever_emacs_has_one() {
+        let from_a_pane = [(C::Global, Op::Search), (C::Global, Op::SearchBack)];
+        for binding in EMACS {
+            let place = match from_a_pane.contains(&(binding.context, binding.op)) {
+                true => C::Pane,
+                false => binding.context,
+            };
+            let lead = |op| matches!(op, Op::Prefix(_));
+            let bound = table(Keys::Vim).any(|b| {
+                b.context == place && (b.op == binding.op || lead(b.op) && lead(binding.op))
+            });
+            assert!(bound, "{:?} {:?}", binding.context, binding.op);
+        }
+    }
+
+    #[test]
+    fn every_lead_a_chord_follows_has_a_key_that_starts_it() {
+        for style in STYLES {
+            for binding in table(style) {
+                if let Chord::After(by, _) = binding.chord {
+                    assert!(!lead(style, by).is_empty(), "{style:?} {by:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn in_vim_a_character_is_a_key_in_a_pane_and_typed_in_the_input_line() {
+        assert!(matches!(vim(&IN_CODE, &[plain('j')]), Found::Op(Op::Down)));
+        assert!(matches!(
+            vim(&IN_CODE, &[plain('G')]),
+            Found::Op(Op::Bottom)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[plain('i')]),
+            Found::Op(Op::Cancel)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[plain(':')]),
+            Found::Op(Op::Command)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[plain('/')]),
+            Found::Op(Op::Search)
+        ));
+        assert!(matches!(vim(&IN_CODE, &[plain('n')]), Found::Op(Op::Again)));
+        for typed in ['j', 'G', 'i', ':', '/', ' ', 'g', '5'] {
+            assert!(
+                matches!(vim(&IN_INPUT, &[plain(typed)]), Found::Unbound),
+                "{typed:?}"
+            );
+        }
+        let escape = press(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(matches!(vim(&IN_INPUT, &[escape]), Found::Op(Op::Leave)));
+        let searching = [C::Searching];
+        assert!(matches!(vim(&searching, &[plain('n')]), Found::Unbound));
+        assert!(matches!(vim(&[C::Tuning], &[plain('q')]), Found::Unbound));
+    }
+
+    #[test]
+    fn vims_leads_start_their_chords() {
+        let space = plain(' ');
+        let ctrl_w = press(KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert!(matches!(vim(&IN_CODE, &[space]), Found::Prefix(Lead::Main)));
+        assert!(matches!(
+            vim(&IN_CODE, &[space, plain('Q')]),
+            Found::Op(Op::Quit)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[space, plain('b')]),
+            Found::Op(Op::Jump)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[space, plain('1')]),
+            Found::Op(Op::Zoom)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[plain('g'), plain('g')]),
+            Found::Op(Op::Top)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[plain('g'), plain('d')]),
+            Found::Op(Op::Dig)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[plain('g'), plain('x')]),
+            Found::Unbound
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[ctrl_w, plain('w')]),
+            Found::Op(Op::NextPane)
+        ));
+        assert!(matches!(
+            vim(&IN_CODE, &[ctrl_w, plain('o')]),
+            Found::Op(Op::Zoom)
+        ));
+        // In the input line Ctrl-w is the key that kills a word, as in Vim's insert mode.
+        assert!(matches!(vim(&IN_INPUT, &[ctrl_w]), Found::Op(Op::KillWord)));
+        let ctrl_q = press(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        assert!(matches!(vim(&IN_INPUT, &[ctrl_q]), Found::Op(Op::Quit)));
+    }
+
+    #[test]
+    fn the_hint_line_names_no_key_that_cannot_be_pressed_there() {
+        let named = |contexts: &[Context], pending| -> Vec<String> {
+            let hints = hints(Keys::Vim, contexts, pending).into_iter();
+            hints.map(|hint| hint.keys).collect()
+        };
+        let input = named(&IN_INPUT, Pending::Nothing);
+        assert!(input.contains(&"Esc".to_string()), "{input:?}");
+        assert!(input.contains(&"Ctrl-q".to_string()), "{input:?}");
+        assert!(!input.contains(&"Space".to_string()), "{input:?}");
+        let code = named(&IN_CODE, Pending::Nothing);
+        for key in ["v", "j", "i", "Space"] {
+            assert!(code.contains(&key.to_string()), "{key} in {code:?}");
+        }
+        assert!(
+            !code.iter().any(|key| key.starts_with("Space ")),
+            "{code:?}"
+        );
+        let led = named(&IN_CODE, Pending::Lead(Lead::Go));
+        assert_eq!(led, ["gd", "gp", "gg"]);
+        let window = named(&IN_CODE, Pending::Lead(Lead::Window));
+        assert!(
+            window.iter().all(|key| key.starts_with("Ctrl-w ")),
+            "{window:?}"
+        );
+        assert!(window.contains(&"Ctrl-w o".to_string()), "{window:?}");
+    }
+
+    #[test]
+    fn each_style_writes_its_keys_its_own_way() {
+        let zoom = |style| keys(style, Op::Zoom);
+        assert_eq!(zoom(Keys::Emacs), ["C-x 1"]);
+        assert_eq!(zoom(Keys::Vim), ["Space 1", "Ctrl-w o"]);
+        assert_eq!(bound(Keys::Emacs, C::Input, Op::Send), "RET");
+        assert_eq!(bound(Keys::Vim, C::Input, Op::Send), "Enter");
+        assert_eq!(bound(Keys::Emacs, C::Code, Op::Top), "M-<");
+        assert_eq!(bound(Keys::Vim, C::Code, Op::Top), "gg");
+        assert_eq!(bound(Keys::Vim, C::Code, Op::PageDown), "Ctrl-d");
+        assert_eq!(label(Keys::Emacs, Chord::Jump), "C-x key");
+        assert_eq!(label(Keys::Vim, Chord::Jump), "Space key");
+    }
+
+    #[test]
+    fn a_key_named_by_its_command_is_spelled_in_the_style() {
+        let told = "{key next-bookmark} goes on and {key zoom} zooms; {key nothing} and {key";
+        assert_eq!(
+            spell(Keys::Emacs, told),
+            "C-x ] goes on and C-x 1 zooms; {key nothing} and {key"
+        );
+        assert_eq!(
+            spell(Keys::Vim, told),
+            "Space ] goes on and Space 1 zooms; {key nothing} and {key"
+        );
+        // A command only the Vim style has a key for is named as a command in the other.
+        assert_eq!(spell(Keys::Emacs, "{key search-again}"), "/search-again");
+        assert_eq!(spell(Keys::Vim, "{key search-again}"), "n");
+        assert_eq!(spell(Keys::Vim, "plain é text"), "plain é text");
     }
 }

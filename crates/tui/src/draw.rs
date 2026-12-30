@@ -17,7 +17,7 @@ use crate::conversation::{Agent, Scroll, place};
 use crate::cue;
 use crate::draft::PROMPT;
 use crate::focus::{CONVERSATION, Focus, Mark, PANES, Verbs};
-use crate::keymap::{self, Context, Hint, Pending};
+use crate::keymap::{self, Context, Hint, Keys, Op, Pending};
 use crate::layout::{
     self, Areas, Chrome, Lead, MIN_HEIGHT, MIN_WIDTH, Meter, Placement, State, Stop, Strip,
 };
@@ -164,7 +164,7 @@ pub(crate) fn gutter(lines: usize) -> usize {
 fn whole(buf: &mut Buffer, areas: &Areas, screen: &Screen) -> Option<Position> {
     status(buf, areas.status, screen);
     if let Some(room) = areas.opening {
-        opening(buf, room);
+        opening(buf, room, screen.keys);
     }
     for (n, rect) in &areas.panes {
         if let Some(shown) = screen.panes.get(*n) {
@@ -250,7 +250,7 @@ fn list(buf: &mut Buffer, area: Rect, selected: usize, screen: &Screen) {
         width: area.width.saturating_sub(4),
         height: area.height.saturating_sub(2),
     };
-    let hints = keymap::hints(&[Context::List], Pending::Nothing);
+    let hints = keymap::hints(screen.keys, &[Context::List], Pending::Nothing);
     let keys = layout::flow(&hints, usize::from(inner.width));
     let legend = cue::legend(usize::from(inner.width));
     let resting = screen.resting();
@@ -513,9 +513,9 @@ fn state(screen: &Screen) -> Vec<Span<'static>> {
 }
 
 /// The opening: the mark, what to do, and the keys that matter, in the middle of `area`.
-fn opening(buf: &mut Buffer, area: Rect) {
+fn opening(buf: &mut Buffer, area: Rect, style: Keys) {
     let mut keys = Vec::new();
-    for (n, hint) in keymap::opening().iter().enumerate() {
+    for (n, hint) in keymap::opening(style).iter().enumerate() {
         if n > 0 {
             keys.push(Span::raw("   "));
         }
@@ -651,7 +651,7 @@ fn pane(
         Board::Code(code) => {
             let (crumbs, body) = layout::dug(body, code);
             if let Some(row) = crumbs {
-                trail(buf, row, &code.excerpt.trail);
+                trail(buf, row, &code.excerpt.trail, screen.keys);
             }
             let source = screen.sources.get(&code.excerpt.span.path);
             let lines = source.map_or(0, |s| s.lines.len());
@@ -949,9 +949,12 @@ fn pin(
 /// What was dug through to reach the code shown, on one row: each title after the one it was
 /// reached from, the one shown strong and marked, the earliest left out when the row is short
 /// of room, and at the right the key that goes back.
-fn trail(buf: &mut Buffer, area: Rect, trail: &[String]) {
+fn trail(buf: &mut Buffer, area: Rect, trail: &[String], keys: Keys) {
     let back = Line::from(vec![
-        Span::styled("M-,", Role::Literal.style()),
+        Span::styled(
+            keymap::bound(keys, Context::Dug, Op::Back),
+            Role::Literal.style(),
+        ),
         Span::styled(" back ", Role::Quiet.style()),
     ]);
     let room = usize::from(area.width).saturating_sub(back.width() + 2);
@@ -1556,7 +1559,7 @@ const HINTS: usize = 4;
 /// The focused pane's name as a chip and its keys on the left, the keys that work everywhere on
 /// the right.
 fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
-    let hints = keymap::hints(&screen.contexts(), screen.pending);
+    let hints = keymap::hints(screen.keys, &screen.contexts(), screen.pending);
     let (everywhere, here): (Vec<_>, Vec<_>) = hints.iter().partition(|h| h.context.everywhere());
     let mut right: Vec<Span<'static>> = pairs(&everywhere).into_iter().flatten().collect();
     right.push(Span::raw(" "));
@@ -1572,8 +1575,9 @@ fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
         Span::styled(format!(" {name} "), Role::Focus.style()),
         Span::raw(" "),
     ];
-    if screen.pending == Pending::CtrlX {
-        left.push(Span::styled("C-x- ", Role::Strong.style()));
+    if let Pending::Lead(lead) = screen.pending {
+        let pressed = keymap::lead(screen.keys, lead);
+        left.push(Span::styled(format!("{pressed}- "), Role::Strong.style()));
     }
     if let Some(search) = &screen.search {
         let hits = screen.hits();
@@ -1592,10 +1596,10 @@ fn hint(buf: &mut Buffer, area: Rect, screen: &Screen) {
     }
     let room = usize::from(area.width.saturating_sub(right_width + 2));
     let mut used = left.iter().map(Span::width).sum::<usize>();
-    // Before `C-x` the line names the first keys of the place; the pane list has them all.
+    // Before a lead the line names the first keys of the place; the pane list has them all.
     let most = match screen.pending {
         Pending::Nothing => HINTS,
-        Pending::CtrlX => usize::MAX,
+        Pending::Lead(_) => usize::MAX,
     };
     for pair in pairs(&here).into_iter().take(most) {
         let width: usize = pair.iter().map(Span::width).sum();

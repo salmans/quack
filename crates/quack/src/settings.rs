@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use agent::Model;
 use host::{Consent, Leave, Permissions, Secrets, Sites, Switch};
-use tui::{Motion, Theme, Tint};
+use tui::{Keys, Motion, Theme, Tint};
 
 use crate::follow::Choice;
 use crate::highlight::{self, Colour, Highlight};
@@ -37,6 +37,7 @@ pub(crate) enum Key {
     Blind,
     Accent,
     Motion,
+    Keys,
     Reads,
     Code,
     Outside,
@@ -220,6 +221,7 @@ pub(crate) struct Values {
     pub(crate) blind: Option<Blind>,
     pub(crate) accent: Option<Accent>,
     pub(crate) motion: Option<Motion>,
+    pub(crate) keys: Option<Keys>,
     pub(crate) reads: Option<Reads>,
     pub(crate) code: Option<Leave>,
     pub(crate) outside: Option<Leave>,
@@ -275,6 +277,7 @@ pub(crate) struct Settings {
     pub(crate) blind: Setting<Blind>,
     pub(crate) accent: Setting<Accent>,
     pub(crate) motion: Setting<Motion>,
+    pub(crate) keys: Setting<Keys>,
     pub(crate) reads: Setting<Reads>,
     pub(crate) code: Setting<Leave>,
     pub(crate) outside: Setting<Leave>,
@@ -326,7 +329,7 @@ impl Default for Zooms {
 }
 
 impl Key {
-    pub(crate) const ALL: [Key; 20] = [
+    pub(crate) const ALL: [Key; 21] = [
         Key::Model,
         Key::Follow,
         Key::Theme,
@@ -338,6 +341,7 @@ impl Key {
         Key::Blind,
         Key::Accent,
         Key::Motion,
+        Key::Keys,
         Key::Reads,
         Key::Code,
         Key::Outside,
@@ -370,6 +374,7 @@ impl Key {
             | Key::Blind
             | Key::Accent
             | Key::Motion
+            | Key::Keys
             | Key::Reads => Group::Settings,
         }
     }
@@ -387,6 +392,7 @@ impl Key {
             Key::Blind => "blind",
             Key::Accent => "accent",
             Key::Motion => "motion",
+            Key::Keys => "keys",
             Key::Reads => "reads",
             Key::Code => "code",
             Key::Outside => "outside",
@@ -418,6 +424,7 @@ impl Key {
             Key::Blind => "QUACK_BLIND",
             Key::Accent => "QUACK_ACCENT",
             Key::Motion => "QUACK_MOTION",
+            Key::Keys => "QUACK_KEYS",
             Key::Reads => "QUACK_READS",
             Key::Code => "QUACK_CODE",
             Key::Outside => "QUACK_OUTSIDE",
@@ -435,13 +442,15 @@ impl Key {
         match self {
             Key::Model => "The model the agent runs: haiku, sonnet, opus, or a full model name.",
             Key::Follow => {
-                "Where you read the code: emacs, emacs:<server name or socket>, none, or a \
-                 command template with {file}, {first}, {last} and {title}."
+                "Where you read the code: emacs, emacs:<server name or socket>, nvim, \
+                 nvim:<address>, none, or a command template with {file}, {first}, {last} and \
+                 {title}."
             }
             Key::Theme => "The code pane's colours, for a dark or a light terminal: dark or light.",
             Key::Highlight => {
-                "The highlight over the piece in Emacs and the code pane: a colour as #rrggbb or a \
-                 colour name, or face:<emacs face> to inherit that face."
+                "The highlight over the piece in your editor and the code pane: a colour as \
+                 #rrggbb or a colour name, or face: and an Emacs face or a Neovim highlight \
+                 group to inherit it."
             }
             Key::Zoom => {
                 "The panes that fill the screen for as long as they have focus: pane ids \
@@ -449,8 +458,8 @@ impl Key {
                  or none."
             }
             Key::Changes => {
-                "Whether a review of a change marks the lines it changed, in Emacs and the code \
-                 pane, and shows the lines it removed: on or off."
+                "Whether a review of a change marks the lines it changed, in your editor and the \
+                 code pane, and shows the lines it removed: on or off."
             }
             Key::Depth => {
                 "How deep a new review goes, which /skim, /standard and /thorough change while \
@@ -474,6 +483,11 @@ impl Key {
                 "Whether the screen moves for a moment when the view changes, a piece newly \
                  shown glowing, the title of a changed pane lit and a finding that joins the \
                  batch celebrated: on or off."
+            }
+            Key::Keys => {
+                "Whose habits the keys follow: emacs, with chords on Control and Meta, or vim, \
+                 where a character is a key in a pane, Space begins the rarer keys and Esc \
+                 leaves the input line. /help shows the keys of the one in use."
             }
             Key::Reads => {
                 "Whose tools the agent reads the code with: quack, whose every read passes your \
@@ -523,6 +537,7 @@ impl Key {
             Key::Blind => "on",
             Key::Accent => "#ffd700",
             Key::Motion => "off",
+            Key::Keys => "vim",
             Key::Reads => "claude",
             Key::Code => "ask",
             Key::Outside => "deny",
@@ -538,7 +553,9 @@ impl Key {
     /// When a change made in the settings box holds.
     pub(crate) fn effect(self) -> &'static str {
         match self {
-            Key::Theme | Key::Zoom | Key::Changes | Key::Accent | Key::Motion => "at once",
+            Key::Theme | Key::Zoom | Key::Changes | Key::Accent | Key::Motion | Key::Keys => {
+                "at once"
+            }
             Key::Code
             | Key::Outside
             | Key::Folders
@@ -547,7 +564,7 @@ impl Key {
             | Key::GitHub
             | Key::Web
             | Key::Sites => "at once",
-            Key::Highlight => "at once here, and in Emacs when it next starts to follow",
+            Key::Highlight => "at once here, and in your editor when it next starts to follow",
             Key::Model | Key::Aide | Key::Follow | Key::Reads => "from the next time quack starts",
             Key::Depth | Key::Blind => "for the next new review",
         }
@@ -567,6 +584,7 @@ impl Key {
             | Key::Aide
             | Key::Blind
             | Key::Motion
+            | Key::Keys
             | Key::Reads
             | Key::Code
             | Key::Outside
@@ -653,6 +671,13 @@ impl Settings {
                 (colour, self.accent.source)
             }
             Key::Motion => (switch(self.motion.value == Motion::On), self.motion.source),
+            Key::Keys => {
+                let word = match self.keys.value {
+                    Keys::Emacs => "emacs",
+                    Keys::Vim => "vim",
+                };
+                (Some(word.into()), self.keys.source)
+            }
             Key::Reads => {
                 let word = match self.reads.value {
                     Reads::Quack => "quack",
@@ -693,6 +718,7 @@ impl Values {
             Key::Blind => self.blind = None,
             Key::Accent => self.accent = None,
             Key::Motion => self.motion = None,
+            Key::Keys => self.keys = None,
             Key::Reads => self.reads = None,
             Key::Code => self.code = None,
             Key::Outside => self.outside = None,
@@ -754,6 +780,17 @@ impl Values {
                 self.motion = Some(match on(text, "motion")? {
                     true => Motion::On,
                     false => Motion::Off,
+                });
+            }
+            Key::Keys => {
+                self.keys = Some(match text {
+                    "emacs" => Keys::Emacs,
+                    "vim" => Keys::Vim,
+                    _ => {
+                        return Err(format!(
+                            "The keys must be emacs or vim, and \"{text}\" is neither."
+                        ));
+                    }
                 });
             }
             Key::Reads => {
@@ -855,6 +892,7 @@ impl Levels {
             blind: settle(each(&levels, |v| v.blind), Blind::default()),
             accent: settle(each(&levels, |v| v.accent), Accent::default()),
             motion: settle(each(&levels, |v| v.motion), Motion::On),
+            keys: settle(each(&levels, |v| v.keys), Keys::default()),
             reads: settle(each(&levels, |v| v.reads), Reads::default()),
             code: settle(each(&levels, |v| v.code), standard.code),
             outside: settle(each(&levels, |v| v.outside), standard.outside),
@@ -962,7 +1000,7 @@ mod tests {
         let mut values = Values::default();
         let spelled = [
             ["haiku", "sonnet", "opus", "claude-x"],
-            ["none", "emacs", "emacs:work", "emacs:other"],
+            ["none", "emacs", "nvim:/run/nvim.1.0", "emacs:other"],
             ["dark", "light", "dark", "light"],
             ["#111111", "#222222", "face:region", "navy"],
             ["none", "plan", "feedback", "plan, batch"],
@@ -972,6 +1010,7 @@ mod tests {
             ["on", "off", "on", "off"],
             ["#010203", "#040506", "#070809", "#0a0b0c"],
             ["off", "on", "off", "on"],
+            ["vim", "emacs", "vim", "emacs"],
             ["claude", "quack", "claude", "quack"],
             ["ask", "deny", "allow", "ask"],
             ["deny", "allow", "ask", "deny"],
@@ -1022,6 +1061,7 @@ mod tests {
             assert_eq!(Some(settings.zoom.value), expected.zoom, "{source:?}");
             assert_eq!(Some(settings.changes.value), expected.changes);
             assert_eq!(Some(settings.depth.value), expected.depth);
+            assert_eq!(Some(settings.keys.value), expected.keys);
             assert_eq!(Some(settings.reads.value), expected.reads);
             assert_eq!(Some(settings.code.value), expected.code);
             assert_eq!(Some(settings.outside.value), expected.outside);
@@ -1089,6 +1129,10 @@ mod tests {
                 },
                 motion: Setting {
                     value: Motion::On,
+                    source: Source::Default
+                },
+                keys: Setting {
+                    value: Keys::Emacs,
                     source: Source::Default
                 },
                 reads: Setting {
@@ -1180,7 +1224,7 @@ mod tests {
         assert_eq!(
             Key::names(),
             "model, follow, theme, highlight, zoom, changes, depth, aide, blind, accent, motion, \
-             reads, code, outside, folders, never, git, github, web and sites"
+             keys, reads, code, outside, folders, never, git, github, web and sites"
         );
     }
 

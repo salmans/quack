@@ -12,7 +12,7 @@ use crate::draft::Direction;
 use crate::draw;
 use crate::focus::{Focus, Mark, Verbs};
 use crate::help;
-use crate::keymap::{self, Found, Op, Pending};
+use crate::keymap::{self, Found, Keys, Op, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::message;
 use crate::name::{self, Name};
@@ -93,7 +93,7 @@ impl Screen {
         let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
         let number = std::mem::take(&mut self.number);
         let before = self.arrangement.clone();
-        let mut found = keymap::find(&self.contexts(), pending, key);
+        let mut found = keymap::find(self.keys, &self.contexts(), pending, key);
         if let (Found::Unbound, true) = (&found, self.tuning.is_some()) {
             if let Some(c) = keymap::typed(key) {
                 self.dictate(c.encode_utf8(&mut [0; 4]));
@@ -106,7 +106,7 @@ impl Screen {
                 return None;
             }
             self.stay();
-            found = keymap::find(&self.contexts(), pending, key);
+            found = keymap::find(self.keys, &self.contexts(), pending, key);
         }
         let intent = match found {
             Found::Op(Op::Jump) => {
@@ -118,12 +118,14 @@ impl Screen {
                 None
             }
             Found::Op(op) => self.apply(op),
-            Found::Prefix => {
-                self.pending = Pending::CtrlX;
+            Found::Prefix(lead) => {
+                self.pending = Pending::Lead(lead);
                 None
             }
             Found::Unbound => {
-                if let (Pending::Nothing, Some(c)) = (pending, keymap::typed(key)) {
+                // In Vim's style a character that is no key of the pane does nothing there.
+                let types = self.keys == Keys::Emacs || self.focus == Focus::Input;
+                if let (Pending::Nothing, Some(c), true) = (pending, keymap::typed(key), types) {
                     self.home();
                     self.draft.insert(c);
                 }
@@ -255,6 +257,15 @@ impl Screen {
             }
             Op::Search => self.seek(Seek::Next),
             Op::SearchBack => self.seek(Seek::Previous),
+            Op::Again => self.again(Seek::Next),
+            Op::AgainBack => self.again(Seek::Previous),
+            Op::Leave => self.leave(),
+            Op::Command => {
+                self.home();
+                if self.draft.command().is_none() {
+                    self.draft.insert('/');
+                }
+            }
             Op::Visit => self.visit(),
             Op::Flip => self.toggle(),
             Op::Hide => self.hide(),
@@ -332,7 +343,7 @@ impl Screen {
                 self.reveal_old();
                 return Some(Intent::Old);
             }
-            Op::Jump | Op::Number | Op::Prefix | Op::Stay => {}
+            Op::Jump | Op::Number | Op::Prefix(_) | Op::Stay => {}
         }
         None
     }

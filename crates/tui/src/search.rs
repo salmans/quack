@@ -1,6 +1,7 @@
 //! Search in the focused pane, like Emacs's isearch. `C-s` starts it and typing extends the query.
 //! `C-s` and `C-r` then go to the next and previous hit. `RET` ends the search at the current hit,
-//! and `C-g` returns to where it started.
+//! and `C-g` returns to where it started. The Vim style has its own keys for the same steps, and
+//! `n` and `N`, which seek the last query again from where the cursor is.
 //!
 //! A match is the text found. A hit is the line, item or row that holds a match. In wrapped text a
 //! match can continue on the next row.
@@ -403,6 +404,27 @@ impl Screen {
         {
             items.paged = start;
         }
+    }
+
+    /// Goes to the next match of the last text sought, or the one before, and ends the search
+    /// there.
+    pub(crate) fn again(&mut self, toward: Toward) {
+        if self.last_query.is_empty() {
+            self.notice("Nothing was sought yet.");
+            return;
+        }
+        self.seek(toward);
+        // The first step fills in the text and finds the match at the start; where the start is
+        // itself a match, the second goes on from it.
+        self.onward(toward);
+        if self
+            .search
+            .as_ref()
+            .is_some_and(|search| search.at == Some(search.from))
+        {
+            self.onward(toward);
+        }
+        self.stay();
     }
 
     pub(crate) fn stay(&mut self) {

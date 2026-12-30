@@ -19,8 +19,8 @@ use crate::clipboard;
 use crate::closing::Closing;
 use crate::editor::{Edit, Editor};
 use crate::follow::{
-    Choice, Emacs, Errand, Fault, Follow, Follower, Found, Kind, Marks, Order, Piece, Pointed,
-    Report, Selected, Server, Trouble, Want,
+    Choice, Errand, Fault, Follow, Follower, Found, Kind, Known, Marks, Order, Piece, Pointed,
+    Report, Selected, Trouble, Want,
 };
 use crate::gist::gist;
 use crate::notes::Notes;
@@ -230,7 +230,7 @@ pub(crate) struct Core {
     requests: VecDeque<(Caller, Request)>,
 }
 
-/// What starts Emacs following when the owner asks for it during a session: the choice that is
+/// What starts an editor following when the owner asks for it during a session: the choice that is
 /// remembered with the session, the follower, and the inbox its reports reach the core by.
 pub(crate) struct Summons {
     pub(crate) choice: Choice,
@@ -239,18 +239,21 @@ pub(crate) struct Summons {
 }
 
 impl Summons {
-    /// Emacs, at the server the follow setting names if it names one, with the highlight in force.
-    pub(crate) fn emacs(settings: &Settings, inbox: mpsc::UnboundedSender<Input>) -> Self {
-        let server = match &settings.follow.value {
-            Some(Choice::Emacs(server)) => server.clone(),
-            Some(Choice::Template(_) | Choice::Off) | None => Server::Usual,
+    /// The editor the follow setting names, where it names one, else the one that
+    /// [`Known::likely`] is the owner's, with the highlight in force.
+    pub(crate) fn editor(settings: &Settings, inbox: mpsc::UnboundedSender<Input>) -> Self {
+        let highlight = &settings.highlight.value;
+        let named = match &settings.follow.value {
+            Some(choice @ (Choice::Emacs(_) | Choice::Neovim(_))) => {
+                Follower::chosen(choice, highlight).map(|follower| (choice.clone(), follower))
+            }
+            Some(Choice::Template(_) | Choice::Off) | None => None,
         };
+        let likely = || Known::likely(settings.keys.value).usual(highlight);
+        let (choice, follower) = named.unwrap_or_else(likely);
         Self {
-            choice: Choice::Emacs(server.clone()),
-            follower: Follower::Emacs(Emacs {
-                server,
-                highlight: settings.highlight.value.clone(),
-            }),
+            choice,
+            follower,
             inbox,
         }
     }
@@ -340,6 +343,7 @@ impl Core {
         let standing = canvas.standing;
         let settings = standing.settings();
         screen.look(standing.look(&settings));
+        screen.keys(settings.keys.value);
         screen.zooming(settings.zoom.value.panes());
         session.permit().set(settings.permissions());
         Self {
@@ -392,7 +396,7 @@ impl Core {
                 launched = commands;
                 format!(
                     "Session {id} has started. Tell the agent below what to review; Tab moves \
-                     between panes, /help shows every key and command, and C-x C-c quits."
+                     between panes, /help shows every key and command, and {{key quit}} quits."
                 )
             }
             Opening::Resumed => {
@@ -425,7 +429,7 @@ impl Core {
             Found::Down(follow, fault) => {
                 Reader::Editor(Following::new(follow, Reach::Down(vec![fault.trouble])))
             }
-            Found::Off | Found::Unanswered(_) => Reader::Pane,
+            Found::Off | Found::Unanswered(..) => Reader::Pane,
         };
         self.screen.read(self.reading());
         self.screen.notice(&greeting);
@@ -670,9 +674,8 @@ impl Core {
         self.changes = settings.changes.value;
         self.session.permit().set(settings.permissions());
         self.question();
-        if let Follower::Emacs(emacs) = &mut self.summons.follower {
-            emacs.highlight = settings.highlight.value;
-        }
+        self.screen.keys(settings.keys.value);
+        self.summons.follower.paint(settings.highlight.value);
         self.refresh().await
     }
 
@@ -989,11 +992,12 @@ impl Core {
         }
     }
 
-    /// The one place that decides where "open in the editor" goes: to Emacs while it follows and
-    /// answers, with no terminal handed over; otherwise to `$VISUAL` or `$EDITOR`, returned to run.
+    /// The one place that decides where "open in the editor" goes: to Emacs or Neovim while it
+    /// follows and answers, with no terminal handed over; otherwise to `$VISUAL` or `$EDITOR`,
+    /// returned to run.
     fn edit(&mut self, span: &Span) -> Option<Edit> {
         if let Reader::Editor(following) = &self.reader
-            && let (Reach::Live, Kind::Emacs) = (&following.reach, following.follow.kind())
+            && let (Reach::Live, Kind::Known(_)) = (&following.reach, following.follow.kind())
         {
             let piece = self.piece(span.clone(), place(span));
             following.follow.order(Order::Visit(piece));
@@ -1007,15 +1011,15 @@ impl Core {
         edit
     }
 
-    /// Asks the following Emacs for its selection, which arrives later as a [`Report`].
-    /// Asks the editor a question only Emacs answers, for what `wanted` names.
+    /// Asks the editor that follows a question, for what `wanted` names; its answer arrives
+    /// later as a [`Report`]. A command template answers none.
     fn ask(&mut self, question: Order, wanted: &str) {
         match &self.reader {
-            Reader::Editor(following) if following.follow.kind() == Kind::Emacs => {
+            Reader::Editor(following) if matches!(following.follow.kind(), Kind::Known(_)) => {
                 following.follow.order(question);
             }
             Reader::Editor(following) => self.screen.notice(&format!(
-                "A {wanted} needs the Emacs follower; {} only shows the code.",
+                "A {wanted} needs Emacs or Neovim to follow the code; {} only shows it.",
                 following.follow.name()
             )),
             Reader::Pane => self.screen.notice(&format!(
@@ -1024,8 +1028,8 @@ impl Core {
         }
     }
 
-    /// Stops following while an editor answers, and otherwise asks Emacs to follow from the code
-    /// on screen; either way the choice is remembered with the session for its next resume.
+    /// Stops following while an editor answers, and otherwise asks the owner's editor to follow
+    /// from the code on screen; either way the choice is remembered with the session for its next resume.
     async fn follow(&mut self) {
         let following = match &self.reader {
             Reader::Editor(Following {
@@ -1039,9 +1043,10 @@ impl Core {
             Some(follow) => {
                 follow.order(Order::Clear);
                 let notice = format!(
-                    "{} no longer follows the code, so it is shown in the pane; C-x C-e follows \
-                     in Emacs again.",
-                    follow.name()
+                    "{} no longer follows the code, so it is shown in the pane; {{key follow}} \
+                     has {} follow it again.",
+                    follow.name(),
+                    self.summons.follower.name()
                 );
                 self.reader = Reader::Pane;
                 self.screen.notice(&notice);
@@ -1104,8 +1109,8 @@ impl Core {
         let back = match following.reach {
             Reach::Live => None,
             Reach::Asked => Some(format!(
-                "{name} follows the code now, so the code pane is hidden; C-x p shows it and \
-                 C-x C-e stops following."
+                "{name} follows the code now, so the code pane is hidden; {{key code}} shows it \
+                 and {{key follow}} stops following."
             )),
             Reach::Down(_) => Some(format!("{name} answers again and follows the code.")),
         };
@@ -1123,15 +1128,15 @@ impl Core {
                 (Ok(inside), Want::Bookmark) => {
                     return self.act(Action::Bookmarked(inside.span())).await;
                 }
-                (Err(outside), want) => self.screen.notice(&outside.said(want)),
+                (Err(outside), want) => self.screen.notice(&outside.said(want, &name)),
             }
         }
         match pointed {
             None => Flow::Go,
             Some(Pointed::Nothing) => {
                 self.screen.notice(&format!(
-                    "The point in {name} is on no name of a file, so there is nothing to dig \
-                     into: put it on one and press M-. again."
+                    "The cursor in {name} is on no name of a file, so there is nothing to dig \
+                     into: put it on one and press {{key dig}} again."
                 ));
                 Flow::Go
             }

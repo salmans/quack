@@ -364,8 +364,8 @@ mod tests {
                 "model = \"haiku\"\ncolour = \"red\"",
                 2,
                 "There is no setting named \"colour\"; the settings are model, follow, theme, \
-                 highlight, zoom, changes, depth, aide, blind, accent, motion, reads, code, \
-                 outside, folders, never, git, github, web and sites.",
+                 highlight, zoom, changes, depth, aide, blind, accent, motion, keys, reads, \
+                 code, outside, folders, never, git, github, web and sites.",
             ),
             (
                 "\n\ntheme = \"dim\"",
@@ -402,8 +402,8 @@ mod tests {
             (
                 "highlight = \"#12\"",
                 1,
-                "The highlight must be a colour as #rrggbb or a colour name, or face: and an \
-                 Emacs face, and \"#12\" is none of them.",
+                "The highlight must be a colour as #rrggbb or a colour name, or face: and a \
+                 face of your editor, and \"#12\" is none of them.",
             ),
             ("model = \"a\\qb\"", 1, "\\q is not an escape TOML knows."),
         ];

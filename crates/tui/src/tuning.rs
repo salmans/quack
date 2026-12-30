@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
 use crate::input::Intent;
-use crate::keymap::Op;
+use crate::keymap::{self, Context, Op};
 use crate::screen::Screen;
 use crate::style::{self, Role, Tint};
 use crate::wrap::{shorten, wrap};
@@ -399,7 +399,8 @@ pub(crate) fn draw(buf: &mut Buffer, screen: &Screen) -> Option<Position> {
             }
             if text.is_empty() {
                 let picked = tuning.palette().get(*at).map_or("", |s| s.text.as_str());
-                let told = format!("{picked}   RET keeps it; or type a colour");
+                let keeps = keymap::bound(screen.keys, Context::Tuning, Op::Choose);
+                let told = format!("{picked}   {keeps} keeps it; or type a colour");
                 Span::styled(told, quiet).render(line(FOOT - 2), buf);
                 return None;
             }

@@ -166,7 +166,7 @@ fn the_help_tells_of_every_command_and_every_section_of_keys() {
     typed(&mut screen, "/help");
     press(&mut screen, &[key(KeyCode::Enter)]);
     let drawn = render(&screen);
-    for section in keymap::guide() {
+    for section in keymap::guide(crate::Keys::Emacs) {
         assert!(drawn.contains(section.title), "{}", section.title);
         assert!(!section.keys.is_empty(), "{}", section.title);
     }

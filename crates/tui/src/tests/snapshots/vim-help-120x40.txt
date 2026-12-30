@@ -1,0 +1,40 @@
+ s                                                                                                                ready
+ [h] Help
+ Keys are written as Vim's are said: Ctrl-d is Control and d, Space o is Space, then o, and gg is g twice. In a pane a
+ character is a key, as in Vim's normal mode. In the input line it is typed, so the keys that are a character or begin
+ with Space work once Esc has left the input line; i goes back to it, and : starts a command there.
+
+ Everywhere
+ Tab Ctrl-w w Ctrl-w Ctrl-w Space o  goes to the next pane, the conversation or the input line  /next-pane
+ Shift-Tab Ctrl-w p Ctrl-w W  goes to the one before  /previous-pane
+ Space Ctrl-w           begins a chord; the hint line then shows the keys that end it
+ Alt-.                  points at a name on the cursor's line of the code, to dig into; with the code in your editor,
+ digs into the symbol at its point  /dig
+ Space E                has your editor follow the code  /follow
+ Space key              goes to the pane whose title bar shows that letter, and shows it if hidden  /pane
+ Space ?                shows this help, or puts it away  /help
+ Space ,                opens the settings box, to see and change every setting  /settings
+ Space .                opens the permissions box, to see and change what the agent may reach  /permissions
+ Ctrl-q Space Q         quits; the session can be resumed  /quit
+ Space '                bookmarks the cursor's line or the marked lines, or takes their bookmark off  /bookmark
+ Space ]                goes to the next bookmark  /next-bookmark
+ Space [                goes to the bookmark before  /previous-bookmark
+ Space B                opens the pane list, to show, hide, move or go to any pane  /panes
+ Space 0 Ctrl-w c Ctrl-w q  hides the focused pane, or ends a zoom  /hide
+ Space 1 Ctrl-w o       zooms on the focused pane, and again ends the zoom  /zoom
+ Space } Ctrl-w >       makes the side column wider  /wider
+ Space { Ctrl-w <       makes the side column narrower  /narrower                                                      ↓
+ [c] conversation ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+ zoomed  [e] piece
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask about the code, or type / for a command.
+ Help  j down  k up  Ctrl-d page  Ctrl-u back                                         Tab pane  Space more  Ctrl-q quit

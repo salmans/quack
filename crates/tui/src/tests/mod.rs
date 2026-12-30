@@ -16,3 +16,4 @@ mod scoring;
 mod scrolling;
 mod searching;
 mod tuning;
+mod vim;

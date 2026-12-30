@@ -237,13 +237,13 @@ static SPECS: [Spec; 25] = [
                 of the repository is laid over what the code pane shows at once, and the aide \
                 finds any other. Digs into a question too, as /dig what calls apply, which the \
                 aide answers by showing code. M-. on a line of code points at its names and \
-                digs into the one you choose; M-, goes back.",
+                digs into the one you choose; {key back} goes back.",
         parse: |words| Some(Command::Dig(words.rest()?)),
     },
     Spec {
         name: "back",
         args: "[all]",
-        about: "Goes back from what was dug into to what it was laid over, as M-, does; with \
+        about: "Goes back from what was dug into to what it was laid over, as {key back} does; with \
                 the word all, straight back to the walk's own piece.",
         parse: |words| match words.word() {
             None => Some(Command::Back(Steps::One)),
@@ -254,9 +254,9 @@ static SPECS: [Spec; 25] = [
     Spec {
         name: "bookmark",
         args: "[<path>:<line>[-<last>]]",
-        about: "Bookmarks lines of the code, or takes the bookmarks on them off, as C-x ' does \
-                on the cursor's line; without lines, those the code pane shows. C-x ] and \
-                C-x [ go through the bookmarks.",
+        about: "Bookmarks lines of the code, or takes the bookmarks on them off, as \
+                {key bookmark} does on the cursor's line; without lines, those the code pane \
+                shows. {key next-bookmark} and {key previous-bookmark} go through the bookmarks.",
         parse: |words| match words.word() {
             None => Some(Command::Bookmark(None)),
             Some(word) => Some(Command::Bookmark(Some(lines(word)?))),

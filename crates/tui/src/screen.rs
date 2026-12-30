@@ -13,7 +13,7 @@ use crate::draft::Draft;
 use crate::focus::{CONVERSATION, Focus, INPUT, Mark, Verbs};
 use crate::help;
 use crate::input;
-use crate::keymap::{self, Context, Hint, Pending};
+use crate::keymap::{self, Context, Hint, Keys, Pending};
 use crate::layout::{self, Placement, Stop};
 use crate::motion::{Motion, Moving};
 use crate::search::Search;
@@ -35,6 +35,10 @@ pub struct Screen {
     pub(crate) draft: Draft,
     /// Every command the owner can type: the skill's and the interface's.
     pub(crate) commands: Vec<Command>,
+    /// The skill's commands as its manifest gave them.
+    given: Vec<Command>,
+    /// The style of the keys in use.
+    pub(crate) keys: Keys,
     /// The names of the commands that belong to the skill.
     pub(crate) skilled: Vec<String>,
     /// The pane that last had focus before the input line, with its cursor and mark. It is the
@@ -97,7 +101,9 @@ impl Screen {
             sources: HashMap::new(),
             conversation: Conversation::new(),
             draft: Draft::new(),
-            commands: call::offered(&manifest.commands),
+            commands: call::offered(Keys::default(), &manifest.commands),
+            given: manifest.commands.clone(),
+            keys: Keys::default(),
             skilled: manifest.commands.iter().map(|c| c.name.clone()).collect(),
             visited: Focus::Input,
             focus: Focus::Input,
@@ -119,6 +125,13 @@ impl Screen {
             tuning: None,
             question: None,
         }
+    }
+
+    /// Whose habits the keys follow from now on. A chord half pressed is dropped.
+    pub fn keys(&mut self, keys: Keys) {
+        self.keys = keys;
+        self.pending = Pending::Nothing;
+        self.commands = call::offered(keys, &self.given);
     }
 
     /// How the screen is coloured. Files loaded after it are highlighted in its theme.
@@ -384,12 +397,15 @@ impl Screen {
         self.conversation.push(Entry::Aide(text.to_string()));
     }
 
+    /// Tells the owner `text`, in which `{key name}` stands for the key of the command named.
     pub fn notice(&mut self, text: &str) {
-        self.conversation.push(Entry::Notice(text.to_string()));
+        let spelled = keymap::spell(self.keys, text);
+        self.conversation.push(Entry::Notice(spelled));
     }
 
     pub fn error(&mut self, text: &str) {
-        self.conversation.push(Entry::Error(text.to_string()));
+        let spelled = keymap::spell(self.keys, text);
+        self.conversation.push(Entry::Error(spelled));
     }
 
     /// The conversation so far, for the caller to keep and give back with [`Screen::recall`].
@@ -427,6 +443,14 @@ impl Screen {
     }
 
     /// Focus returns to the input line, which is home: where the owner's typing always goes.
+    /// Leaves the input line for the pane that last had focus, if one is on screen.
+    pub(crate) fn leave(&mut self) {
+        if let Some(place) = self.standing() {
+            self.focus = place;
+            self.settle();
+        }
+    }
+
     pub(crate) fn home(&mut self) {
         self.focus = Focus::Input;
         self.settle();
@@ -450,7 +474,7 @@ impl Screen {
             .into_iter()
             .chain(self.panes.iter().map(|p| p.id.0.as_str()));
         stops
-            .zip(keymap::jumps(names))
+            .zip(keymap::jumps(self.keys, names))
             .filter_map(|(stop, key)| key.map(|key| (stop, key)))
             .collect()
     }
@@ -476,7 +500,7 @@ impl Screen {
     /// The keys of the place the pane list was opened from that work only there.
     pub(crate) fn resting(&self) -> Vec<Hint> {
         let contexts = self.contexts_at(self.focus.resting());
-        let hints = keymap::hints(&contexts, Pending::Nothing);
+        let hints = keymap::hints(self.keys, &contexts, Pending::Nothing);
         let own = |hint: &Hint| {
             !hint.context.everywhere() && !matches!(hint.context, Context::Pane | Context::Arrange)
         };

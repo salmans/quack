@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use super::{Bench, Shelf, completed, text};
 use crate::core::{Opening, unmark};
 use crate::editor::Editor;
-use crate::follow::{self, Follower, Found, Kind};
+use crate::follow::{self, Follower, Found, Kind, Known};
 use crate::notes::Notes;
 
 fn git(root: &Path, args: &[&str]) {
@@ -57,7 +57,7 @@ async fn the_editor_marks_the_change_and_a_deleted_file_is_read_in_the_pane() {
     repository(&root);
     let shelf = Shelf::new();
     let session = shelf.create(&root).await;
-    let editor = follow::Script::new(Kind::Emacs);
+    let editor = follow::Script::new(Kind::Known(Known::Emacs));
     let found = Found::Live(Follower::Script(editor.clone()), None);
     let notes = Notes::default();
     let script = Script::new()

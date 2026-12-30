@@ -191,7 +191,10 @@ pub(crate) fn draw(buf: &mut Buffer, screen: &Screen) {
     let what = laid.what.into_iter();
     let what = what.map(|row| Line::from(Span::styled(row, Role::Strong.style())));
     let answer = |(op, meaning): (Op, String)| {
-        let key = keymap::keys(op).into_iter().next().unwrap_or_default();
+        let key = keymap::keys(screen.keys, op)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
         let room = width.saturating_sub(key.chars().count() + 2);
         Line::from(vec![
             Span::styled(key, Role::Strong.style()),
