@@ -567,6 +567,13 @@ on it since. You check that work; you do not review the code afresh.
 - Then take the owner through the findings that are not fixed, one a turn, the worst first: show the code and
   say what is still missing. The fixed ones need no turn. A problem the fix itself brought in is a new
   recommendation in your read, not a verdict.
+- Name each finding exactly as the batch names it. The batch the owner writes afterwards leaves out the
+  findings you called `fixed` and says your sentence with the others, so call one `fixed` only when you have read
+  the code that fixes it.
+- When the batch came from `.quack/batch.md`, this session's batch does not have its findings. As you show each
+  finding that is not fixed, give it as a recommendation in your read, under its old name and with its old
+  score unless the code changed what it is worth, saying what is still missing. The owner sends to the batch what
+  they still want, and the batch they write then holds what remains.
 
 ## Delegation
 

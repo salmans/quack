@@ -14,7 +14,7 @@ use crate::bindings::quack::walk::walker::{
 use crate::bookmarks::Marks;
 use crate::inner::{Inner, Walk};
 use crate::kind::{Choice, Kind as ReviewKind};
-use crate::look::Looks;
+use crate::look::{self, Looks};
 use crate::pick::{self, Findings, Listing, Opinions, Parts};
 use crate::score;
 use crate::text::{Closing, Ordinal};
@@ -489,7 +489,7 @@ pub(crate) fn document(inner: &impl Inner, kind: Choice) -> Document {
 /// what it covered and left out, every finding, and the observations that became none.
 fn report(inner: &impl Inner, kind: Choice) -> String {
     let spot = Spot::read(inner);
-    let findings = inner.all();
+    let (findings, _) = look::remaining(inner);
     let mut text = format!("WHERE WE ARE: {}\n", whereabouts(&spot, &findings));
     if let Some(kind) = kind.said() {
         text.push_str(&format!("\nThis is {}: {}.\n", kind.a(), kind.batch()));
@@ -498,13 +498,14 @@ fn report(inner: &impl Inner, kind: Choice) -> String {
         text.push_str(&format!("\n# Synopsis\n\n{}\n", plan.synopsis));
     }
     text.push_str(&coverage(&spot));
-    text.push_str(&items(&findings));
+    text.push_str(&items(inner, &findings));
     text.push_str(&untaken(&inner.accounts()));
     text
 }
 
-/// Every finding, the loudest first, as the owner's action items.
-fn items(findings: &[Finding]) -> String {
+/// Every finding, the loudest first, as the owner's action items, each with what a second look
+/// made of it.
+fn items(inner: &impl Inner, findings: &[Finding]) -> String {
     let mut findings: Vec<&Finding> = findings.iter().collect();
     findings.sort_by_key(|finding| score::order(finding));
     let mut text = "\n# Review batch\n".to_owned();
@@ -517,8 +518,10 @@ fn items(findings: &[Finding]) -> String {
         if let Some(told) = score::told(finding, "the owner") {
             text.push_str(&format!("- Score: {told}\n"));
         }
-        for line in question_lines(finding)
+        let looked = look::became(inner, finding).map(|verdict| look::line(&verdict));
+        for line in looked
             .into_iter()
+            .chain(question_lines(finding))
             .chain(finding_lines(finding))
         {
             text.push_str(&format!("- {line}\n"));
@@ -542,8 +545,8 @@ fn comments(inner: &impl Inner) -> String {
         let inside = checkout.as_deref().and_then(|dir| path.strip_prefix(dir));
         inside.unwrap_or(path).to_owned()
     };
-    let mut sent: Vec<(String, Finding)> = inner
-        .all()
+    let mut sent: Vec<(String, Finding)> = look::remaining(inner)
+        .0
         .into_iter()
         .filter(sent)
         .map(|finding| (path(&finding), finding))

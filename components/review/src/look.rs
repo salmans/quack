@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::bindings::exports::quack::skill::session::Effect;
+use crate::bindings::quack::batch::findings::Finding;
 use crate::bindings::quack::skill::view::Tone;
 use crate::inner::Inner;
 use crate::pick::{Listing, Verb};
@@ -53,6 +54,31 @@ pub(crate) fn counts(verdicts: &[Verdict]) -> String {
         .map(|done| format!("{} {}", count(done), done.word()))
         .collect();
     view::listed(&said.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// What the second look made of a finding of this session's batch, which it names as the batch
+/// does.
+pub(crate) fn became(inner: &impl Inner, finding: &Finding) -> Option<Verdict> {
+    let named = |verdict: &&Verdict| {
+        verdict
+            .name
+            .trim()
+            .eq_ignore_ascii_case(finding.name.trim())
+    };
+    inner.verdicts(|verdicts| verdicts.iter().find(named).cloned())
+}
+
+/// The batch in two: the findings it still asks for, and those the second look found fixed.
+pub(crate) fn remaining(inner: &impl Inner) -> (Vec<Finding>, Vec<Finding>) {
+    let fixed = |finding: &Finding| {
+        became(inner, finding).is_some_and(|verdict| verdict.done == Done::Fixed)
+    };
+    inner.all().into_iter().partition(|finding| !fixed(finding))
+}
+
+/// What a document says of a finding the second look did not find fixed.
+pub(crate) fn line(verdict: &Verdict) -> String {
+    format!("Second look: {}. {}", verdict.done.word(), verdict.note)
 }
 
 /// The second-look pane: the findings not fixed first.
@@ -131,6 +157,7 @@ mod tests {
     use crate::bindings::exports::quack::skill::session::{Action, Pick};
     use crate::bindings::quack::skill::view::Body;
     use crate::fake::{Fake, ready, sketch};
+    use crate::inner::Batch;
     use crate::tools;
 
     const REPORT: &str = r#"{"findings": [
@@ -179,6 +206,74 @@ mod tests {
         };
         let effects = review.act(&fake, Action::Picked(pick)).unwrap();
         assert!(matches!(&effects[..], [Effect::Edit(span)] if span.first == 20));
+    }
+
+    /// The batch a `batch` command keeps, and what the owner is told with it.
+    fn kept(review: &mut Review, fake: &Fake) -> (String, Vec<String>) {
+        let effects = review.act(fake, Action::Command("batch".into())).unwrap();
+        let [Effect::Keep(document), said @ ..] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        let said = said.iter().map(|effect| match effect {
+            Effect::Notice(text) => text.clone(),
+            other => panic!("{other:?}"),
+        });
+        (document.text.clone(), said.collect())
+    }
+
+    fn worked_on() -> Fake {
+        Fake::walking()
+            .with(sketch(1, "Name the error"))
+            .with(sketch(2, "Bound the loop"))
+            .with(sketch(3, "split the fold "))
+            .with(sketch(4, "Seen since"))
+    }
+
+    #[test]
+    fn the_batch_kept_after_a_second_look_has_only_the_findings_not_fixed() {
+        let (fake, mut review) = (worked_on(), Review::default());
+        let (before, said) = kept(&mut review, &fake);
+        assert!(before.contains("## 1. Name the error"), "{before}");
+        assert!(!before.contains("Second look"), "{before}");
+        assert_eq!(said, Vec::<String>::new());
+
+        ready(tools::call(&fake, review.terms(), "second_look", REPORT)).unwrap();
+        let (after, said) = kept(&mut review, &fake);
+        assert!(!after.contains("Name the error"), "{after}");
+        assert!(
+            after.contains("## 2. Bound the loop\n\n- Status: open\n- Second look: untouched. The loop still has no bound.\n"),
+            "{after}"
+        );
+        // The second look names a finding as the batch does, whatever the case and the spaces.
+        assert!(
+            after.contains("- Second look: partly fixed. The fold is split but both halves still share the flag.\n"),
+            "{after}"
+        );
+        // A finding the second look did not judge stays, with nothing said of a second look.
+        assert!(
+            after.contains("## 4. Seen since\n\n- Status: open\n- Site"),
+            "{after}"
+        );
+        assert_eq!(
+            said,
+            [
+                "It leaves out 1 finding the second look found fixed: 1. They stay in the batch \
+              pane, and another /second-look that finds one not fixed brings it back."
+            ]
+        );
+        // Nothing left the batch itself.
+        assert_eq!(fake.all().len(), 4);
+    }
+
+    #[test]
+    fn a_later_second_look_brings_a_finding_back_into_the_batch_kept() {
+        let (fake, mut review) = (worked_on(), Review::default());
+        ready(tools::call(&fake, review.terms(), "second_look", REPORT)).unwrap();
+        let again = REPORT.replace(r#""state": "fixed""#, r#""state": "partly""#);
+        ready(tools::call(&fake, review.terms(), "second_look", &again)).unwrap();
+        let (after, said) = kept(&mut review, &fake);
+        assert!(after.contains("## 1. Name the error"), "{after}");
+        assert_eq!(said, Vec::<String>::new());
     }
 
     #[test]

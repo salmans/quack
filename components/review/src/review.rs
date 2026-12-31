@@ -881,12 +881,24 @@ impl Review {
         )))
     }
 
-    /// Keeps the batch as a document. A PR review's comments go out without saying where each
-    /// stands, so the owner hears which they have not adopted.
+    /// Keeps the batch as a document, without the findings a second look found fixed, which the
+    /// owner hears. A PR review's comments go out without saying where each stands, so the owner
+    /// hears which they have not adopted.
     pub(crate) fn keep(&self, inner: &impl Inner) -> Vec<Effect> {
         let mut effects = vec![Effect::Keep(view::document(inner, self.kind))];
-        let open: Vec<String> = inner
-            .all()
+        let (remaining, fixed) = look::remaining(inner);
+        if !fixed.is_empty() {
+            let numbers: Vec<String> = fixed
+                .iter()
+                .map(|finding| finding.number.to_string())
+                .collect();
+            effects.push(Effect::Notice(format!(
+                "It leaves out {} the second look found fixed: {}. They stay in the batch pane, and another /second-look that finds one not fixed brings it back.",
+                view::count(fixed.len(), "finding", "findings"),
+                numbers.join(", ")
+            )));
+        }
+        let open: Vec<String> = remaining
             .into_iter()
             .filter(|finding| finding.status == Status::Open)
             .map(|finding| finding.number.to_string())
@@ -1350,6 +1362,47 @@ mod tests {
 
     fn command(review: &mut Review, fake: &Fake, line: &str) -> Result<Vec<Effect>, String> {
         review.act(fake, Action::Command(line.into()))
+    }
+
+    #[test]
+    fn a_pr_reviews_comments_leave_out_what_a_second_look_found_fixed() {
+        let fake = Fake::walking()
+            .with(sketch(1, "Name the error").status(Status::Adopted))
+            .with(sketch(2, "Bound the loop"));
+        let mut review = Review {
+            kind: Choice::Owner(crate::kind::Kind::Pr),
+            ..Review::default()
+        };
+        let report = r#"{"findings": [
+            {"name": "Name the error", "path": "a.rs", "first": 4, "last": 6, "state": "fixed",
+             "note": "The error has a type now."}]}"#;
+        ready(crate::tools::call(
+            &fake,
+            review.terms(),
+            "second_look",
+            report,
+        ))
+        .unwrap();
+        let kept = command(&mut review, &fake, "batch").unwrap();
+        let [
+            Effect::Keep(document),
+            Effect::Notice(fixed),
+            Effect::Notice(open),
+        ] = &kept[..]
+        else {
+            panic!("{kept:?}");
+        };
+        assert_eq!(
+            document.text.matches("### Line").count(),
+            1,
+            "{}",
+            document.text
+        );
+        assert!(fixed.starts_with("It leaves out 1 finding the second look found fixed: 1."));
+        assert!(
+            open.starts_with("It includes 1 comment you have not adopted: 2."),
+            "{open}"
+        );
     }
 
     #[test]

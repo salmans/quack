@@ -66,8 +66,14 @@ pane lists every finding as fixed, partly fixed or untouched, the ones not fixed
 can check; `open` on one opens its place. The agent then takes you through the ones that are not fixed and
 skips the rest.
 
+`/batch` after a second look writes only what remains: the findings found fixed are left out of `batch.md`,
+and quack says which, and each of the others says what the second look found still missing. Nothing leaves the
+batch pane, and another `/second-look` that finds one not fixed after all brings it back.
+
 The batch it checks is the session's own when you resume it. `/end` erases the session, so a batch with
-findings is first kept in `.quack/batch.md`, and a new review started later finds it there.
+findings is first kept in `.quack/batch.md`, and a new review started later finds it there. That new review
+starts with an empty batch, so the agent gives each finding not fixed as a recommendation again, and `batch`
+on the ones you still want puts them in the batch `/batch` writes.
 
 ## Digging deeper, and bookmarks
 
