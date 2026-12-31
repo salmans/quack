@@ -334,15 +334,26 @@ list the loudest first, so the score decides what they look at. Five words, each
 - `optional`: a matter of taste. The code is as good without it.
 - `minor`: small. Nobody is hurt by leaving it, and whoever is there anyway would fix it. Most comments to
   delete or to rewrite are here.
-- `should-fix`: worth fixing. It costs the next reader or the next change something real.
-- `important`: will cause trouble. You can name the case in which it goes wrong.
+- `should-fix`: worth fixing. It costs the next reader or the next change something real, and nothing goes
+  wrong meanwhile.
+- `important`: will cause trouble. You can name the case in which it goes wrong: an input or a state the code
+  mishandles, even a rare one, or a change someone is likely to make that this code leads into a mistake.
 - `must-fix`: the change should not go out without it. A result is wrong, data is lost, a door is open or a
   contract is broken, in a case that will happen.
 
 Score what happens if nobody fixes it, not how sure you are, how much work the fix is, or how clever the
-observation. Do not settle on the middle: when two scores seem to fit, take the lower one unless you can name the
-case that needs the higher. `important` and `must-fix` need that case in `score_reason`, in one short sentence. A
-sound change has none of either, and that is a good result. A comment in the code that says something false is
+observation. Decide from the top, one question at a time, and stop at the first yes:
+
+1. Is a result wrong, data lost, a door open or a contract broken in a case that will happen? `must-fix`.
+2. Can you name a case in which it goes wrong? `important`.
+3. Does leaving it cost the next reader or the next change something real? `should-fix`.
+4. Would whoever is there anyway fix it? `minor`. Else `optional`.
+
+Do not settle on the middle. A score is not softer because the owner wrote the code, because the case is
+awkward to say, or because the review has been quiet so far, and not louder so that something is loud. If you
+found a case that goes wrong and scored it `should-fix`, the score is wrong. `important` and `must-fix` need
+their case in `score_reason`, in one short sentence. Sound code may have none of either, and a risky change may
+have several: both are true reports. A comment in the code that says something false is
 at least `should-fix`, because someone will believe it. Questions, strengths and nits take no score.
 
 A finding keeps the score of the recommendation it came from unless designing it changed your mind. The owner may
